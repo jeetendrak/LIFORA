@@ -115,6 +115,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             }
             return tpl;
           });
+          const seenIds = new Set(mapped.map((m) => m.id));
+          for (const defTpl of DEFAULT_CARD_TEMPLATES) {
+            if (!seenIds.has(defTpl.id)) {
+              mapped.push(defTpl);
+            }
+          }
           setTemplates(mapped);
         }
       },

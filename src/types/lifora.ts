@@ -262,6 +262,11 @@ export interface PatientProfile {
   templateId?: string;
   visibilitySettings?: PatientVisibilitySettings;
   adminForcedVisibility?: AdminForcedVisibility;
+  planType?: 'paid' | 'trial' | 'complimentary';
+  planExpiresAt?: string;
+  userCardApproved?: boolean;
+  userCardApprovedAt?: string;
+  userCardApprovedTemplateId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -290,6 +295,7 @@ export interface PublicProfileDoc {
   hospitalPhone?: string;
   ambulanceNumber?: string;
   address?: string;
+  expiresAt?: string;
   updatedAt?: unknown;
 }
 
@@ -360,6 +366,8 @@ export interface CardFooterConfig {
   footerVisible: boolean;
   websiteVisible: boolean;
   contactVisible: boolean;
+  showNfcIcon?: boolean;
+  showTapOrScanText?: boolean;
 }
 
 export interface WebsiteContentConfig {
@@ -413,15 +421,30 @@ export interface GlobalSystemConfig {
   };
 }
 
+export interface SupportTicketMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderEmail?: string;
+  senderRole: UserRole;
+  text: string;
+  createdAt: string;
+}
+
 export interface SupportTicket {
   id: string;
   userId: string;
+  userName?: string;
+  userEmail?: string;
   patientId?: string;
   type: 'replacement_card' | 'profile_help' | 'billing' | 'general';
   subject: string;
   message: string;
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
   adminNotes?: string;
+  messages?: SupportTicketMessage[];
+  closedAt?: string;
+  resolvedBy?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -521,6 +544,8 @@ export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
   footerVisible: true,
   websiteVisible: true,
   contactVisible: true,
+  showNfcIcon: true,
+  showTapOrScanText: true,
 };
 
 export const DEFAULT_BRANDING: BrandingConfig = {
@@ -580,6 +605,16 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalSystemConfig = {
 
 export const DEFAULT_PRODUCTS: ProductItem[] = [
   {
+    id: 'prod_trial_3day',
+    name: 'LIFORA 3-Day Trial Plan',
+    description: '3-day trial Health ID activation (QR + Public Emergency Profile). Valid for 3 days only.',
+    price: 0,
+    currency: 'INR',
+    cardType: 'digital_pass',
+    features: ['3-Day Full Public Profile', 'QR Card Preview', 'Auto-Expires After 3 Days'],
+    active: true,
+  },
+  {
     id: 'prod_nfc_pvc',
     name: 'LIFORA Smart Health ID (PVC + NFC + QR)',
     description: 'Waterproof CR80 medical card with dual NFC chip and high-contrast production QR code.',
@@ -611,10 +646,107 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
   },
 ];
 
+export const TRIAL_DURATION_DAYS = 3;
+
+export function isTrialProductOrOrder(
+  productName?: string,
+  productId?: string,
+  paymentMethod?: string
+): boolean {
+  if (paymentMethod === 'trial') return true;
+  const n = (productName || '').toLowerCase();
+  const id = (productId || '').toLowerCase();
+  return n.includes('trial') || id.includes('trial');
+}
+
+export function parseExpiryMs(value?: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  // Date-only format YYYY-MM-DD expires at end of that day UTC
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const ms = Date.parse(`${trimmed}T23:59:59.999Z`);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export function getEffectivePlanExpiry(
+  patient?: PatientProfile | null,
+  ordersForPatient: OrderRecord[] = [],
+  userProfile?: UserProfile | null
+): string | null {
+  if (!patient) return null;
+  const approvedPaid = ordersForPatient.some(
+    (o) => o.status === 'approved' && !isTrialProductOrOrder(o.productName, o.productId, o.paymentMethod)
+  );
+  if (patient.planType === 'paid' || patient.planType === 'complimentary' || approvedPaid) {
+    return null;
+  }
+  if (patient.planType === 'trial' && patient.planExpiresAt) {
+    return patient.planExpiresAt;
+  }
+  if (userProfile?.accessType === 'trial' && userProfile.trialEndsAt) {
+    return userProfile.trialEndsAt;
+  }
+  return null;
+}
+
+export function isPatientTrialExpired(
+  patient?: PatientProfile | null,
+  ordersForPatient: OrderRecord[] = [],
+  userProfile?: UserProfile | null
+): boolean {
+  const expiry = getEffectivePlanExpiry(patient, ordersForPatient, userProfile);
+  const ms = parseExpiryMs(expiry);
+  return ms !== null && Date.now() >= ms;
+}
+
+export function isPatientPlanActive(
+  patient?: PatientProfile | null,
+  ordersForPatient: OrderRecord[] = [],
+  userProfile?: UserProfile | null
+): boolean {
+  if (!patient) return false;
+  if (patient.cardStatus === 'blocked' || patient.cardStatus === 'deactivated' || patient.cardStatus === 'replaced') {
+    return false;
+  }
+  if (userProfile?.accessType === 'complimentary') {
+    return true;
+  }
+  if (isPatientTrialExpired(patient, ordersForPatient, userProfile)) {
+    return false;
+  }
+  if (ordersForPatient.some((o) => o.status === 'approved')) {
+    return true;
+  }
+  if (patient.cardStatus !== 'pending_payment') {
+    return true;
+  }
+  return false;
+}
+
+export function getTrialRemainingLabel(
+  patient?: PatientProfile | null,
+  ordersForPatient: OrderRecord[] = [],
+  userProfile?: UserProfile | null
+): string | null {
+  const expiry = getEffectivePlanExpiry(patient, ordersForPatient, userProfile);
+  const ms = parseExpiryMs(expiry);
+  if (ms === null) return null;
+  const diff = ms - Date.now();
+  if (diff <= 0) return '3-day trial expired';
+  const hours = Math.ceil(diff / (60 * 60 * 1000));
+  if (hours <= 24) return `${hours}h left in 3-day trial`;
+  const days = Math.ceil(hours / 24);
+  return `${days} day(s) left in 3-day trial`;
+}
+
 export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
   {
     id: 'tpl_clinical_emerald',
-    name: 'LIFORA Brand Indigo & Electric Blue',
+    name: 'Classic Brand Card (Indigo & Electric Blue)',
     accentColor: '#354BFF',
     secondaryColor: '#11126B',
     backgroundStyle: 'clean_pearl',
@@ -622,6 +754,17 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showHexPattern: true,
     showPlusPattern: true,
     isDefault: true,
+  },
+  {
+    id: 'tpl_lifora_signature',
+    name: 'Signature Emergency Card (Circle Photo & Emergency Bar)',
+    accentColor: '#354BFF',
+    secondaryColor: '#0C236B',
+    backgroundStyle: 'signature_emergency',
+    showCaduceus: true,
+    showHexPattern: true,
+    showPlusPattern: true,
+    isDefault: false,
   },
   {
     id: 'tpl_lifora_navy',

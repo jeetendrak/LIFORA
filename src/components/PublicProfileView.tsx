@@ -16,7 +16,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { fetchPublicProfileBySerial } from '../lib/firestoreApi';
 import { useSettings } from '../context/SettingsContext';
-import type { PublicProfileDoc, SupportedLanguage } from '../types/lifora';
+import { parseExpiryMs, type PublicProfileDoc, type SupportedLanguage } from '../types/lifora';
 
 interface PublicProfileViewProps {
   slug?: string;
@@ -62,6 +62,20 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     }
 
     let active = true;
+    const applyProfileState = (docData: PublicProfileDoc) => {
+      const expMs = parseExpiryMs(docData.expiresAt);
+      if (docData.isActive && expMs !== null && Date.now() >= expMs) {
+        setProfile({
+          ...docData,
+          isActive: false,
+          revokedReason:
+            'Your 3-day LIFORA trial plan has expired. Purchase or renew a plan to re-enable access.',
+        });
+      } else {
+        setProfile(docData);
+      }
+    };
+
     const load = async () => {
       setLoading(true);
       setError(null);
@@ -71,7 +85,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
           // Try Firestore direct public get first, then backend REST (both work without login)
           const snap = await getDoc(doc(db, 'public_profiles', slug)).catch(() => null);
           if (snap && snap.exists()) {
-            if (active) setProfile(snap.data() as PublicProfileDoc);
+            if (active) applyProfileState(snap.data() as PublicProfileDoc);
           } else {
             const resp = await fetch(`/api/public/patient/${encodeURIComponent(slug)}`);
             if (resp.status === 403) {
@@ -87,11 +101,11 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
               }
             } else if (resp.ok) {
               const data = (await resp.json()) as PublicProfileDoc;
-              if (active) setProfile(data);
+              if (active) applyProfileState(data);
             } else {
               if (active) {
                 setError(
-                  'No active LIFORA emergency medical profile found for this credential (it may be deactivated, awaiting payment activation, or turned off by the owner).'
+                  'No active LIFORA emergency medical profile found for this credential (it may be disabled, expired, awaiting payment activation, or turned off by the owner).'
                 );
               }
             }
@@ -99,11 +113,11 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
         } else if (serial) {
           const found = await fetchPublicProfileBySerial(serial);
           if (found) {
-            if (active) setProfile(found);
+            if (active) applyProfileState(found);
           } else {
             if (active) {
               setError(
-                'No active LIFORA emergency medical profile matched that card serial number (the card may be pending activation, blocked, or public access is turned off).'
+                'No active LIFORA emergency medical profile matched that card serial number (the card may be disabled, expired, pending activation, or blocked).'
               );
             }
           }
@@ -241,7 +255,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                     src={profile.photoUrl}
                     alt={profile.fullName || 'Patient'}
                     referrerPolicy="no-referrer"
-                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover object-center border border-slate-200 shrink-0"
+                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-contain bg-slate-50 p-0.5 border border-slate-200 shrink-0"
                   />
                 ) : (
                   <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 font-bold text-xl shrink-0">

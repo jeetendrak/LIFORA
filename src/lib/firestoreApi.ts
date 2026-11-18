@@ -1,4 +1,9 @@
 import {
+  GoogleAuthProvider,
+  deleteUser,
+  reauthenticateWithPopup,
+} from 'firebase/auth';
+import {
   collection,
   deleteDoc,
   doc,
@@ -16,6 +21,10 @@ import {
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_FORM_POLICIES,
   DEFAULT_VISIBILITY_SETTINGS,
+  TRIAL_DURATION_DAYS,
+  isPatientTrialExpired,
+  isTrialProductOrOrder,
+  parseExpiryMs,
   type AdminForcedVisibility,
   type AuditLogEntry,
   type CardFooterConfig,
@@ -33,6 +42,7 @@ import {
   type PublicProfileDoc,
   type SecurityEventEntry,
   type SupportTicket,
+  type SupportTicketMessage,
   type UserProfile,
   type UserRole,
 } from '../types/lifora';
@@ -135,19 +145,24 @@ export async function syncPublicProfileProjection(
   const vis = { ...DEFAULT_VISIBILITY_SETTINGS, ...(patient.visibilitySettings || {}) };
   const forced = { ...DEFAULT_FORCED_VISIBILITY, ...(patient.adminForcedVisibility || {}) };
   const activeStatuses = ['active', 'delivered', 'dispatched', 'printed', 'pending_production'];
+  const trialExpired = isPatientTrialExpired(patient);
   const isActive =
-    patient.publicVisible === true && activeStatuses.includes(patient.cardStatus);
+    patient.publicVisible === true &&
+    activeStatuses.includes(patient.cardStatus) &&
+    !trialExpired;
 
   const revokedReason =
     patient.cardStatus === 'blocked'
       ? 'This LIFORA card credential has been blocked due to loss or security revocation.'
       : patient.cardStatus === 'deactivated'
         ? 'This LIFORA Health ID has been deactivated by an administrator.'
-        : patient.cardStatus === 'pending_payment'
-          ? 'This LIFORA Health ID card is awaiting payment verification and activation.'
-          : !patient.publicVisible
-            ? 'Public emergency access is currently turned off by the patient or administrator.'
-            : '';
+        : trialExpired
+          ? 'Your 3-day LIFORA trial plan has expired. Purchase or renew a plan to reactivate your card and public link.'
+          : patient.cardStatus === 'pending_payment'
+            ? 'This LIFORA Health ID card has no active plan or is awaiting payment verification.'
+            : !patient.publicVisible
+              ? 'This LIFORA Health ID card has been disabled by the owner. No information is accessible on QR scan or NFC tap.'
+              : '';
 
   const projection: PublicProfileDoc = isActive
     ? {
@@ -206,6 +221,7 @@ export async function syncPublicProfileProjection(
         address: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields)
           ? patient.address || ''
           : '',
+        expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       }
     : {
@@ -232,6 +248,7 @@ export async function syncPublicProfileProjection(
         hospitalPhone: '',
         ambulanceNumber: '',
         address: '',
+        expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       };
 
@@ -307,6 +324,10 @@ export async function updateCustomerPatientFields(
     publicVisible: updates.publicVisible ?? patient.publicVisible,
     visibilitySettings: updates.visibilitySettings ?? patient.visibilitySettings ?? DEFAULT_VISIBILITY_SETTINGS,
     templateId: updates.templateId ?? patient.templateId ?? 'tpl_clinical_emerald',
+    userCardApproved: updates.userCardApproved ?? Boolean(patient.userCardApproved),
+    userCardApprovedAt: updates.userCardApprovedAt ?? patient.userCardApprovedAt ?? '',
+    userCardApprovedTemplateId:
+      updates.userCardApprovedTemplateId ?? patient.userCardApprovedTemplateId ?? '',
     updatedAt: serverTimestamp(),
   };
 
@@ -416,15 +437,42 @@ export async function adminReviewOrder(params: {
     });
 
     if (newStatus === 'approved') {
+      const isTrial = isTrialProductOrOrder(order.productName, order.productId, order.paymentMethod);
+      const planType: PatientProfile['planType'] = isTrial ? 'trial' : 'paid';
+      const planExpiresAt = isTrial
+        ? new Date(Date.now() + TRIAL_DURATION_DAYS * 86400_000).toISOString()
+        : '';
+
       const pRef = doc(db, 'patients', order.patientId);
       const pSnap = await getDoc(pRef);
       if (pSnap.exists()) {
         const pData = pSnap.data() as PatientProfile;
+        const nextCardStatus: PatientProfile['cardStatus'] =
+          pData.cardStatus === 'active' || pData.cardStatus === 'delivered'
+            ? pData.cardStatus
+            : 'pending_production';
         await updateDoc(pRef, {
-          cardStatus: 'pending_production',
+          cardStatus: nextCardStatus,
+          publicVisible: true,
+          planType,
+          planExpiresAt,
           updatedAt: serverTimestamp(),
         });
-        await syncPublicProfileProjection({ ...pData, cardStatus: 'pending_production' });
+        await syncPublicProfileProjection({
+          ...pData,
+          cardStatus: nextCardStatus,
+          publicVisible: true,
+          planType,
+          planExpiresAt,
+        });
+      }
+
+      if (order.userId) {
+        await updateDoc(doc(db, 'users', order.userId), {
+          accessType: isTrial ? 'trial' : 'standard',
+          trialEndsAt: planExpiresAt,
+          updatedAt: serverTimestamp(),
+        }).catch(() => null);
       }
     }
 
@@ -649,15 +697,229 @@ export async function saveCardTemplate(template: CardTemplate, actorRole: UserRo
   }
 }
 
-export async function createSupportTicket(ticket: Omit<SupportTicket, 'createdAt' | 'updatedAt'>): Promise<void> {
+function timestampToIso(value: unknown): string {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate: () => Date }).toDate === 'function'
+  ) {
+    try {
+      return (value as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+export function isTicketClosedStatus(status: SupportTicket['status']): boolean {
+  return status === 'resolved' || status === 'closed';
+}
+
+export function getTicketThreadMessages(ticket: SupportTicket): SupportTicketMessage[] {
+  if (Array.isArray(ticket.messages) && ticket.messages.length > 0) {
+    return ticket.messages;
+  }
+  const initialCreatedAt = timestampToIso(ticket.createdAt);
+  const thread: SupportTicketMessage[] = [
+    {
+      id: `${ticket.id}_init`,
+      senderId: ticket.userId,
+      senderName: ticket.userName || ticket.userEmail || 'Customer',
+      senderEmail: ticket.userEmail,
+      senderRole: 'customer',
+      text: ticket.message,
+      createdAt: initialCreatedAt,
+    },
+  ];
+  if (ticket.adminNotes && ticket.adminNotes.trim()) {
+    thread.push({
+      id: `${ticket.id}_admin_note`,
+      senderId: 'admin',
+      senderName: ticket.resolvedBy || 'LIFORA Support',
+      senderRole: 'admin',
+      text: ticket.adminNotes.trim(),
+      createdAt: ticket.closedAt || timestampToIso(ticket.updatedAt),
+    });
+  }
+  return thread;
+}
+
+export function getLatestTicketMessage(ticket: SupportTicket): SupportTicketMessage | undefined {
+  const thread = getTicketThreadMessages(ticket);
+  return thread.length > 0 ? thread[thread.length - 1] : undefined;
+}
+
+export function getTicketLastActivityMs(ticket: SupportTicket): number {
+  const latestMsg = getLatestTicketMessage(ticket);
+  const candidates = [latestMsg?.createdAt, ticket.closedAt, ticket.updatedAt, ticket.createdAt];
+  for (const val of candidates) {
+    if (!val) continue;
+    if (typeof val === 'string') {
+      const ms = Date.parse(val);
+      if (!Number.isNaN(ms)) return ms;
+    } else if (
+      typeof val === 'object' &&
+      'toDate' in val &&
+      typeof (val as { toDate: () => Date }).toDate === 'function'
+    ) {
+      try {
+        const ms = (val as { toDate: () => Date }).toDate().getTime();
+        if (!Number.isNaN(ms)) return ms;
+      } catch {
+        // ignore invalid timestamp
+      }
+    }
+  }
+  return 0;
+}
+
+export async function createSupportTicket(
+  ticket: Omit<SupportTicket, 'createdAt' | 'updatedAt' | 'messages'>
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const initialMessage: SupportTicketMessage = {
+    id: makeId('msg'),
+    senderId: ticket.userId,
+    senderName: (ticket.userName || ticket.userEmail || 'Customer').slice(0, 120),
+    senderEmail: ticket.userEmail?.slice(0, 254),
+    senderRole: 'customer',
+    text: ticket.message.slice(0, 1500),
+    createdAt: nowIso,
+  };
   try {
     await setDoc(doc(db, 'support_tickets', ticket.id), {
       ...ticket,
+      messages: [initialMessage],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `support_tickets/${ticket.id}`);
+  }
+}
+
+export async function replyToSupportTicket(params: {
+  ticket: SupportTicket;
+  text: string;
+  senderName: string;
+  senderEmail?: string;
+  senderRole: UserRole;
+}): Promise<void> {
+  const { ticket, text, senderName, senderEmail, senderRole } = params;
+  const trimmed = text.trim().slice(0, 1500);
+  if (!trimmed) {
+    throw new Error('Reply message cannot be empty.');
+  }
+  if (isTicketClosedStatus(ticket.status)) {
+    throw new Error('This support ticket is already resolved and closed.');
+  }
+  const existingThread = getTicketThreadMessages(ticket);
+  if (existingThread.length >= 100) {
+    throw new Error('Conversation limit reached for this ticket. Please open a new support request.');
+  }
+
+  const newEntry: SupportTicketMessage = {
+    id: makeId('msg'),
+    senderId: auth.currentUser?.uid || (senderRole === 'customer' ? ticket.userId : 'admin'),
+    senderName: (senderName || (senderRole === 'customer' ? 'Customer' : 'LIFORA Support')).slice(0, 120),
+    ...(senderEmail ? { senderEmail: senderEmail.slice(0, 254) } : {}),
+    senderRole,
+    text: trimmed,
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextMessages = [...existingThread, newEntry];
+
+  try {
+    if (senderRole === 'admin' || senderRole === 'super_admin') {
+      const nextStatus: SupportTicket['status'] =
+        ticket.status === 'open' ? 'in_progress' : ticket.status;
+      await updateDoc(doc(db, 'support_tickets', ticket.id), {
+        messages: nextMessages,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog({
+        actorRole: senderRole,
+        action: 'SUPPORT_TICKET_REPLIED',
+        category: 'support',
+        resourceId: ticket.id,
+        previousValue: ticket.status,
+        updatedValue: nextStatus,
+        reason: trimmed.slice(0, 280),
+      });
+    } else {
+      await updateDoc(doc(db, 'support_tickets', ticket.id), {
+        messages: nextMessages,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `support_tickets/${ticket.id}`);
+  }
+}
+
+export async function resolveAndCloseSupportTicket(params: {
+  ticket: SupportTicket;
+  actorRole: UserRole;
+  actorName: string;
+  actorEmail?: string;
+  closingNote?: string;
+}): Promise<void> {
+  const { ticket, actorRole, actorName, actorEmail, closingNote } = params;
+  const nowIso = new Date().toISOString();
+  const roleLabel = actorRole === 'super_admin' ? 'Super Admin' : 'Admin';
+  const noteText =
+    closingNote?.trim().slice(0, 1000) ||
+    `Marked resolved and closed by ${actorName || roleLabel}.`;
+
+  try {
+    if (ticket.status === 'resolved') {
+      // Legacy resolved ticket -> lock as closed without modifying messages
+      await updateDoc(doc(db, 'support_tickets', ticket.id), {
+        status: 'closed',
+        closedAt: ticket.closedAt || nowIso,
+        resolvedBy: ticket.resolvedBy || (actorName || roleLabel).slice(0, 120),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingThread = getTicketThreadMessages(ticket);
+      const closingMessage: SupportTicketMessage = {
+        id: makeId('msg'),
+        senderId: auth.currentUser?.uid || 'admin',
+        senderName: (actorName || `LIFORA ${roleLabel}`).slice(0, 120),
+        ...(actorEmail ? { senderEmail: actorEmail.slice(0, 254) } : {}),
+        senderRole: actorRole,
+        text: noteText,
+        createdAt: nowIso,
+      };
+      const nextMessages =
+        existingThread.length < 100 ? [...existingThread, closingMessage] : existingThread;
+
+      await updateDoc(doc(db, 'support_tickets', ticket.id), {
+        status: 'closed',
+        adminNotes: noteText,
+        messages: nextMessages,
+        closedAt: nowIso,
+        resolvedBy: (actorName || roleLabel).slice(0, 120),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await writeAuditLog({
+      actorRole,
+      action: 'SUPPORT_TICKET_CLOSED',
+      category: 'support',
+      resourceId: ticket.id,
+      previousValue: ticket.status,
+      updatedValue: 'closed',
+      reason: noteText.slice(0, 280),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `support_tickets/${ticket.id}`);
   }
 }
 
@@ -750,7 +1012,17 @@ export async function fetchPublicProfileBySerial(serial: string): Promise<Public
     );
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return snap.docs[0].data() as PublicProfileDoc;
+      const docData = snap.docs[0].data() as PublicProfileDoc;
+      const expMs = parseExpiryMs(docData.expiresAt);
+      if (expMs !== null && Date.now() >= expMs) {
+        return {
+          ...docData,
+          isActive: false,
+          revokedReason:
+            'Your 3-day LIFORA trial plan has expired. Purchase or renew a plan to reactivate your card and public link.',
+        };
+      }
+      return docData;
     }
   } catch {
     // Fallback to backend REST lookup
@@ -947,4 +1219,242 @@ export async function deleteMedicalFileRecord(
     handleFirestoreError(error, OperationType.DELETE, `medical_files/${file.id}`);
   }
 }
+
+export async function toggleCustomerCardDisabled(params: {
+  patient: PatientProfile;
+  disable: boolean;
+  actorRole: UserRole;
+  reason?: string;
+  publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields'];
+}): Promise<void> {
+  const { patient, disable, actorRole, reason, publicMandatoryFields } = params;
+  const path = `patients/${patient.id}`;
+  const nextVisible = !disable;
+  try {
+    await updateDoc(doc(db, 'patients', patient.id), {
+      publicVisible: nextVisible,
+      updatedAt: serverTimestamp(),
+    });
+    await syncPublicProfileProjection(
+      { ...patient, publicVisible: nextVisible },
+      publicMandatoryFields
+    );
+    await writeAuditLog({
+      actorRole,
+      action: disable ? 'CARD_DISABLED_BY_USER' : 'CARD_ENABLED_BY_USER',
+      category: 'cardManagement',
+      resourceId: patient.id,
+      previousValue: `publicVisible:${patient.publicVisible}`,
+      updatedValue: `publicVisible:${nextVisible}`,
+      reason: reason || (disable ? 'Owner disabled card QR/NFC access' : 'Owner re-enabled card QR/NFC access'),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePatientProfilePermanently(params: {
+  patient: PatientProfile;
+  actorRole: UserRole;
+  getIdToken: () => Promise<string | null>;
+}): Promise<void> {
+  const { patient, actorRole, getIdToken } = params;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in to delete a patient profile.');
+  }
+
+  const isOwner = patient.ownerId === currentUser.uid;
+  const token = await getIdToken().catch(() => null);
+
+  try {
+    const [fileSnap, folderSnap, cardSnap, orderSnap, ticketSnap] = await Promise.all([
+      getDocs(
+        isOwner
+          ? query(collection(db, 'medical_files'), where('ownerId', '==', patient.ownerId))
+          : query(collection(db, 'medical_files'), where('patientId', '==', patient.id))
+      ).catch(() => null),
+      getDocs(
+        isOwner
+          ? query(collection(db, 'medical_folders'), where('ownerId', '==', patient.ownerId))
+          : query(collection(db, 'medical_folders'), where('patientId', '==', patient.id))
+      ).catch(() => null),
+      getDocs(
+        isOwner
+          ? query(collection(db, 'cards'), where('ownerId', '==', patient.ownerId))
+          : query(collection(db, 'cards'), where('patientId', '==', patient.id))
+      ).catch(() => null),
+      getDocs(
+        isOwner
+          ? query(collection(db, 'orders'), where('userId', '==', patient.ownerId))
+          : query(collection(db, 'orders'), where('patientId', '==', patient.id))
+      ).catch(() => null),
+      getDocs(
+        isOwner
+          ? query(collection(db, 'support_tickets'), where('userId', '==', patient.ownerId))
+          : query(collection(db, 'support_tickets'), where('patientId', '==', patient.id))
+      ).catch(() => null),
+    ]);
+
+    if (fileSnap) {
+      for (const d of fileSnap.docs) {
+        const fileData = d.data() as MedicalFile;
+        if (fileData.patientId !== patient.id) continue;
+        if (token && fileData.storageBackend === 'server_vault') {
+          await fetch(`/api/vault/file/${encodeURIComponent(fileData.id)}`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ownerId: patient.ownerId, patientId: patient.id }),
+          }).catch(() => null);
+        }
+        await deleteDoc(d.ref).catch(() => null);
+      }
+    }
+
+    if (folderSnap) {
+      for (const d of folderSnap.docs) {
+        if ((d.data() as MedicalFolder).patientId !== patient.id) continue;
+        await deleteDoc(d.ref).catch(() => null);
+      }
+    }
+
+    if (cardSnap) {
+      for (const d of cardSnap.docs) {
+        if ((d.data() as CardRecord).patientId !== patient.id) continue;
+        await deleteDoc(d.ref).catch(() => null);
+      }
+    }
+
+    if (orderSnap) {
+      for (const d of orderSnap.docs) {
+        if ((d.data() as OrderRecord).patientId !== patient.id) continue;
+        await deleteDoc(d.ref).catch(() => null);
+      }
+    }
+
+    if (ticketSnap) {
+      for (const d of ticketSnap.docs) {
+        if ((d.data() as SupportTicket).patientId !== patient.id) continue;
+        await deleteDoc(d.ref).catch(() => null);
+      }
+    }
+
+    if (patient.publicSlug) {
+      await deleteDoc(doc(db, 'public_profiles', patient.publicSlug)).catch(() => null);
+    }
+
+    await deleteDoc(doc(db, 'patients', patient.id));
+
+    await writeAuditLog({
+      actorRole,
+      action: 'PATIENT_PROFILE_DELETED',
+      category: 'patientManagement',
+      resourceId: patient.id,
+      previousValue: `${patient.fullName} (${patient.cardSerial} · ${patient.publicSlug})`,
+      reason: 'Specific patient profile permanently deleted',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `patients/${patient.id}`);
+  }
+}
+
+export async function deleteCustomerAccountPermanently(params: {
+  role: UserRole;
+  getIdToken: () => Promise<string | null>;
+}): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in to permanently delete your account.');
+  }
+  const uid = currentUser.uid;
+  const { role, getIdToken } = params;
+
+  const [
+    patientSnap,
+    orderSnap,
+    cardSnap,
+    ticketSnap,
+    folderSnap,
+    fileSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'patients'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'orders'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'cards'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'support_tickets'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'medical_folders'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'medical_files'), where('ownerId', '==', uid))),
+  ]);
+
+  const token = await getIdToken().catch(() => null);
+
+  for (const d of fileSnap.docs) {
+    const fileData = d.data() as MedicalFile;
+    if (token && fileData.storageBackend === 'server_vault') {
+      await fetch(`/api/vault/file/${encodeURIComponent(fileData.id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ownerId: uid, patientId: fileData.patientId }),
+      }).catch(() => null);
+    }
+    await deleteDoc(d.ref);
+  }
+
+  for (const d of folderSnap.docs) {
+    await deleteDoc(d.ref);
+  }
+
+  for (const d of patientSnap.docs) {
+    const pat = d.data() as PatientProfile;
+    if (pat.publicSlug) {
+      await deleteDoc(doc(db, 'public_profiles', pat.publicSlug)).catch(() => null);
+    }
+  }
+
+  for (const d of cardSnap.docs) {
+    await deleteDoc(d.ref);
+  }
+
+  for (const d of orderSnap.docs) {
+    await deleteDoc(d.ref);
+  }
+
+  for (const d of ticketSnap.docs) {
+    await deleteDoc(d.ref);
+  }
+
+  for (const d of patientSnap.docs) {
+    await deleteDoc(d.ref);
+  }
+
+  await writeAuditLog({
+    actorRole: role,
+    action: 'ACCOUNT_PERMANENTLY_DELETED',
+    category: 'userManagement',
+    resourceId: uid,
+    updatedValue: currentUser.email || uid,
+    reason: 'User confirmed permanent self-service account deletion',
+  });
+
+  await deleteDoc(doc(db, 'users', uid)).catch(() => null);
+  await deleteDoc(doc(db, 'role_assignments', uid)).catch(() => null);
+
+  try {
+    await deleteUser(currentUser);
+  } catch (err: any) {
+    if (err?.code === 'auth/requires-recent-login') {
+      const provider = new GoogleAuthProvider();
+      await reauthenticateWithPopup(currentUser, provider);
+      await deleteUser(currentUser);
+    } else {
+      throw err;
+    }
+  }
+}
+
 

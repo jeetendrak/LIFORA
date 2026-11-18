@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bell,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
+  Crop,
   ExternalLink,
   Eye,
   HeartPulse,
@@ -11,6 +14,7 @@ import {
   Lock,
   LogOut,
   Plus,
+  Power,
   Printer,
   QrCode,
   Share2,
@@ -24,10 +28,17 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   createOrderAndCard,
   createSupportTicket,
+  deleteCustomerAccountPermanently,
   deleteCustomerPendingOrder,
+  deletePatientProfilePermanently,
+  getLatestTicketMessage,
+  getTicketLastActivityMs,
+  isTicketClosedStatus,
   makeCardSerial,
   makeId,
   makeSlug,
+  replyToSupportTicket,
+  toggleCustomerCardDisabled,
   updateCustomerPatientFields,
   upsertPatientProfile,
 } from '../lib/firestoreApi';
@@ -37,6 +48,9 @@ import {
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   VISIBILITY_FIELD_LABELS,
+  getTrialRemainingLabel,
+  isPatientPlanActive,
+  isPatientTrialExpired,
   type CardRecord,
   type EmergencyContact,
   type OrderRecord,
@@ -45,7 +59,10 @@ import {
   type SupportTicket,
 } from '../types/lifora';
 import { CardArtworkStudio } from './CardArtworkStudio';
+import { CardPhotoEditorModal } from './CardPhotoEditorModal';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
+import { SearchFilterBar } from './SearchFilterBar';
+import { SupportTicketThread } from './SupportTicketThread';
 
 interface CustomerDashboardProps {
   onNavigate: (path: string) => void;
@@ -54,7 +71,7 @@ interface CustomerDashboardProps {
 type CustomerTab = 'overview' | 'profile' | 'vault' | 'preview' | 'orders' | 'support';
 
 export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
-  const { firebaseUser, userProfile, role, signOut } = useAuth();
+  const { firebaseUser, userProfile, role, getIdToken, signOut } = useAuth();
   const { branding, products, formPolicies } = useSettings();
   const [tab, setTab] = useState<CustomerTab>('overview');
   const [patients, setPatients] = useState<PatientProfile[]>([]);
@@ -64,6 +81,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showDeleteAccountBox, setShowDeleteAccountBox] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [profilePendingDelete, setProfilePendingDelete] = useState<PatientProfile | null>(null);
+  const [showProfilePhotoEditor, setShowProfilePhotoEditor] = useState(false);
+  const autoDisabledPatientsRef = useRef<Set<string>>(new Set());
 
   // Patient form state
   const [formState, setFormState] = useState({
@@ -84,7 +106,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     ambulanceNumber: '108',
     address: '',
     publicVisible: true,
-    emergencyContacts: [{ name: '', relation: 'Spouse', phone: '' }] as EmergencyContact[],
+    emergencyContacts: [{ name: '', relation: '', phone: '' }] as EmergencyContact[],
     visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
   });
 
@@ -96,10 +118,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<'url' | 'whatsapp' | null>(null);
 
-  // Support ticket state
+  // Support ticket & search/filter state
   const [ticketType, setTicketType] = useState<SupportTicket['type']>('replacement_card');
   const [ticketSubject, setTicketSubject] = useState('');
   const [ticketMessage, setTicketMessage] = useState('');
+  const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
+  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
+  const ticketExpandInitRef = useRef<string | null>(null);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('all');
+  const [orderMethodFilter, setOrderMethodFilter] = useState('all');
+  const [supportSearch, setSupportSearch] = useState('');
+  const [supportStatusFilter, setSupportStatusFilter] = useState('all');
+  const [supportTypeFilter, setSupportTypeFilter] = useState('all');
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -153,10 +185,46 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     ? cards.filter((c) => c.patientId === activePatient.id)
     : [];
   const approvedOrdersForPatient = activePatientOrders.filter((o) => o.status === 'approved');
-  const isPatientPaid = Boolean(
-    activePatient &&
-      (activePatient.cardStatus !== 'pending_payment' || approvedOrdersForPatient.length > 0)
+  const hasActivePlan = isPatientPlanActive(activePatient, activePatientOrders, userProfile);
+  const trialExpired = isPatientTrialExpired(activePatient, activePatientOrders, userProfile);
+  const trialRemainingLabel = getTrialRemainingLabel(activePatient, activePatientOrders, userProfile);
+  const isCardDisabledByUser = Boolean(activePatient && activePatient.publicVisible === false);
+  const isCardUsable = Boolean(activePatient && hasActivePlan && !isCardDisabledByUser);
+
+  const sortedCustomerTickets = useMemo(() => {
+    return [...tickets].sort((a, b) => {
+      const aClosed = isTicketClosedStatus(a.status) ? 1 : 0;
+      const bClosed = isTicketClosedStatus(b.status) ? 1 : 0;
+      if (aClosed !== bClosed) return aClosed - bClosed;
+      return getTicketLastActivityMs(b) - getTicketLastActivityMs(a);
+    });
+  }, [tickets]);
+
+  const customerActiveTickets = useMemo(
+    () => sortedCustomerTickets.filter((t) => !isTicketClosedStatus(t.status)),
+    [sortedCustomerTickets]
   );
+
+  const customerNewReplies = useMemo(
+    () =>
+      customerActiveTickets.filter((t) => {
+        const last = getLatestTicketMessage(t);
+        return last?.senderRole === 'admin' || last?.senderRole === 'super_admin';
+      }),
+    [customerActiveTickets]
+  );
+
+  const latestCustomerActiveId = customerActiveTickets[0]?.id ?? null;
+
+  useEffect(() => {
+    if (latestCustomerActiveId !== ticketExpandInitRef.current) {
+      ticketExpandInitRef.current = latestCustomerActiveId;
+      if (latestCustomerActiveId) {
+        setExpandedTicketId(latestCustomerActiveId);
+      }
+    }
+  }, [latestCustomerActiveId]);
+
   const selectedProduct =
     products.find((p) => p.id === selectedProductId) || products.find((p) => p.active) || products[0];
   const publicProfilePath = activePatient ? `/p/${activePatient.publicSlug}` : '';
@@ -164,6 +232,25 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     typeof window !== 'undefined' && activePatient
       ? `${window.location.origin}/p/${activePatient.publicSlug}`
       : publicProfilePath;
+
+  useEffect(() => {
+    if (!activePatient) return;
+    if (
+      trialExpired &&
+      !hasActivePlan &&
+      activePatient.publicVisible !== false &&
+      !autoDisabledPatientsRef.current.has(activePatient.id)
+    ) {
+      autoDisabledPatientsRef.current.add(activePatient.id);
+      toggleCustomerCardDisabled({
+        patient: activePatient,
+        disable: true,
+        actorRole: role,
+        reason: 'Automatic deactivation on 3-day trial expiration',
+        publicMandatoryFields: formPolicies.publicMandatoryFields,
+      }).catch(() => null);
+    }
+  }, [activePatient?.id, trialExpired, hasActivePlan, activePatient?.publicVisible]);
 
   useEffect(() => {
     if (!activePatient) return;
@@ -187,11 +274,14 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       publicVisible: activePatient.publicVisible !== false,
       emergencyContacts:
         activePatient.emergencyContacts && activePatient.emergencyContacts.length > 0
-          ? activePatient.emergencyContacts
-          : [{ name: '', relation: 'Family', phone: '' }],
+          ? activePatient.emergencyContacts.map((c) => ({
+              ...c,
+              relation: c.relation === 'Emergency Contact' ? '' : c.relation || '',
+            }))
+          : [{ name: '', relation: '', phone: '' }],
       visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS, ...(activePatient.visibilitySettings || {}) },
     });
-  }, [activePatient?.id]);
+  }, [activePatient?.id, activePatient?.publicVisible]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -201,19 +291,19 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const size = 320;
+        const maxDim = 320;
+        const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
+        const targetWidth = Math.max(1, Math.round(img.width * scale));
+        const targetHeight = Math.max(1, Math.round(img.height * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, size, size);
-          const minSide = Math.min(img.width, img.height);
-          const sx = (img.width - minSide) / 2;
-          const sy = (img.height - minSide) / 2;
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-          setFormState((prev) => ({ ...prev, photoUrl: canvas.toDataURL('image/jpeg', 0.85) }));
+          ctx.fillRect(0, 0, targetWidth, targetHeight);
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+          setFormState((prev) => ({ ...prev, photoUrl: canvas.toDataURL('image/jpeg', 0.88) }));
         }
       };
       img.src = String(reader.result);
@@ -222,7 +312,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   };
 
   const handleCopyOverviewLink = async (kind: 'url' | 'whatsapp') => {
-    if (!activePatient || !isPatientPaid) return;
+    if (!activePatient || !isCardUsable) return;
     const text =
       kind === 'url'
         ? publicProfileFullUrl
@@ -230,6 +320,72 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     await navigator.clipboard.writeText(text);
     setCopiedLink(kind);
     setTimeout(() => setCopiedLink(null), 1800);
+  };
+
+  const handleToggleDisableCard = async (disable: boolean) => {
+    if (!activePatient) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      await toggleCustomerCardDisabled({
+        patient: activePatient,
+        disable,
+        actorRole: role,
+        publicMandatoryFields: formPolicies.publicMandatoryFields,
+      });
+      setStatusMsg(
+        disable
+          ? `Card disabled for ${activePatient.fullName}. QR scans, NFC taps, downloads, and public URL access are now blocked.`
+          : `Card re-enabled for ${activePatient.fullName}. Public emergency access is active.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAccountPermanently = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      setStatusMsg('Please type DELETE to confirm permanent account deletion.');
+      return;
+    }
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      await deleteCustomerAccountPermanently({ role, getIdToken });
+      onNavigate('/');
+    } catch (err) {
+      setStatusMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to delete account automatically. Please try signing in again cleanly and retry.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteSpecificProfile = async () => {
+    if (!profilePendingDelete) return;
+    const target = profilePendingDelete;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      await deletePatientProfilePermanently({
+        patient: target,
+        actorRole: role,
+        getIdToken,
+      });
+      setProfilePendingDelete(null);
+      if (selectedPatientId === target.id) {
+        const remaining = patients.filter((p) => p.id !== target.id);
+        setSelectedPatientId(remaining[0]?.id || '');
+      }
+      setStatusMsg(`Deleted patient profile "${target.fullName}" (${target.cardSerial}) and its linked records.`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Unable to delete the selected patient profile.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateNewProfile = async () => {
@@ -254,7 +410,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           medications: '',
           medicalNotes: '',
           organDonor: false,
-          emergencyContacts: [{ name: '', relation: 'Emergency Contact', phone: '' }],
+          emergencyContacts: [{ name: '', relation: '', phone: '' }],
           doctorName: '',
           doctorPhone: '',
           hospitalName: '',
@@ -364,9 +520,12 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setBusy(true);
     setStatusMsg(null);
     try {
+      const newTicketId = makeId('tkt');
       await createSupportTicket({
-        id: makeId('tkt'),
+        id: newTicketId,
         userId: firebaseUser.uid,
+        userName: (userProfile?.displayName || firebaseUser.displayName || 'Customer').slice(0, 120),
+        userEmail: (userProfile?.email || firebaseUser.email || '').slice(0, 254),
         patientId: activePatient?.id || '',
         type: ticketType,
         subject: ticketSubject.trim(),
@@ -375,6 +534,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       });
       setTicketSubject('');
       setTicketMessage('');
+      setExpandedTicketId(newTicketId);
       setStatusMsg('Request submitted to LIFORA Support.');
     } finally {
       setBusy(false);
@@ -405,12 +565,25 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   };
 
   const handleMenuPublicProfile = () => {
-    if (activePatient && isPatientPaid) {
-      onNavigate(`/p/${activePatient.publicSlug}`);
+    if (!activePatient) {
+      setStatusMsg('Create a patient profile first and activate a plan to open your Public Profile.');
       return;
     }
-    setStatusMsg('No active plan for this patient profile yet. Complete payment to activate your Public Profile link.');
-    setTab('orders');
+    if (!hasActivePlan) {
+      setStatusMsg(
+        trialExpired
+          ? 'Your 3-day trial plan has expired. Purchase or renew a plan to reactivate your Public Profile link.'
+          : 'No active plan for this patient profile yet. Complete payment to activate your Public Profile link.'
+      );
+      setTab('orders');
+      return;
+    }
+    if (isCardDisabledByUser) {
+      setStatusMsg('Your card is currently disabled. Re-enable your card on the Overview page to restore public emergency access.');
+      setTab('overview');
+      return;
+    }
+    onNavigate(`/p/${activePatient.publicSlug}`);
   };
 
   const forcedPolicies = activePatient?.adminForcedVisibility || DEFAULT_FORCED_VISIBILITY;
@@ -434,7 +607,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               { id: 'overview', label: 'Overview' },
               { id: 'profile', label: 'Medical Profile' },
               { id: 'vault', label: 'Medical Vault' },
-              { id: 'preview', label: 'Card Preview', locked: !isPatientPaid },
+              { id: 'preview', label: 'Card Preview', locked: !isCardUsable },
               { id: 'orders', label: 'Orders & Payments' },
               { id: 'support', label: 'Support & Replacement' },
             ].map((item) => (
@@ -449,10 +622,29 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       ? 'border-transparent text-slate-400 hover:text-slate-600'
                       : 'border-transparent hover:text-slate-900'
                 }`}
-                title={item.locked ? 'Payment required to unlock Card Preview' : undefined}
+                title={
+                  item.locked
+                    ? !hasActivePlan
+                      ? 'Active plan required to unlock Card Preview'
+                      : 'Card disabled by owner'
+                    : undefined
+                }
               >
                 {item.locked && <Lock className="w-3.5 h-3.5" />}
                 {item.label}
+                {item.id === 'support' && customerActiveTickets.length > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
+                      customerNewReplies.length > 0
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-blue-100 text-blue-800'
+                    }`}
+                  >
+                    {customerNewReplies.length > 0
+                      ? customerNewReplies.length
+                      : customerActiveTickets.length}
+                  </span>
+                )}
               </button>
             ))}
 
@@ -460,14 +652,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               type="button"
               onClick={handleMenuPublicProfile}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                activePatient && isPatientPaid
+                isCardUsable
                   ? 'border-transparent text-[#354BFF] hover:text-[#11126B] font-semibold'
                   : 'border-transparent text-slate-400 hover:text-slate-600'
               }`}
               title={
-                activePatient && isPatientPaid
+                isCardUsable
                   ? `Open ${publicProfilePath}`
-                  : 'Complete payment to activate your public profile link'
+                  : !hasActivePlan
+                    ? 'Active plan required to activate your public profile link'
+                    : 'Card disabled — re-enable your card on Overview'
               }
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -529,6 +723,17 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            {activePatient && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setProfilePendingDelete(activePatient)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Profile
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -541,9 +746,90 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           </div>
         </div>
 
+        {profilePendingDelete && (
+          <div className="bg-red-50 border border-red-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-red-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                Delete Patient Profile: {profilePendingDelete.fullName} ({profilePendingDelete.cardSerial})?
+              </p>
+              <p className="text-xs text-red-800">
+                This permanently removes only this patient profile, its public emergency link (/p/{profilePendingDelete.publicSlug}), associated cards, orders, and vault files. Your LIFORA account and other patient profiles will stay intact.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmDeleteSpecificProfile}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0"
+              >
+                {busy ? 'Deleting Profile...' : 'Confirm Delete Profile'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setProfilePendingDelete(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {statusMsg && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium px-4 py-3 rounded-xl no-print">
             {statusMsg}
+          </div>
+        )}
+
+        {tab !== 'support' && customerActiveTickets.length > 0 && (
+          <div
+            className={`rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border no-print ${
+              customerNewReplies.length > 0
+                ? 'bg-blue-50 border-blue-300 text-blue-950'
+                : 'bg-slate-100 border-slate-200 text-slate-800'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-xs min-w-0">
+              <Bell
+                className={`w-4 h-4 shrink-0 ${
+                  customerNewReplies.length > 0 ? 'text-blue-700' : 'text-slate-600'
+                }`}
+              />
+              <span className="truncate">
+                {customerNewReplies.length > 0 ? (
+                  <>
+                    <strong>New Support Reply</strong> on &ldquo;{customerNewReplies[0].subject}&rdquo;
+                  </>
+                ) : (
+                  <>
+                    <strong>
+                      {customerActiveTickets.length} Active Support{' '}
+                      {customerActiveTickets.length === 1 ? 'Chat' : 'Chats'}
+                    </strong>{' '}
+                    — &ldquo;{customerActiveTickets[0].subject}&rdquo;
+                  </>
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('support');
+                setExpandedTicketId(
+                  customerNewReplies[0]?.id || customerActiveTickets[0]?.id || null
+                );
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold text-white rounded-lg whitespace-nowrap shrink-0 ${
+                customerNewReplies.length > 0
+                  ? 'bg-blue-700 hover:bg-blue-800'
+                  : 'bg-slate-800 hover:bg-slate-900'
+              }`}
+            >
+              View Chat
+            </button>
           </div>
         )}
 
@@ -553,7 +839,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             { id: 'overview', label: 'Overview' },
             { id: 'profile', label: 'Medical Profile' },
             { id: 'vault', label: 'Medical Vault' },
-            { id: 'preview', label: 'Card Preview', locked: !isPatientPaid },
+            { id: 'preview', label: 'Card Preview', locked: !isCardUsable },
             { id: 'orders', label: 'Orders' },
             { id: 'support', label: 'Support' },
           ].map((item) => (
@@ -571,13 +857,28 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             >
               {item.locked && <Lock className="w-3 h-3" />}
               {item.label}
+              {item.id === 'support' && customerActiveTickets.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
+                    customerNewReplies.length > 0
+                      ? 'bg-rose-600 text-white'
+                      : tab === item.id
+                        ? 'bg-white/20 text-white'
+                        : 'bg-blue-100 text-blue-800'
+                  }`}
+                >
+                  {customerNewReplies.length > 0
+                    ? customerNewReplies.length
+                    : customerActiveTickets.length}
+                </span>
+              )}
             </button>
           ))}
           <button
             type="button"
             onClick={handleMenuPublicProfile}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
-              activePatient && isPatientPaid
+              isCardUsable
                 ? 'bg-indigo-50 border border-indigo-200 text-[#354BFF]'
                 : 'bg-slate-100 border border-slate-200 text-slate-400'
             }`}
@@ -596,7 +897,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <p className="mt-1 text-xl font-bold text-slate-900 capitalize">
                   {userProfile?.accessType || 'standard'} · {userProfile?.status || 'active'}
                 </p>
-                <p className="mt-2 text-xs text-slate-500">Role: Customer Portal</p>
+                <p className="mt-2 text-xs text-slate-500">
+                  {trialRemainingLabel ? trialRemainingLabel : 'Role: Customer Portal'}
+                </p>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl p-6">
@@ -604,7 +907,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <p className="mt-3 text-xs text-slate-500">Patient Profiles</p>
                 <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900">{patients.length}</p>
                 <p className="mt-2 text-xs text-slate-500">
-                  Active Card Status: {activePatient?.cardStatus || 'Not set up'}
+                  Card Status: {activePatient ? (isCardDisabledByUser ? 'Disabled by You' : activePatient.cardStatus) : 'Not set up'}
                 </p>
               </div>
 
@@ -615,23 +918,34 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   {activePatientOrders.length} Orders · {activePatientCards.length} Cards
                 </p>
                 <p className="mt-2 text-xs text-slate-500">
-                  {activePatient && isPatientPaid
-                    ? `Plan Active · Public ID: ${publicProfilePath}`
-                    : 'No active plan — complete payment to activate'}
+                  {isCardUsable
+                    ? trialRemainingLabel
+                      ? `Trial Active (${trialRemainingLabel}) · ${publicProfilePath}`
+                      : `Plan Active · Public ID: ${publicProfilePath}`
+                    : trialExpired
+                      ? '3-Day Trial Expired — renew or purchase a plan'
+                      : isCardDisabledByUser
+                        ? 'Card Disabled — QR scan & NFC tap blocked'
+                        : 'No active plan — complete payment to activate'}
                 </p>
               </div>
             </div>
 
-            {/* Dedicated Public Profile Link Card on Overview */}
+            {/* Dedicated Public Profile Link & Card Control on Overview */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-xs font-semibold uppercase tracking-wide text-[#354BFF]">
-                  Public Emergency Profile Link
+                  Public Emergency Profile &amp; Card Access Control
                 </p>
-                {activePatient && isPatientPaid ? (
+                {isCardUsable && activePatient ? (
                   <>
                     <p className="text-sm font-semibold text-slate-900">
                       {activePatient.fullName} ({activePatient.cardSerial})
+                      {trialRemainingLabel && (
+                        <span className="ml-2 text-xs font-semibold text-amber-700">
+                          · {trialRemainingLabel}
+                        </span>
+                      )}
                     </p>
                     <p className="text-xs text-slate-600">
                       Public Link (Read-Only):{' '}
@@ -647,19 +961,27 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       </a>
                     </p>
                   </>
+                ) : activePatient && trialExpired && !hasActivePlan ? (
+                  <p className="text-sm text-red-700 font-medium">
+                    Your 3-day trial plan for <span className="font-bold">{activePatient.fullName}</span> has expired. Card scan, download, copy, and public profile access are disabled until you purchase or renew a plan.
+                  </p>
+                ) : activePatient && hasActivePlan && isCardDisabledByUser ? (
+                  <p className="text-sm text-amber-800 font-medium">
+                    Card Disabled for <span className="font-bold">{activePatient.fullName}</span>. No medical information will be accessible when scanned via QR or tapped via NFC. Re-enable below at any time.
+                  </p>
                 ) : activePatient ? (
                   <p className="text-sm text-slate-600">
-                    No active plan for <span className="font-semibold text-slate-900">{activePatient.fullName}</span>. Complete plan payment to activate your public emergency link and watermark-free card preview.
+                    No active plan for <span className="font-semibold text-slate-900">{activePatient.fullName}</span>. Purchase a plan to enable card scan, download, copy, and public emergency link.
                   </p>
                 ) : (
                   <p className="text-sm text-slate-600">
-                    Create a patient profile and complete payment to generate your public emergency link.
+                    Create a patient profile and complete a plan purchase to generate your public emergency link.
                   </p>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {activePatient && isPatientPaid ? (
+                {isCardUsable && activePatient ? (
                   <>
                     <button
                       type="button"
@@ -712,7 +1034,26 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       <ExternalLink className="w-3.5 h-3.5" />
                       Open Public Profile
                     </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleToggleDisableCard(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      Disable Card
+                    </button>
                   </>
+                ) : activePatient && hasActivePlan && isCardDisabledByUser ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleDisableCard(false)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    Re-enable Card Access
+                  </button>
                 ) : activePatient ? (
                   <button
                     type="button"
@@ -720,7 +1061,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
-                    Choose Plan &amp; Pay
+                    {trialExpired ? 'Renew / Purchase Plan' : 'Choose Plan & Pay'}
                   </button>
                 ) : (
                   <button
@@ -732,6 +1073,95 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     New Patient Profile
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* Danger Zone Separator & Deletion Controls */}
+            <div className="border-t border-slate-300 pt-6 space-y-3">
+              <h2 className="text-base font-bold text-red-700">Danger Zone</h2>
+              {activePatient && (
+                <div className="bg-white border border-red-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Trash2 className="w-4 h-4 text-red-600" />
+                      Delete Specific Patient Profile
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Permanently delete <span className="font-semibold text-slate-900">{activePatient.fullName}</span> ({activePatient.cardSerial}), including its public emergency link, cards, orders, and vault files, without deleting your account or other profiles.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setProfilePendingDelete(activePatient)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Selected Profile
+                  </button>
+                </div>
+              )}
+              <div className="bg-white border border-red-200 rounded-xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600" />
+                      Account Privacy &amp; Permanent Deletion
+                    </h3>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Permanently delete your LIFORA account, all patient profiles, public emergency links, card records, orders, and uploaded medical vault files. This action cannot be undone.
+                  </p>
+                </div>
+                {!showDeleteAccountBox && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteAccountBox(true);
+                      setDeleteConfirmText('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete My Account Permanently
+                  </button>
+                )}
+              </div>
+
+              {showDeleteAccountBox && (
+                <div className="border-t border-red-100 pt-4 space-y-3">
+                  <p className="text-xs font-semibold text-red-800">
+                    Type <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">DELETE</span> below to permanently erase your account and all stored medical data:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      placeholder="Type DELETE to confirm"
+                      className="border border-red-300 rounded-lg px-3 py-2 text-sm font-mono w-60"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                      onClick={handleDeleteAccountPermanently}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
+                    >
+                      {busy ? 'Deleting Account...' : 'Confirm Permanent Deletion'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setShowDeleteAccountBox(false);
+                        setDeleteConfirmText('');
+                      }}
+                      className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
               </div>
             </div>
           </div>
@@ -753,7 +1183,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   onChange={(e) => setFormState((s) => ({ ...s, publicVisible: e.target.checked }))}
                   className="rounded border-slate-300"
                 />
-                Enable Public Emergency Access
+                Enable Card &amp; Public Emergency Access (Uncheck to Disable Card)
               </label>
             </div>
 
@@ -841,13 +1271,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Patient Photograph (Auto-Fit Square)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Patient Photograph (Auto-Fit)</label>
                 <div className="flex items-center gap-3">
                   {formState.photoUrl ? (
                     <img
                       src={formState.photoUrl}
                       alt="Patient preview"
-                      className="w-16 h-16 rounded-xl object-cover object-center border border-slate-200 shrink-0"
+                      className="w-16 h-16 rounded-xl object-contain bg-slate-50 p-0.5 border border-slate-200 shrink-0"
                     />
                   ) : (
                     <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-semibold text-slate-400 shrink-0">
@@ -863,20 +1293,54 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     />
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-500">
-                        Automatically centered &amp; cropped to fit card &amp; public profile.
+                        Automatically scaled proportionally to fit card &amp; public profile without cropping.
                       </span>
-                      {formState.photoUrl && (
+                      {formState.photoUrl ? (
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setShowProfilePhotoEditor(true)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#354BFF] hover:underline"
+                          >
+                            <Crop className="w-3 h-3" />
+                            Edit / Crop / Resize
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormState((s) => ({ ...s, photoUrl: '' }))}
+                            className="text-[11px] font-semibold text-red-600 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => setFormState((s) => ({ ...s, photoUrl: '' }))}
-                          className="text-[11px] font-semibold text-red-600 hover:underline shrink-0"
+                          onClick={() => setShowProfilePhotoEditor(true)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#354BFF] hover:underline shrink-0"
                         >
-                          Remove
+                          <Crop className="w-3 h-3" />
+                          Open Photo Editor
                         </button>
                       )}
                     </div>
                   </div>
                 </div>
+                <CardPhotoEditorModal
+                  isOpen={showProfilePhotoEditor}
+                  initialPhotoUrl={formState.photoUrl}
+                  frameShape={
+                    !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                      ? 'circle'
+                      : 'rounded'
+                  }
+                  onClose={() => setShowProfilePhotoEditor(false)}
+                  onSave={(croppedDataUrl) => {
+                    setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));
+                    setShowProfilePhotoEditor(false);
+                    setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to persist changes.');
+                  }}
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Residential Address</label>
@@ -963,39 +1427,48 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             <div className="border-t border-slate-100 pt-4">
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Emergency Contact</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  placeholder="Contact Name"
-                  value={formState.emergencyContacts[0]?.name || ''}
-                  onChange={(e) => {
-                    const next = [...formState.emergencyContacts];
-                    next[0] = { ...(next[0] || { relation: 'Family', phone: '' }), name: e.target.value };
-                    setFormState((s) => ({ ...s, emergencyContacts: next }));
-                  }}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Relationship"
-                  value={formState.emergencyContacts[0]?.relation || ''}
-                  onChange={(e) => {
-                    const next = [...formState.emergencyContacts];
-                    next[0] = { ...(next[0] || { name: '', phone: '' }), relation: e.target.value };
-                    setFormState((s) => ({ ...s, emergencyContacts: next }));
-                  }}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Phone Number"
-                  value={formState.emergencyContacts[0]?.phone || ''}
-                  onChange={(e) => {
-                    const next = [...formState.emergencyContacts];
-                    next[0] = { ...(next[0] || { name: '', relation: 'Family' }), phone: e.target.value };
-                    setFormState((s) => ({ ...s, emergencyContacts: next }));
-                  }}
-                  className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Contact Name</label>
+                  <input
+                    type="text"
+                    placeholder="Contact Name"
+                    value={formState.emergencyContacts[0]?.name || ''}
+                    onChange={(e) => {
+                      const next = [...formState.emergencyContacts];
+                      next[0] = { ...(next[0] || { relation: '', phone: '' }), name: e.target.value };
+                      setFormState((s) => ({ ...s, emergencyContacts: next }));
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Relation</label>
+                  <input
+                    type="text"
+                    placeholder="Relation"
+                    value={formState.emergencyContacts[0]?.relation || ''}
+                    onChange={(e) => {
+                      const next = [...formState.emergencyContacts];
+                      next[0] = { ...(next[0] || { name: '', phone: '' }), relation: e.target.value };
+                      setFormState((s) => ({ ...s, emergencyContacts: next }));
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
+                  <input
+                    type="text"
+                    placeholder="Phone Number"
+                    value={formState.emergencyContacts[0]?.phone || ''}
+                    onChange={(e) => {
+                      const next = [...formState.emergencyContacts];
+                      next[0] = { ...(next[0] || { name: '', relation: '' }), phone: e.target.value };
+                      setFormState((s) => ({ ...s, emergencyContacts: next }));
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1102,12 +1575,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   Customer Card &amp; QR Preview
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {activePatient && isPatientPaid
-                    ? 'Watermark-free card preview, print, download, and public URL sharing unlocked for your paid plan.'
-                    : 'Card preview unlocks automatically once payment for the selected patient profile is verified.'}
+                  {isCardUsable
+                    ? 'Watermark-free card preview, print, download, and public URL sharing unlocked for your active plan.'
+                    : trialExpired
+                      ? 'Your 3-day trial plan has expired. Card scan, download, and copy are disabled until a new plan is purchased or renewed.'
+                      : isCardDisabledByUser
+                        ? 'Card access is currently disabled by you. Re-enable your card to unlock QR scans, NFC taps, downloads, and link copying.'
+                        : 'Card scan, download, and copy are disabled until an active plan is verified.'}
                 </p>
               </div>
-              {activePatient && isPatientPaid && (
+              {activePatient && isCardUsable && (
                 <button
                   type="button"
                   onClick={() => onNavigate(publicProfilePath)}
@@ -1129,17 +1606,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   Create Patient Profile
                 </button>
               </div>
-            ) : !isPatientPaid ? (
+            ) : !hasActivePlan ? (
               <div className="bg-white border border-amber-200 rounded-xl p-8 text-center max-w-2xl mx-auto">
                 <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto" />
                 <h3 className="mt-4 text-lg font-bold text-slate-900">
-                  No Active Plan for {activePatient.fullName}
+                  {trialExpired
+                    ? `3-Day Trial Expired for ${activePatient.fullName}`
+                    : `No Active Plan for ${activePatient.fullName}`}
                 </h3>
                 <p className="mt-2 text-sm text-slate-600">
-                  Card Preview is disabled for this patient profile because payment has not been completed or approved yet.
+                  {trialExpired
+                    ? 'Your 3-day LIFORA trial has ended. Card scan, download, copy, and public profile link are now disabled.'
+                    : 'Card scan, download, and copy are disabled for this patient profile because there is no active plan yet.'}
                   {activePatientOrders.some((o) => o.status === 'pending')
                     ? ' You have a pending payment waiting for administrator approval.'
-                    : ' Select a plan and complete payment to unlock your watermark-free Card & QR Preview.'}
+                    : ' Purchase or renew a plan below to re-enable your card, downloads, copy tools, and public emergency link.'}
                 </p>
                 <button
                   type="button"
@@ -1147,11 +1628,30 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg"
                 >
                   <CreditCard className="w-4 h-4" />
-                  Go to Plans &amp; Payment
+                  {trialExpired ? 'Renew / Purchase Plan' : 'Go to Plans & Payment'}
+                </button>
+              </div>
+            ) : isCardDisabledByUser ? (
+              <div className="bg-white border border-red-200 rounded-xl p-8 text-center max-w-2xl mx-auto">
+                <Power className="w-10 h-10 text-red-600 mx-auto" />
+                <h3 className="mt-4 text-lg font-bold text-slate-900">
+                  Card Disabled by You
+                </h3>
+                <p className="mt-2 text-sm text-slate-600">
+                  No medical information is accessible when this card is scanned or tapped via NFC. Card download, print, and public URL copying are also paused while disabled.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleToggleDisableCard(false)}
+                  className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                >
+                  <Power className="w-4 h-4" />
+                  Re-enable Card Access
                 </button>
               </div>
             ) : (
-              <CardArtworkStudio patient={activePatient} mode="customer" isApproved={isPatientPaid} />
+              <CardArtworkStudio patient={activePatient} mode="customer" isApproved={true} />
             )}
           </div>
         )}
@@ -1163,13 +1663,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Payment Details for Selected Patient
+                    Payment &amp; Plan Details for Selected Patient
                   </p>
                   <h2 className="mt-1 text-base font-bold text-slate-900">
                     {activePatient.fullName} · <span className="font-mono text-sm">{activePatient.cardSerial}</span>
                   </h2>
                   <p className="mt-1 text-xs text-slate-600">
                     Card Status: <span className="font-mono font-semibold">{activePatient.cardStatus}</span>
+                    {trialRemainingLabel && (
+                      <>
+                        {' · '}
+                        <span className={trialExpired ? 'font-semibold text-red-700' : 'font-semibold text-amber-700'}>
+                          {trialRemainingLabel}
+                        </span>
+                      </>
+                    )}
                     {approvedOrdersForPatient.length > 0 && (
                       <>
                         {' · '}Latest Approved Plan:{' '}
@@ -1182,10 +1690,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {isPatientPaid ? (
+                  {hasActivePlan ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Active Paid Plan
+                      {trialRemainingLabel ? '3-Day Trial Active' : 'Active Paid Plan'}
+                    </span>
+                  ) : trialExpired ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 border border-red-200">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      3-Day Trial Expired · Renew Plan
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
@@ -1303,9 +1816,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 </div>
 
                 {(() => {
-                  const displayedOrders =
+                  const baseOrders =
                     showAllPatientOrders || !activePatient ? orders : activePatientOrders;
-                  if (displayedOrders.length === 0) {
+                  const oq = orderSearch.trim().toLowerCase();
+                  const displayedOrders = baseOrders.filter((o) => {
+                    if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+                    if (orderMethodFilter !== 'all' && o.paymentMethod !== orderMethodFilter) return false;
+                    if (!oq) return true;
+                    const patName =
+                      patients.find((p) => p.id === o.patientId)?.fullName || '';
+                    return (
+                      o.productName.toLowerCase().includes(oq) ||
+                      (o.transactionRef || '').toLowerCase().includes(oq) ||
+                      o.id.toLowerCase().includes(oq) ||
+                      patName.toLowerCase().includes(oq)
+                    );
+                  });
+
+                  if (baseOrders.length === 0) {
                     return (
                       <p className="text-sm text-slate-500">
                         No payment orders recorded for {activePatient?.fullName || 'your account'} yet.
@@ -1313,92 +1841,138 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     );
                   }
                   return (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="border-b border-slate-200 text-slate-500">
-                          <tr>
-                            <th className="py-2 pr-3">Product / Plan</th>
-                            <th className="py-2 pr-3">Amount</th>
-                            <th className="py-2 pr-3">Method</th>
-                            <th className="py-2 pr-3">Reference</th>
-                            <th className="py-2 pr-3">Status</th>
-                            <th className="py-2 text-right">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {displayedOrders.map((o) => {
-                            const canDelete = o.status === 'pending' || o.status === 'rejected';
-                            const isConfirming = confirmDeleteOrderId === o.id;
-                            const patName =
-                              patients.find((p) => p.id === o.patientId)?.fullName || '';
-                            return (
-                              <tr key={o.id}>
-                                <td className="py-2.5 pr-3">
-                                  <p className="font-medium text-slate-900">{o.productName}</p>
-                                  {showAllPatientOrders && patName && (
-                                    <p className="text-[11px] text-slate-500">{patName}</p>
-                                  )}
-                                </td>
-                                <td className="py-2.5 pr-3 font-mono tabular-nums whitespace-nowrap">
-                                  {o.currency} {o.amount}
-                                </td>
-                                <td className="py-2.5 pr-3">{o.paymentMethod}</td>
-                                <td className="py-2.5 pr-3 font-mono">{o.transactionRef || '—'}</td>
-                                <td className="py-2.5 pr-3 font-semibold capitalize">
-                                  <span
-                                    className={
-                                      o.status === 'approved'
-                                        ? 'text-emerald-700'
-                                        : o.status === 'rejected'
-                                          ? 'text-red-700'
-                                          : 'text-amber-700'
-                                    }
-                                  >
-                                    {o.status}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 text-right whitespace-nowrap">
-                                  {canDelete ? (
-                                    isConfirming ? (
-                                      <div className="inline-flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          disabled={busy}
-                                          onClick={() => handleDeletePendingOrder(o)}
-                                          className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded"
-                                        >
-                                          Confirm
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={busy}
-                                          onClick={() => setConfirmDeleteOrderId(null)}
-                                          className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        onClick={() => setConfirmDeleteOrderId(o.id)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md"
-                                        title="Delete pending order / cart item"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                        Delete
-                                      </button>
-                                    )
-                                  ) : (
-                                    <span className="text-[11px] text-slate-400">Locked</span>
-                                  )}
+                    <div className="space-y-3">
+                      <SearchFilterBar
+                        searchValue={orderSearch}
+                        onSearchChange={setOrderSearch}
+                        searchPlaceholder="Search plan, reference/UTR, or patient..."
+                        filters={[
+                          {
+                            id: 'cust-ord-status',
+                            label: 'Status',
+                            value: orderStatusFilter,
+                            onChange: setOrderStatusFilter,
+                            options: [
+                              { value: 'all', label: 'All Statuses' },
+                              { value: 'pending', label: 'Pending' },
+                              { value: 'approved', label: 'Approved' },
+                              { value: 'rejected', label: 'Rejected' },
+                              { value: 'refunded', label: 'Refunded' },
+                            ],
+                          },
+                          {
+                            id: 'cust-ord-method',
+                            label: 'Method',
+                            value: orderMethodFilter,
+                            onChange: setOrderMethodFilter,
+                            options: [
+                              { value: 'all', label: 'All Methods' },
+                              { value: 'offline_upi', label: 'Offline UPI' },
+                              { value: 'bank_transfer', label: 'Bank Transfer' },
+                              { value: 'online', label: 'Online' },
+                            ],
+                          },
+                        ]}
+                        totalCount={baseOrders.length}
+                        filteredCount={displayedOrders.length}
+                        itemLabel="orders"
+                      />
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-slate-200 text-slate-500">
+                            <tr>
+                              <th className="py-2 pr-3">Product / Plan</th>
+                              <th className="py-2 pr-3">Amount</th>
+                              <th className="py-2 pr-3">Method</th>
+                              <th className="py-2 pr-3">Reference</th>
+                              <th className="py-2 pr-3">Status</th>
+                              <th className="py-2 text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {displayedOrders.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="py-6 text-center text-slate-500">
+                                  No matching orders found.
                                 </td>
                               </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                            ) : (
+                              displayedOrders.map((o) => {
+                                const canDelete = o.status === 'pending' || o.status === 'rejected';
+                                const isConfirming = confirmDeleteOrderId === o.id;
+                                const patName =
+                                  patients.find((p) => p.id === o.patientId)?.fullName || '';
+                                return (
+                                  <tr key={o.id}>
+                                    <td className="py-2.5 pr-3">
+                                      <p className="font-medium text-slate-900">{o.productName}</p>
+                                      {showAllPatientOrders && patName && (
+                                        <p className="text-[11px] text-slate-500">{patName}</p>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 pr-3 font-mono tabular-nums whitespace-nowrap">
+                                      {o.currency} {o.amount}
+                                    </td>
+                                    <td className="py-2.5 pr-3">{o.paymentMethod}</td>
+                                    <td className="py-2.5 pr-3 font-mono">{o.transactionRef || '—'}</td>
+                                    <td className="py-2.5 pr-3 font-semibold capitalize">
+                                      <span
+                                        className={
+                                          o.status === 'approved'
+                                            ? 'text-emerald-700'
+                                            : o.status === 'rejected'
+                                              ? 'text-red-700'
+                                              : 'text-amber-700'
+                                        }
+                                      >
+                                        {o.status}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 text-right whitespace-nowrap">
+                                      {canDelete ? (
+                                        isConfirming ? (
+                                          <div className="inline-flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => handleDeletePendingOrder(o)}
+                                              className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded"
+                                            >
+                                              Confirm
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => setConfirmDeleteOrderId(null)}
+                                              className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => setConfirmDeleteOrderId(o.id)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md"
+                                            title="Delete pending order / cart item"
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                            Delete
+                                          </button>
+                                        )
+                                      ) : (
+                                        <span className="text-[11px] text-slate-400">Locked</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   );
                 })()}
@@ -1456,31 +2030,140 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </button>
             </form>
 
-            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
-              <h2 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-slate-500" />
-                Your Support &amp; Replacement History
-              </h2>
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-slate-500" />
+                  Support &amp; Replacement Chats ({tickets.length})
+                </h2>
+                {tickets.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-blue-800 border border-blue-200">
+                      <span className="w-2 h-2 rounded-full bg-blue-600" />
+                      Active: {customerActiveTickets.length}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      Closed: {tickets.length - customerActiveTickets.length}
+                    </span>
+                  </div>
+                )}
+              </div>
               {tickets.length === 0 ? (
                 <p className="text-sm text-slate-500">No support requests opened.</p>
-              ) : (
-                <div className="space-y-3">
-                  {tickets.map((t) => (
-                    <div key={t.id} className="border border-slate-200 rounded-lg p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-slate-900">{t.subject}</p>
-                        <span className="text-xs font-mono text-slate-600 capitalize">{t.status}</span>
+              ) : (() => {
+                const sq = supportSearch.trim().toLowerCase();
+                const filteredCustomerTickets = sortedCustomerTickets.filter((t) => {
+                  if (supportStatusFilter === 'open' && t.status !== 'open') return false;
+                  if (supportStatusFilter === 'in_progress' && t.status !== 'in_progress') return false;
+                  if (
+                    supportStatusFilter === 'closed_all' &&
+                    t.status !== 'closed' &&
+                    t.status !== 'resolved'
+                  ) {
+                    return false;
+                  }
+                  if (supportTypeFilter !== 'all' && t.type !== supportTypeFilter) return false;
+                  if (!sq) return true;
+                  const inReplies = (t.messages || []).some((m) => m.text.toLowerCase().includes(sq));
+                  return (
+                    t.subject.toLowerCase().includes(sq) ||
+                    t.message.toLowerCase().includes(sq) ||
+                    inReplies
+                  );
+                });
+
+                return (
+                  <div className="space-y-4">
+                    <SearchFilterBar
+                      searchValue={supportSearch}
+                      onSearchChange={setSupportSearch}
+                      searchPlaceholder="Search subject or conversation..."
+                      filters={[
+                        {
+                          id: 'cust-tkt-status',
+                          label: 'Status',
+                          value: supportStatusFilter,
+                          onChange: setSupportStatusFilter,
+                          options: [
+                            { value: 'all', label: 'All Statuses' },
+                            { value: 'open', label: 'Open' },
+                            { value: 'in_progress', label: 'In Progress' },
+                            { value: 'closed_all', label: 'Resolved & Closed' },
+                          ],
+                        },
+                        {
+                          id: 'cust-tkt-type',
+                          label: 'Type',
+                          value: supportTypeFilter,
+                          onChange: setSupportTypeFilter,
+                          options: [
+                            { value: 'all', label: 'All Types' },
+                            { value: 'replacement_card', label: 'Replacement Card' },
+                            { value: 'profile_help', label: 'Profile Help' },
+                            { value: 'billing', label: 'Billing' },
+                            { value: 'general', label: 'General' },
+                          ],
+                        },
+                      ]}
+                      totalCount={tickets.length}
+                      filteredCount={filteredCustomerTickets.length}
+                      itemLabel="tickets"
+                    />
+
+                    {filteredCustomerTickets.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">
+                        No matching support tickets found.
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {filteredCustomerTickets.map((t) => (
+                          <SupportTicketThread
+                            key={t.id}
+                            ticket={t}
+                            viewerRole="customer"
+                            expanded={expandedTicketId === t.id}
+                            onToggleExpand={() =>
+                              setExpandedTicketId((prev) => (prev === t.id ? null : t.id))
+                            }
+                            customerName={userProfile?.displayName || firebaseUser?.displayName || 'You'}
+                            customerEmail={userProfile?.email || firebaseUser?.email || ''}
+                            replyDraft={ticketReplies[t.id] || ''}
+                            onReplyDraftChange={(val) =>
+                              setTicketReplies((prev) => ({ ...prev, [t.id]: val }))
+                            }
+                            busy={replyBusyId === t.id}
+                            onSendReply={async () => {
+                              const text = (ticketReplies[t.id] || '').trim();
+                              if (!text || !firebaseUser) return;
+                              setReplyBusyId(t.id);
+                              setStatusMsg(null);
+                              try {
+                                await replyToSupportTicket({
+                                  ticket: t,
+                                  text,
+                                  senderName:
+                                    userProfile?.displayName || firebaseUser.displayName || 'Customer',
+                                  senderEmail: userProfile?.email || firebaseUser.email || '',
+                                  senderRole: 'customer',
+                                });
+                                setTicketReplies((prev) => ({ ...prev, [t.id]: '' }));
+                                setStatusMsg('Your reply has been sent to LIFORA Support.');
+                              } catch (err) {
+                                setStatusMsg(
+                                  err instanceof Error ? err.message : 'Unable to send reply.'
+                                );
+                              } finally {
+                                setReplyBusyId(null);
+                              }
+                            }}
+                          />
+                        ))}
                       </div>
-                      <p className="mt-1 text-xs text-slate-600">{t.message}</p>
-                      {t.adminNotes && (
-                        <p className="mt-2 text-xs text-blue-800 bg-blue-50 p-2 rounded">
-                          Admin Note: {t.adminNotes}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

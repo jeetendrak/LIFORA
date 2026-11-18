@@ -21,13 +21,51 @@
 }
 
 @media print {
+  @page {
+    margin: 8mm;
+  }
   .no-print {
     display: none !important;
   }
   .print-only-sheet {
     display: block !important;
   }
+  .cr80-print-grid {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 8mm !important;
+  }
+  .cr80-print-pair {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: flex-start !important;
+    gap: 6mm !important;
+    width: 100% !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .cr80-print-item {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .cr80-print-card {
+    width: 85.60mm !important;
+    height: 53.98mm !important;
+    min-width: 85.60mm !important;
+    min-height: 53.98mm !important;
+    max-width: 85.60mm !important;
+    max-height: 53.98mm !important;
+    overflow: hidden !important;
+    display: block !important;
+  }
+  .cr80-print-card svg {
+    width: 85.60mm !important;
+    height: 53.98mm !important;
+    display: block !important;
+  }
   body {
     background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }

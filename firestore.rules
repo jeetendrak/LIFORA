@@ -159,6 +159,11 @@ service cloud.firestore {
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
         && (!('visibilitySettings' in data) || data.visibilitySettings is map)
         && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
+        && (!('planType' in data) || data.planType in ['paid', 'trial', 'complimentary'])
+        && (!('planExpiresAt' in data) || (data.planExpiresAt is string && data.planExpiresAt.size() <= 40))
+        && (!('userCardApproved' in data) || data.userCardApproved is bool)
+        && (!('userCardApprovedAt' in data) || (data.userCardApprovedAt is string && data.userCardApprovedAt.size() <= 40))
+        && (!('userCardApprovedTemplateId' in data) || (data.userCardApprovedTemplateId is string && data.userCardApprovedTemplateId.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -187,6 +192,7 @@ service cloud.firestore {
         && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
         && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
         && data.updatedAt is timestamp;
     }
 
@@ -261,12 +267,28 @@ service cloud.firestore {
     function isValidSupportTicket(data) {
       return data.id is string && isValidId(data.id)
         && data.userId is string && isValidId(data.userId)
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 120))
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 254))
         && (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 128))
         && data.type in ['replacement_card', 'profile_help', 'billing', 'general']
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
         && data.status in ['open', 'in_progress', 'resolved', 'closed']
         && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
+        && (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 40))
+        && (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 120))
+        && (!('messages' in data) || (
+          data.messages is list &&
+          data.messages.size() >= 1 &&
+          data.messages.size() <= 100 &&
+          data.messages[0] is map &&
+          data.messages[0].id is string &&
+          data.messages[0].senderId is string &&
+          data.messages[0].senderRole in ['customer', 'admin', 'super_admin'] &&
+          data.messages[0].text is string &&
+          data.messages[0].text.size() >= 1 &&
+          data.messages[0].text.size() <= 1500
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -382,7 +404,9 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && (
-        isSuperAdmin() || (hasPermission('userManagement') && existing().role == 'customer')
+        isSuperAdmin() ||
+        (hasPermission('userManagement') && existing().role == 'customer') ||
+        (isVerified() && isOwner(userId))
       );
     }
 
@@ -434,8 +458,10 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(userId) && isSuperAdmin()
-        && existing().email.lower() != 'jeetendrakulkarni05@gmail.com';
+      allow delete: if isValidId(userId) && (
+        (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni05@gmail.com') ||
+        (isVerified() && isOwner(userId))
+      );
     }
 
     // Pre-provisioned User/Admin Invites
@@ -489,7 +515,7 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -510,15 +536,21 @@ service cloud.firestore {
               'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
               'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName',
               'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible',
-              'visibilitySettings', 'templateId', 'updatedAt'
+              'visibilitySettings', 'templateId', 'userCardApproved',
+              'userCardApprovedAt', 'userCardApprovedTemplateId', 'updatedAt'
             ])
           ) ||
           hasPermission('patientManagement') ||
           hasPermission('cardManagement') ||
-          hasPermission('publicProfileManagement')
+          hasPermission('publicProfileManagement') ||
+          hasPermission('paymentManagement')
         );
 
-      allow delete: if isValidId(patientId) && (isSuperAdmin() || hasPermission('patientManagement'));
+      allow delete: if isValidId(patientId) && (
+        isSuperAdmin() ||
+        hasPermission('patientManagement') ||
+        (isVerified() && existing().ownerId == request.auth.uid)
+      );
     }
 
     // PII-Isolated Public Emergency Profiles (QR / NFC landing view)
@@ -535,14 +567,15 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'expiresAt', 'updatedAt'])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
         && (
           (incoming().ownerId == request.auth.uid && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid) ||
           hasPermission('patientManagement') ||
-          hasPermission('publicProfileManagement')
+          hasPermission('publicProfileManagement') ||
+          hasPermission('paymentManagement')
         );
 
       allow update: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
@@ -554,10 +587,15 @@ service cloud.firestore {
           existing().ownerId == request.auth.uid ||
           hasPermission('patientManagement') ||
           hasPermission('publicProfileManagement') ||
-          hasPermission('cardManagement')
+          hasPermission('cardManagement') ||
+          hasPermission('paymentManagement')
         );
 
-      allow delete: if isValidId(slug) && (isSuperAdmin() || hasPermission('patientManagement'));
+      allow delete: if isValidId(slug) && (
+        isSuperAdmin() ||
+        hasPermission('patientManagement') ||
+        (isVerified() && existing().ownerId == request.auth.uid)
+      );
     }
 
     // Orders & Payments
@@ -597,7 +635,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(orderId) && (
         isSuperAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid && existing().status in ['pending', 'rejected'])
+        (isVerified() && existing().userId == request.auth.uid)
       );
     }
 
@@ -639,7 +677,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(cardId) && (
         isSuperAdmin() ||
-        (isVerified() && existing().ownerId == request.auth.uid && existing().productionStatus == 'pending')
+        (isVerified() && existing().ownerId == request.auth.uid)
       );
     }
 
@@ -730,7 +768,7 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming())
         && incoming().keys().hasAll(['id', 'userId', 'type', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'userId', 'patientId', 'type', 'subject', 'message', 'status', 'adminNotes', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'userName', 'userEmail', 'patientId', 'type', 'subject', 'message', 'status', 'adminNotes', 'messages', 'closedAt', 'resolvedBy', 'createdAt', 'updatedAt'])
         && incoming().id == ticketId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -741,9 +779,25 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && hasPermission('support');
+        && (
+          (hasPermission('support')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'messages', 'closedAt', 'resolvedBy', 'updatedAt'])
+            && existing().status != 'closed'
+            && (!(existing().status == 'resolved') || incoming().status == 'closed')
+          ) ||
+          (existing().userId == request.auth.uid
+            && !(existing().status in ['resolved', 'closed'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'updatedAt'])
+            && incoming().status == existing().status
+            && incoming().messages is list
+            && incoming().messages.size() > existing().get('messages', []).size()
+          )
+        );
 
-      allow delete: if isValidId(ticketId) && isSuperAdmin();
+      allow delete: if isValidId(ticketId) && (
+        isSuperAdmin() ||
+        (isVerified() && existing().userId == request.auth.uid)
+      );
     }
 
     // Immutable Audit Logs (append-only, NEVER updatable or deletable even by Super Admin)

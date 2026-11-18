@@ -33,6 +33,7 @@ import {
   type UserRole,
 } from '../types/lifora';
 import { AdminDashboard, type AdminSharedData, type ExtraTabItem } from './AdminDashboard';
+import { SearchFilterBar } from './SearchFilterBar';
 
 interface SuperAdminPanelProps {
   onNavigate: (path: string) => void;
@@ -69,6 +70,17 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'super_admin'>('admin');
+
+  // Search & filter state across Super Admin tables
+  const [adminSearch, setAdminSearch] = useState('');
+  const [adminStatusFilter, setAdminStatusFilter] = useState('all');
+  const [rbacUserSearch, setRbacUserSearch] = useState('');
+  const [rbacPermSearch, setRbacPermSearch] = useState('');
+  const [secSearch, setSecSearch] = useState('');
+  const [secSeverityFilter, setSecSeverityFilter] = useState('all');
+  const [superAuditSearch, setSuperAuditSearch] = useState('');
+  const [superAuditRoleFilter, setSuperAuditRoleFilter] = useState('all');
+  const [superAuditCategoryFilter, setSuperAuditCategoryFilter] = useState('all');
 
   useEffect(() => {
     setGlobalDraft(globalConfig);
@@ -239,8 +251,86 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   const renderSuperAdminTab = (tabId: string, shared: AdminSharedData) => {
     const adminsOnly = roleAssignments.filter((r) => r.role === 'admin');
     const superAdminsOnly = roleAssignments.filter((r) => r.role === 'super_admin');
+    const activeRoleList = tabId === 'super-admin-management' ? superAdminsOnly : adminsOnly;
+
+    const adminQuery = adminSearch.trim().toLowerCase();
+    const filteredAdmins = activeRoleList.filter((adm) => {
+      if (adminStatusFilter !== 'all' && adm.status !== adminStatusFilter) return false;
+      if (!adminQuery) return true;
+      return (
+        adm.email.toLowerCase().includes(adminQuery) ||
+        adm.uid.toLowerCase().includes(adminQuery) ||
+        (adm.reason || '').toLowerCase().includes(adminQuery)
+      );
+    });
+    const filteredInvites = invites.filter((inv) => {
+      if (!adminQuery) return true;
+      return (
+        inv.email.toLowerCase().includes(adminQuery) ||
+        inv.role.toLowerCase().includes(adminQuery) ||
+        inv.status.toLowerCase().includes(adminQuery)
+      );
+    });
+
+    const rbacQuery = rbacUserSearch.trim().toLowerCase();
+    const filteredRbacUsers = roleAssignments.filter(
+      (r) =>
+        !rbacQuery ||
+        r.email.toLowerCase().includes(rbacQuery) ||
+        r.role.toLowerCase().includes(rbacQuery) ||
+        r.uid.toLowerCase().includes(rbacQuery)
+    );
     const selectedTarget =
-      roleAssignments.find((r) => r.uid === selectedAdminUid) || adminsOnly[0] || roleAssignments[0];
+      filteredRbacUsers.find((r) => r.uid === selectedAdminUid) ||
+      roleAssignments.find((r) => r.uid === selectedAdminUid) ||
+      filteredRbacUsers[0] ||
+      adminsOnly[0] ||
+      roleAssignments[0];
+
+    const permQuery = rbacPermSearch.trim().toLowerCase();
+    const filteredPermissions = PERMISSION_METADATA.filter(
+      (p) =>
+        !permQuery ||
+        p.label.toLowerCase().includes(permQuery) ||
+        p.description.toLowerCase().includes(permQuery) ||
+        p.key.toLowerCase().includes(permQuery)
+    );
+
+    const secQuery = secSearch.trim().toLowerCase();
+    const filteredSecurityEvents = securityEvents.filter((ev) => {
+      if (secSeverityFilter !== 'all' && (ev.severity || '').toLowerCase() !== secSeverityFilter) {
+        return false;
+      }
+      if (!secQuery) return true;
+      return (
+        ev.eventType.toLowerCase().includes(secQuery) ||
+        (ev.actorEmail || '').toLowerCase().includes(secQuery) ||
+        ev.actorId.toLowerCase().includes(secQuery) ||
+        (ev.detail || '').toLowerCase().includes(secQuery)
+      );
+    });
+
+    const auditCategories = Array.from(
+      new Set(shared.auditLogs.map((l) => l.category || 'general'))
+    ).sort();
+    const auditQuery = superAuditSearch.trim().toLowerCase();
+    const filteredAuditLogs = shared.auditLogs.filter((log) => {
+      if (superAuditRoleFilter !== 'all' && log.actorRole !== superAuditRoleFilter) return false;
+      if (superAuditCategoryFilter !== 'all' && (log.category || 'general') !== superAuditCategoryFilter) {
+        return false;
+      }
+      if (!auditQuery) return true;
+      return (
+        log.action.toLowerCase().includes(auditQuery) ||
+        (log.category || '').toLowerCase().includes(auditQuery) ||
+        (log.actorEmail || '').toLowerCase().includes(auditQuery) ||
+        log.actorId.toLowerCase().includes(auditQuery) ||
+        log.resourceId.toLowerCase().includes(auditQuery) ||
+        (log.previousValue || '').toLowerCase().includes(auditQuery) ||
+        (log.updatedValue || '').toLowerCase().includes(auditQuery) ||
+        (log.reason || '').toLowerCase().includes(auditQuery)
+      );
+    });
 
     return (
       <div className="space-y-6">
@@ -304,12 +394,36 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
               </button>
             </form>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-6 overflow-x-auto">
-              <h2 className="text-sm font-bold text-slate-900 mb-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 overflow-x-auto">
+              <h2 className="text-sm font-bold text-slate-900">
                 {tabId === 'super-admin-management'
                   ? `Super Administrators (${superAdminsOnly.length})`
                   : `Operational Administrators (${adminsOnly.length})`}
               </h2>
+
+              <SearchFilterBar
+                searchValue={adminSearch}
+                onSearchChange={setAdminSearch}
+                searchPlaceholder="Search email, UID, or reason..."
+                filters={[
+                  {
+                    id: 'admin-status',
+                    label: 'Status',
+                    value: adminStatusFilter,
+                    onChange: setAdminStatusFilter,
+                    options: [
+                      { value: 'all', label: 'All Statuses' },
+                      { value: 'active', label: 'Active' },
+                      { value: 'suspended', label: 'Suspended' },
+                      { value: 'inactive', label: 'Inactive' },
+                    ],
+                  },
+                ]}
+                totalCount={activeRoleList.length}
+                filteredCount={filteredAdmins.length}
+                itemLabel="accounts"
+              />
+
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -320,62 +434,72 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(tabId === 'super-admin-management' ? superAdminsOnly : adminsOnly).map((adm) => (
-                    <tr key={adm.uid}>
-                      <td className="py-2.5 pr-3 font-mono">{adm.email}</td>
-                      <td className="py-2.5 pr-3 font-mono">{adm.role}</td>
-                      <td className="py-2.5 pr-3 font-mono capitalize">{adm.status}</td>
-                      <td className="py-2.5 flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateRoleAssignment(
-                              adm,
-                              adm.role,
-                              adm.status === 'active' ? 'suspended' : 'active',
-                              adm.permissions,
-                              'Super Admin toggled admin status'
-                            )
-                          }
-                          className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium"
-                        >
-                          {adm.status === 'active' ? 'Suspend' : 'Activate'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateRoleAssignment(
-                              adm,
-                              'customer',
-                              'active',
-                              { ...CUSTOMER_PERMISSIONS },
-                              'Role revoked to customer'
-                            )
-                          }
-                          className="px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
-                        >
-                          Revoke Admin Role
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            sendResetPassword(adm.email).then(() => flash(`Reset email sent to ${adm.email}`))
-                          }
-                          className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium"
-                        >
-                          Reset Access
-                        </button>
+                  {filteredAdmins.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-slate-500">
+                        No matching administrator accounts found.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredAdmins.map((adm) => (
+                      <tr key={adm.uid}>
+                        <td className="py-2.5 pr-3 font-mono">{adm.email}</td>
+                        <td className="py-2.5 pr-3 font-mono">{adm.role}</td>
+                        <td className="py-2.5 pr-3 font-mono capitalize">{adm.status}</td>
+                        <td className="py-2.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateRoleAssignment(
+                                adm,
+                                adm.role,
+                                adm.status === 'active' ? 'suspended' : 'active',
+                                adm.permissions,
+                                'Super Admin toggled admin status'
+                              )
+                            }
+                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium"
+                          >
+                            {adm.status === 'active' ? 'Suspend' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateRoleAssignment(
+                                adm,
+                                'customer',
+                                'active',
+                                { ...CUSTOMER_PERMISSIONS },
+                                'Role revoked to customer'
+                              )
+                            }
+                            className="px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                          >
+                            Revoke Admin Role
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendResetPassword(adm.email).then(() => flash(`Reset email sent to ${adm.email}`))
+                            }
+                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-medium"
+                          >
+                            Reset Access
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
 
-              {invites.length > 0 && (
+              {filteredInvites.length > 0 && (
                 <div className="mt-6 pt-4 border-t border-slate-200">
-                  <h3 className="text-xs font-bold text-slate-700 mb-2">Pending &amp; Claimed Role Invites</h3>
+                  <h3 className="text-xs font-bold text-slate-700 mb-2">
+                    Pending &amp; Claimed Role Invites ({filteredInvites.length})
+                  </h3>
                   <div className="space-y-1.5 text-xs">
-                    {invites.map((inv) => (
+                    {filteredInvites.map((inv) => (
                       <div key={inv.inviteId} className="flex items-center justify-between py-1">
                         <span className="font-mono">{inv.email} · {inv.role}</span>
                         <span className="font-mono text-slate-500 capitalize">{inv.status}</span>
@@ -398,55 +522,73 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   Configure granular module permissions per administrator. Standard Admins cannot promote themselves or modify Super Admin roles.
                 </p>
               </div>
-              <select
-                value={selectedTarget?.uid || ''}
-                onChange={(e) => setSelectedAdminUid(e.target.value)}
-                className="border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
-              >
-                {roleAssignments.map((r) => (
-                  <option key={r.uid} value={r.uid}>
-                    {r.email} ({r.role})
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={rbacUserSearch}
+                  onChange={(e) => setRbacUserSearch(e.target.value)}
+                  placeholder="Find user by email or role..."
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-xs w-52"
+                />
+                <select
+                  value={selectedTarget?.uid || ''}
+                  onChange={(e) => setSelectedAdminUid(e.target.value)}
+                  className="border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white max-w-xs"
+                >
+                  {filteredRbacUsers.map((r) => (
+                    <option key={r.uid} value={r.uid}>
+                      {r.email} ({r.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {selectedTarget && (
               <>
-                <div className="flex flex-wrap items-center gap-4 border-y border-slate-100 py-3 text-xs">
-                  <span className="font-semibold text-slate-700">Assigned Role:</span>
-                  {(['customer', 'admin', 'super_admin'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => {
-                        const nextPerms =
-                          r === 'super_admin'
-                            ? { ...SUPER_ADMIN_PERMISSIONS }
-                            : r === 'admin'
-                              ? { ...DEFAULT_ADMIN_PERMISSIONS }
-                              : { ...CUSTOMER_PERMISSIONS };
-                        handleUpdateRoleAssignment(
-                          selectedTarget,
-                          r,
-                          selectedTarget.status,
-                          nextPerms,
-                          `Changed role to ${r}`
-                        );
-                      }}
-                      className={`px-3 py-1.5 rounded-lg font-mono font-semibold ${
-                        selectedTarget.role === r
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-4 border-y border-slate-100 py-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-700 mr-2">Assigned Role:</span>
+                    {(['customer', 'admin', 'super_admin'] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => {
+                          const nextPerms =
+                            r === 'super_admin'
+                              ? { ...SUPER_ADMIN_PERMISSIONS }
+                              : r === 'admin'
+                                ? { ...DEFAULT_ADMIN_PERMISSIONS }
+                                : { ...CUSTOMER_PERMISSIONS };
+                          handleUpdateRoleAssignment(
+                            selectedTarget,
+                            r,
+                            selectedTarget.status,
+                            nextPerms,
+                            `Changed role to ${r}`
+                          );
+                        }}
+                        className={`px-3 py-1.5 rounded-lg font-mono font-semibold ${
+                          selectedTarget.role === r
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={rbacPermSearch}
+                    onChange={(e) => setRbacPermSearch(e.target.value)}
+                    placeholder="Filter permissions..."
+                    className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-52"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {PERMISSION_METADATA.map((perm) => {
+                  {filteredPermissions.map((perm) => {
                     const enabled =
                       selectedTarget.role === 'super_admin'
                         ? true
@@ -643,8 +785,33 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
               </p>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-6">
-              <h3 className="text-sm font-bold text-slate-900 mb-3">Security Events &amp; Access History ({securityEvents.length})</h3>
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900">
+                Security Events &amp; Access History ({securityEvents.length})
+              </h3>
+              <SearchFilterBar
+                searchValue={secSearch}
+                onSearchChange={setSecSearch}
+                searchPlaceholder="Search event type, actor email, or detail..."
+                filters={[
+                  {
+                    id: 'sec-severity',
+                    label: 'Severity',
+                    value: secSeverityFilter,
+                    onChange: setSecSeverityFilter,
+                    options: [
+                      { value: 'all', label: 'All Severities' },
+                      { value: 'low', label: 'Low' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'high', label: 'High' },
+                      { value: 'critical', label: 'Critical' },
+                    ],
+                  },
+                ]}
+                totalCount={securityEvents.length}
+                filteredCount={filteredSecurityEvents.length}
+                itemLabel="events"
+              />
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
@@ -656,14 +823,22 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {securityEvents.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="py-2.5 pr-3 font-mono font-semibold">{ev.eventType}</td>
-                        <td className="py-2.5 pr-3 font-mono">{ev.severity}</td>
-                        <td className="py-2.5 pr-3">{ev.actorEmail || ev.actorId}</td>
-                        <td className="py-2.5 text-slate-600">{ev.detail}</td>
+                    {filteredSecurityEvents.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-slate-500">
+                          No matching security events found.
+                        </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredSecurityEvents.map((ev) => (
+                        <tr key={ev.id}>
+                          <td className="py-2.5 pr-3 font-mono font-semibold">{ev.eventType}</td>
+                          <td className="py-2.5 pr-3 font-mono">{ev.severity}</td>
+                          <td className="py-2.5 pr-3">{ev.actorEmail || ev.actorId}</td>
+                          <td className="py-2.5 text-slate-600">{ev.detail}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -672,8 +847,8 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
         )}
 
         {tabId === 'audit-logs' && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Immutable System Audit Trail</h2>
                 <p className="text-xs text-slate-500">
@@ -682,6 +857,40 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
               </div>
               <span className="text-xs font-mono text-slate-500">{shared.auditLogs.length} records</span>
             </div>
+
+            <SearchFilterBar
+              searchValue={superAuditSearch}
+              onSearchChange={setSuperAuditSearch}
+              searchPlaceholder="Search action, actor, resource ID, or details..."
+              filters={[
+                {
+                  id: 'super-audit-role',
+                  label: 'Role',
+                  value: superAuditRoleFilter,
+                  onChange: setSuperAuditRoleFilter,
+                  options: [
+                    { value: 'all', label: 'All Roles' },
+                    { value: 'super_admin', label: 'Super Admin' },
+                    { value: 'admin', label: 'Admin' },
+                    { value: 'customer', label: 'Customer' },
+                  ],
+                },
+                {
+                  id: 'super-audit-cat',
+                  label: 'Category',
+                  value: superAuditCategoryFilter,
+                  onChange: setSuperAuditCategoryFilter,
+                  options: [
+                    { value: 'all', label: 'All Categories' },
+                    ...auditCategories.map((c) => ({ value: c, label: c })),
+                  ],
+                },
+              ]}
+              totalCount={shared.auditLogs.length}
+              filteredCount={filteredAuditLogs.length}
+              itemLabel="audit logs"
+            />
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
@@ -695,18 +904,26 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {shared.auditLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2.5 pr-3 font-mono font-semibold">{log.action}</td>
-                      <td className="py-2.5 pr-3 font-mono">{log.category || 'general'}</td>
-                      <td className="py-2.5 pr-3">{log.actorEmail || log.actorId}</td>
-                      <td className="py-2.5 pr-3 font-mono">{log.actorRole}</td>
-                      <td className="py-2.5 pr-3 font-mono">{log.resourceId}</td>
-                      <td className="py-2.5 text-slate-600">
-                        {log.previousValue ? `${log.previousValue} -> ` : ''}{log.updatedValue || log.reason || '—'}
+                  {filteredAuditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-slate-500">
+                        No matching audit log entries found.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredAuditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-2.5 pr-3 font-mono font-semibold">{log.action}</td>
+                        <td className="py-2.5 pr-3 font-mono">{log.category || 'general'}</td>
+                        <td className="py-2.5 pr-3">{log.actorEmail || log.actorId}</td>
+                        <td className="py-2.5 pr-3 font-mono">{log.actorRole}</td>
+                        <td className="py-2.5 pr-3 font-mono">{log.resourceId}</td>
+                        <td className="py-2.5 text-slate-600">
+                          {log.previousValue ? `${log.previousValue} -> ` : ''}{log.updatedValue || log.reason || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

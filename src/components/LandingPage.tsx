@@ -188,7 +188,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 src="/assets/aistudio/hero_799d8283.png"
                 alt="LIFORA Smart NFC and QR Emergency Health ID Card"
                 referrerPolicy="no-referrer"
-                className="w-full h-80 lg:h-96 object-cover rounded-xl"
+                className="w-full h-auto max-h-96 object-contain rounded-xl bg-slate-50"
               />
               <div className="mt-4 px-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>CR80 ISO Waterproof PVC &amp; Metal NFC</span>

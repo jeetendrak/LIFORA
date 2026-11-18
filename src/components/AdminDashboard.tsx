@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  Bell,
   Building2,
   CheckCircle2,
   CreditCard,
@@ -17,11 +18,13 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shield,
   ShoppingBag,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   XCircle,
@@ -33,25 +36,33 @@ import {
   adminReplaceLostCard,
   adminReviewOrder,
   adminUpdateCardProduction,
+  deletePatientProfilePermanently,
   deleteUserByRetentionPolicy,
+  getLatestTicketMessage,
+  getTicketLastActivityMs,
+  isTicketClosedStatus,
   makeCardSerial,
   makeId,
   makeSlug,
+  replyToSupportTicket,
+  resolveAndCloseSupportTicket,
   saveCardTemplate,
   saveOperationalSetting,
   saveProduct,
   syncPublicProfileProjection,
   updateCustomerUserByAdmin,
-  updateSupportTicket,
   upsertPatientProfile,
   writeAuditLog,
 } from '../lib/firestoreApi';
 import { triggerFileDownload } from '../lib/cardGenerator';
+import { autoFitBrandLogo, LOGO_UPLOAD_SPECS } from '../lib/logoUpload';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
+  DEFAULT_BRANDING,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
+  TRIAL_DURATION_DAYS,
   VISIBILITY_FIELD_LABELS,
   type AdminForcedVisibility,
   type AuditLogEntry,
@@ -67,8 +78,11 @@ import {
   type SupportedLanguage,
   type UserProfile,
 } from '../types/lifora';
+import { ApprovedCardsPanel } from './ApprovedCardsPanel';
 import { CardArtworkStudio } from './CardArtworkStudio';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
+import { SearchFilterBar } from './SearchFilterBar';
+import { SupportTicketThread } from './SupportTicketThread';
 
 export interface ExtraTabItem {
   id: string;
@@ -101,6 +115,7 @@ const ADMIN_TABS: { id: string; label: string; perm?: PermissionKey; icon: React
   { id: 'payments', label: 'Payments', perm: 'paymentManagement', icon: <CreditCard className="w-4 h-4" /> },
   { id: 'cards', label: 'Cards', perm: 'cardManagement', icon: <Layers className="w-4 h-4" /> },
   { id: 'card-production', label: 'Card Production', perm: 'cardProduction', icon: <Printer className="w-4 h-4" /> },
+  { id: 'approved-cards', label: 'Approved Cards', perm: 'cardProduction', icon: <CheckCircle2 className="w-4 h-4" /> },
   { id: 'public-profiles', label: 'Public Profiles', perm: 'publicProfileManagement', icon: <QrCode className="w-4 h-4" /> },
   { id: 'products', label: 'Products', perm: 'productManagement', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'website-content', label: 'Website Content', perm: 'websiteManagement', icon: <Settings className="w-4 h-4" /> },
@@ -118,7 +133,7 @@ export function AdminDashboard({
   extraTabs = [],
   renderExtraTab,
 }: AdminDashboardProps) {
-  const { firebaseUser, role, hasPermission, signOut, sendResetPassword, getIdToken, isSuperAdmin } = useAuth();
+  const { firebaseUser, userProfile, role, hasPermission, signOut, sendResetPassword, getIdToken, isSuperAdmin } = useAuth();
   const {
     cardFooter,
     branding,
@@ -137,7 +152,40 @@ export function AdminDashboard({
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [searchTerm, setSearchTerm] = useState('');
+
+  // Per-module search & filter state
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerStatusFilter, setCustomerStatusFilter] = useState('all');
+  const [customerAccessFilter, setCustomerAccessFilter] = useState('all');
+
+  const [patientSearch, setPatientSearch] = useState('');
+  const [patientBloodFilter, setPatientBloodFilter] = useState('all');
+  const [patientStatusFilter, setPatientStatusFilter] = useState('all');
+  const [patientPublicFilter, setPatientPublicFilter] = useState('all');
+
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('all');
+  const [orderMethodFilter, setOrderMethodFilter] = useState('all');
+
+  const [cardSearch, setCardSearch] = useState('');
+  const [cardStatusFilter, setCardStatusFilter] = useState('all');
+
+  const [studioPatientSearch, setStudioPatientSearch] = useState('');
+  const [publicProfileVisibilityFilter, setPublicProfileVisibilityFilter] = useState('all');
+
+  const [productSearch, setProductSearch] = useState('');
+  const [productTypeFilter, setProductTypeFilter] = useState('all');
+  const [productStatusFilter, setProductStatusFilter] = useState('all');
+
+  const [translationSearch, setTranslationSearch] = useState('');
+
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('all');
+  const [ticketTypeFilter, setTicketTypeFilter] = useState('all');
+
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditRoleFilter, setAuditRoleFilter] = useState('all');
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState('all');
 
   // Customer creation invite modal/form
   const [newCustomerName, setNewCustomerName] = useState('');
@@ -147,10 +195,20 @@ export function AdminDashboard({
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [editingPatient, setEditingPatient] = useState<PatientProfile | null>(null);
   const [vaultPatient, setVaultPatient] = useState<PatientProfile | null>(null);
+  const [patientToDelete, setPatientToDelete] = useState<PatientProfile | null>(null);
+  const [deletingPatientBusy, setDeletingPatientBusy] = useState(false);
 
   // Local editable settings states
   const [footerDraft, setFooterDraft] = useState<CardFooterConfig>(cardFooter);
   const [brandingDraft, setBrandingDraft] = useState(branding);
+  const [logoUploadInfo, setLogoUploadInfo] = useState<string | null>(null);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
+  const [supportBusyId, setSupportBusyId] = useState<string | null>(null);
+  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
+  const ticketExpandInitRef = useRef<string | null>(null);
   const [websiteDraft, setWebsiteDraft] = useState(websiteContent);
   const [formPolicyDraft, setFormPolicyDraft] = useState(formPolicies);
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
@@ -241,18 +299,207 @@ export function AdminDashboard({
     return () => unsubs.forEach((u) => u());
   }, [firebaseUser, role]);
 
-  const customersList = useMemo(
-    () =>
-      users
-        .filter((u) => u.role === 'customer')
-        .filter(
-          (u) =>
-            !searchTerm ||
-            u.displayName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            u.email.toLowerCase().includes(searchTerm.toLowerCase())
-        ),
-    [users, searchTerm]
+  const allCustomerUsers = useMemo(
+    () => users.filter((u) => u.role === 'customer'),
+    [users]
   );
+
+  const customersList = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    return allCustomerUsers.filter((u) => {
+      if (customerStatusFilter !== 'all' && u.status !== customerStatusFilter) return false;
+      if (customerAccessFilter !== 'all' && u.accessType !== customerAccessFilter) return false;
+      if (!q) return true;
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.phone || '').toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+      );
+    });
+  }, [allCustomerUsers, customerSearch, customerStatusFilter, customerAccessFilter]);
+
+  const patientBloodGroups = useMemo(() => {
+    const defaults = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+    const extras = patients
+      .map((p) => (p.bloodGroup || '').trim())
+      .filter((bg) => bg && !defaults.includes(bg));
+    return [...defaults, ...Array.from(new Set(extras))];
+  }, [patients]);
+
+  const filteredPatients = useMemo(() => {
+    const q = patientSearch.trim().toLowerCase();
+    return patients.filter((pat) => {
+      if (patientBloodFilter !== 'all' && pat.bloodGroup !== patientBloodFilter) return false;
+      if (patientStatusFilter !== 'all' && pat.cardStatus !== patientStatusFilter) return false;
+      if (patientPublicFilter === 'visible' && !pat.publicVisible) return false;
+      if (patientPublicFilter === 'hidden' && pat.publicVisible) return false;
+      if (!q) return true;
+      return (
+        pat.fullName.toLowerCase().includes(q) ||
+        pat.cardSerial.toLowerCase().includes(q) ||
+        pat.publicSlug.toLowerCase().includes(q) ||
+        (pat.bloodGroup || '').toLowerCase().includes(q) ||
+        (pat.allergies || '').toLowerCase().includes(q) ||
+        (pat.conditions || '').toLowerCase().includes(q) ||
+        (pat.doctorName || '').toLowerCase().includes(q) ||
+        (pat.hospitalName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [patients, patientSearch, patientBloodFilter, patientStatusFilter, patientPublicFilter]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((ord) => {
+      if (orderStatusFilter !== 'all' && ord.status !== orderStatusFilter) return false;
+      if (orderMethodFilter !== 'all' && ord.paymentMethod !== orderMethodFilter) return false;
+      if (!q) return true;
+      return (
+        ord.id.toLowerCase().includes(q) ||
+        ord.customerEmail.toLowerCase().includes(q) ||
+        ord.productName.toLowerCase().includes(q) ||
+        (ord.transactionRef || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, orderSearch, orderStatusFilter, orderMethodFilter]);
+
+  const filteredCards = useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    return cards.filter((card) => {
+      if (cardStatusFilter !== 'all' && card.productionStatus !== cardStatusFilter) return false;
+      if (!q) return true;
+      const pat = patients.find((p) => p.id === card.patientId);
+      return (
+        card.serialNumber.toLowerCase().includes(q) ||
+        card.publicSlug.toLowerCase().includes(q) ||
+        card.productionStatus.toLowerCase().includes(q) ||
+        (pat?.fullName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [cards, patients, cardSearch, cardStatusFilter]);
+
+  const filteredStudioPatients = useMemo(() => {
+    const q = studioPatientSearch.trim().toLowerCase();
+    return patients.filter((p) => {
+      if (
+        activeTab === 'public-profiles' &&
+        publicProfileVisibilityFilter !== 'all'
+      ) {
+        if (publicProfileVisibilityFilter === 'visible' && !p.publicVisible) return false;
+        if (publicProfileVisibilityFilter === 'hidden' && p.publicVisible) return false;
+      }
+      if (!q) return true;
+      return (
+        p.fullName.toLowerCase().includes(q) ||
+        p.cardSerial.toLowerCase().includes(q) ||
+        p.publicSlug.toLowerCase().includes(q)
+      );
+    });
+  }, [patients, studioPatientSearch, activeTab, publicProfileVisibilityFilter]);
+
+  const filteredProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (productTypeFilter !== 'all' && p.cardType !== productTypeFilter) return false;
+      if (productStatusFilter === 'active' && !p.active) return false;
+      if (productStatusFilter === 'disabled' && p.active) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        p.cardType.toLowerCase().includes(q)
+      );
+    });
+  }, [products, productSearch, productTypeFilter, productStatusFilter]);
+
+  const sortedTickets = useMemo(() => {
+    return [...tickets].sort((a, b) => {
+      const aClosed = isTicketClosedStatus(a.status) ? 1 : 0;
+      const bClosed = isTicketClosedStatus(b.status) ? 1 : 0;
+      if (aClosed !== bClosed) return aClosed - bClosed;
+      return getTicketLastActivityMs(b) - getTicketLastActivityMs(a);
+    });
+  }, [tickets]);
+
+  const activeSupportTickets = useMemo(
+    () => sortedTickets.filter((t) => !isTicketClosedStatus(t.status)),
+    [sortedTickets]
+  );
+
+  const pendingReplySupportTickets = useMemo(
+    () =>
+      activeSupportTickets.filter((t) => {
+        const last = getLatestTicketMessage(t);
+        const lastIsSupport =
+          last?.senderRole === 'admin' || last?.senderRole === 'super_admin';
+        return t.status === 'open' || !lastIsSupport;
+      }),
+    [activeSupportTickets]
+  );
+
+  const latestActiveTicketId = activeSupportTickets[0]?.id ?? null;
+
+  useEffect(() => {
+    if (latestActiveTicketId !== ticketExpandInitRef.current) {
+      ticketExpandInitRef.current = latestActiveTicketId;
+      if (latestActiveTicketId) {
+        setExpandedTicketId(latestActiveTicketId);
+      }
+    }
+  }, [latestActiveTicketId]);
+
+  const filteredTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return sortedTickets.filter((tkt) => {
+      if (ticketStatusFilter === 'open' && tkt.status !== 'open') return false;
+      if (ticketStatusFilter === 'in_progress' && tkt.status !== 'in_progress') return false;
+      if (
+        ticketStatusFilter === 'closed_all' &&
+        tkt.status !== 'closed' &&
+        tkt.status !== 'resolved'
+      ) {
+        return false;
+      }
+      if (ticketTypeFilter !== 'all' && tkt.type !== ticketTypeFilter) return false;
+      if (!q) return true;
+      const ticketUser = users.find((u) => u.uid === tkt.userId);
+      const inReplies = (tkt.messages || []).some((m) => m.text.toLowerCase().includes(q));
+      return (
+        tkt.subject.toLowerCase().includes(q) ||
+        tkt.message.toLowerCase().includes(q) ||
+        (tkt.userName || '').toLowerCase().includes(q) ||
+        (tkt.userEmail || '').toLowerCase().includes(q) ||
+        (ticketUser?.displayName || '').toLowerCase().includes(q) ||
+        (ticketUser?.email || '').toLowerCase().includes(q) ||
+        inReplies
+      );
+    });
+  }, [sortedTickets, users, ticketSearch, ticketStatusFilter, ticketTypeFilter]);
+
+  const auditCategories = useMemo(
+    () => Array.from(new Set(auditLogs.map((l) => l.category || 'general'))).sort(),
+    [auditLogs]
+  );
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((log) => {
+      if (auditRoleFilter !== 'all' && log.actorRole !== auditRoleFilter) return false;
+      if (auditCategoryFilter !== 'all' && (log.category || 'general') !== auditCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        log.action.toLowerCase().includes(q) ||
+        (log.actorEmail || '').toLowerCase().includes(q) ||
+        log.actorId.toLowerCase().includes(q) ||
+        log.resourceId.toLowerCase().includes(q) ||
+        (log.category || '').toLowerCase().includes(q) ||
+        (log.updatedValue || '').toLowerCase().includes(q) ||
+        (log.reason || '').toLowerCase().includes(q)
+      );
+    });
+  }, [auditLogs, auditSearch, auditRoleFilter, auditCategoryFilter]);
 
   const stats = useMemo(() => {
     const customers = users.filter((u) => u.role === 'customer');
@@ -314,7 +561,7 @@ export function AdminDashboard({
   ) => {
     const trialEndsAt =
       accessType === 'trial'
-        ? new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10)
+        ? new Date(Date.now() + TRIAL_DURATION_DAYS * 86400_000).toISOString()
         : '';
     await updateCustomerUserByAdmin({
       user: targetUser,
@@ -322,19 +569,22 @@ export function AdminDashboard({
       actorRole: role,
       reason: `Granted ${accessType} access`,
     });
-    // Also activate any pending_payment patients belonging to this customer
     const ownedPatients = patients.filter((p) => p.ownerId === targetUser.uid);
     for (const pat of ownedPatients) {
-      if (pat.cardStatus === 'pending_payment') {
-        await upsertPatientProfile(
-          { ...pat, cardStatus: 'active', publicVisible: true },
-          false,
-          role,
-          `Activated via ${accessType} grant`
-        );
-      }
+      await upsertPatientProfile(
+        {
+          ...pat,
+          cardStatus: pat.cardStatus === 'pending_payment' ? 'active' : pat.cardStatus,
+          publicVisible: true,
+          planType: accessType === 'trial' ? 'trial' : 'complimentary',
+          planExpiresAt: trialEndsAt,
+        },
+        false,
+        role,
+        `Activated via ${accessType} grant`
+      );
     }
-    notify(`Granted ${accessType} access to ${targetUser.email}`);
+    notify(`Granted ${accessType === 'trial' ? '3-day trial' : 'complimentary'} access to ${targetUser.email}`);
   };
 
   const handleCreatePatientForCustomer = async (cust: UserProfile) => {
@@ -466,21 +716,55 @@ export function AdminDashboard({
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
           <p className="px-3 pb-1 text-[11px] font-semibold text-slate-500">OPERATIONAL MODULES</p>
-          {visibleAdminTabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
-                activeTab === item.id
-                  ? 'bg-blue-700 text-white'
-                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              {item.icon}
-              <span className="truncate">{item.label}</span>
-            </button>
-          ))}
+          {visibleAdminTabs.map((item) => {
+            const approvedCount =
+              item.id === 'approved-cards'
+                ? patients.filter((p) => p.userCardApproved === true).length
+                : 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
+                  activeTab === item.id
+                    ? 'bg-blue-700 text-white'
+                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === 'approved-cards' && approvedCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
+                      activeTab === item.id
+                        ? 'bg-white/20 text-white'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {approvedCount}
+                  </span>
+                )}
+                {item.id === 'support' && activeSupportTickets.length > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
+                      pendingReplySupportTickets.length > 0
+                        ? 'bg-rose-500 text-white'
+                        : activeTab === item.id
+                          ? 'bg-white/20 text-white'
+                          : 'bg-blue-500/25 text-blue-200'
+                    }`}
+                  >
+                    {pendingReplySupportTickets.length > 0
+                      ? pendingReplySupportTickets.length
+                      : activeSupportTickets.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
 
           {extraTabs.length > 0 && (
             <div className="pt-4 mt-4 border-t border-slate-800 space-y-1">
@@ -533,6 +817,29 @@ export function AdminDashboard({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {hasPermission('support') && activeSupportTickets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('support');
+                  setExpandedTicketId(
+                    pendingReplySupportTickets[0]?.id || activeSupportTickets[0]?.id || null
+                  );
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
+                  pendingReplySupportTickets.length > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                    : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+                {pendingReplySupportTickets.length > 0
+                  ? `${pendingReplySupportTickets.length} Support ${
+                      pendingReplySupportTickets.length === 1 ? 'Chat' : 'Chats'
+                    } Waiting`
+                  : `${activeSupportTickets.length} Active Support`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('/dashboard')}
@@ -565,6 +872,36 @@ export function AdminDashboard({
               {notice}
             </div>
           )}
+
+          {activeTab !== 'support' &&
+            hasPermission('support') &&
+            pendingReplySupportTickets.length > 0 && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 no-print">
+                <div className="flex items-center gap-2.5 text-xs text-amber-950 min-w-0">
+                  <Bell className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span className="truncate">
+                    <strong>
+                      {pendingReplySupportTickets.length} Support{' '}
+                      {pendingReplySupportTickets.length === 1 ? 'Request' : 'Requests'}
+                    </strong>{' '}
+                    — &ldquo;{pendingReplySupportTickets[0].subject}&rdquo;
+                    {pendingReplySupportTickets[0].userName
+                      ? ` from ${pendingReplySupportTickets[0].userName}`
+                      : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('support');
+                    setExpandedTicketId(pendingReplySupportTickets[0]?.id || null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  Open Support Chat
+                </button>
+              </div>
+            )}
 
           {/* Extra Super Admin Tabs */}
           {extraTabs.some((t) => t.id === activeTab) && renderExtraTab ? (
@@ -657,20 +994,48 @@ export function AdminDashboard({
                 </button>
               </form>
 
-              <div className="bg-white border border-slate-200 rounded-xl p-5">
-                <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-                  <h2 className="text-sm font-bold text-slate-900">Registered Customers ({customersList.length})</h2>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder="Filter name or email..."
-                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                    />
-                  </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Registered Customers ({allCustomerUsers.length})
+                  </h2>
                 </div>
+
+                <SearchFilterBar
+                  searchValue={customerSearch}
+                  onSearchChange={setCustomerSearch}
+                  searchPlaceholder="Search customer name, email, phone, or UID..."
+                  filters={[
+                    {
+                      id: 'cust-status',
+                      label: 'Status',
+                      value: customerStatusFilter,
+                      onChange: setCustomerStatusFilter,
+                      options: [
+                        { value: 'all', label: 'All Statuses' },
+                        { value: 'active', label: 'Active' },
+                        { value: 'suspended', label: 'Suspended' },
+                        { value: 'inactive', label: 'Inactive' },
+                        { value: 'deleted', label: 'Deleted' },
+                      ],
+                    },
+                    {
+                      id: 'cust-access',
+                      label: 'Access',
+                      value: customerAccessFilter,
+                      onChange: setCustomerAccessFilter,
+                      options: [
+                        { value: 'all', label: 'All Access Types' },
+                        { value: 'standard', label: 'Standard' },
+                        { value: 'trial', label: '3-Day Trial' },
+                        { value: 'complimentary', label: 'Complimentary' },
+                      ],
+                    },
+                  ]}
+                  totalCount={allCustomerUsers.length}
+                  filteredCount={customersList.length}
+                  itemLabel="customers"
+                />
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -684,83 +1049,91 @@ export function AdminDashboard({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {customersList.map((cust) => {
-                        const custPatients = patients.filter((p) => p.ownerId === cust.uid);
-                        const custOrders = orders.filter((o) => o.userId === cust.uid);
-                        return (
-                          <tr key={cust.uid}>
-                            <td className="py-3 pr-3">
-                              <p className="font-semibold text-slate-900">{cust.displayName}</p>
-                              <p className="font-mono text-slate-500">{cust.email}</p>
-                            </td>
-                            <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
-                            <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
-                            <td className="py-3 pr-3 font-mono tabular-nums">
-                              {custPatients.length} patients · {custOrders.length} orders
-                            </td>
-                            <td className="py-3 flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateCustomerUserByAdmin({
-                                    user: cust,
-                                    updates: { status: cust.status === 'active' ? 'suspended' : 'active' },
-                                    actorRole: role,
-                                    reason: 'Admin status toggle',
-                                  }).then(() => notify(`Updated ${cust.email} status`))
-                                }
-                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                              >
-                                {cust.status === 'active' ? 'Suspend' : 'Activate'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
-                                className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
-                              >
-                                Grant Complimentary
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
-                                className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
-                              >
-                                Grant 14d Trial
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleCreatePatientForCustomer(cust)}
-                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                              >
-                                + Patient
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  sendResetPassword(cust.email).then(() =>
-                                    notify(`Password reset email dispatched to ${cust.email}`)
-                                  )
-                                }
-                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                              >
-                                Reset Password
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  deleteUserByRetentionPolicy(cust.uid, role, 'Retention policy deletion').then(() =>
-                                    notify(`Deleted user record ${cust.email}`)
-                                  )
-                                }
-                                className="p-1 rounded text-red-600 hover:bg-red-50"
-                                title="Delete per retention policy"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {customersList.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-6 text-center text-slate-500">
+                            No matching customers found.
+                          </td>
+                        </tr>
+                      ) : (
+                        customersList.map((cust) => {
+                          const custPatients = patients.filter((p) => p.ownerId === cust.uid);
+                          const custOrders = orders.filter((o) => o.userId === cust.uid);
+                          return (
+                            <tr key={cust.uid}>
+                              <td className="py-3 pr-3">
+                                <p className="font-semibold text-slate-900">{cust.displayName}</p>
+                                <p className="font-mono text-slate-500">{cust.email}</p>
+                              </td>
+                              <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
+                              <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
+                              <td className="py-3 pr-3 font-mono tabular-nums">
+                                {custPatients.length} patients · {custOrders.length} orders
+                              </td>
+                              <td className="py-3 flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCustomerUserByAdmin({
+                                      user: cust,
+                                      updates: { status: cust.status === 'active' ? 'suspended' : 'active' },
+                                      actorRole: role,
+                                      reason: 'Admin status toggle',
+                                    }).then(() => notify(`Updated ${cust.email} status`))
+                                  }
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                >
+                                  {cust.status === 'active' ? 'Suspend' : 'Activate'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
+                                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
+                                >
+                                  Grant Complimentary
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
+                                  className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
+                                >
+                                  Grant 3-Day Trial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCreatePatientForCustomer(cust)}
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                >
+                                  + Patient
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    sendResetPassword(cust.email).then(() =>
+                                      notify(`Password reset email dispatched to ${cust.email}`)
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                >
+                                  Reset Password
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    deleteUserByRetentionPolicy(cust.uid, role, 'Retention policy deletion').then(() =>
+                                      notify(`Deleted user record ${cust.email}`)
+                                    )
+                                  }
+                                  className="p-1 rounded text-red-600 hover:bg-red-50"
+                                  title="Delete per retention policy"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -771,8 +1144,58 @@ export function AdminDashboard({
           {/* 3. PATIENTS */}
           {activeTab === 'patients' && (
             <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
-                <h2 className="text-sm font-bold text-slate-900 mb-4">All Patient Profiles ({patients.length})</h2>
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+                <h2 className="text-sm font-bold text-slate-900">All Patient Profiles ({patients.length})</h2>
+
+                <SearchFilterBar
+                  searchValue={patientSearch}
+                  onSearchChange={setPatientSearch}
+                  searchPlaceholder="Search patient name, serial, slug, allergies, doctor..."
+                  filters={[
+                    {
+                      id: 'pat-blood',
+                      label: 'Blood Group',
+                      value: patientBloodFilter,
+                      onChange: setPatientBloodFilter,
+                      options: [
+                        { value: 'all', label: 'All Blood Groups' },
+                        ...patientBloodGroups.map((bg) => ({ value: bg, label: bg })),
+                      ],
+                    },
+                    {
+                      id: 'pat-status',
+                      label: 'Card Status',
+                      value: patientStatusFilter,
+                      onChange: setPatientStatusFilter,
+                      options: [
+                        { value: 'all', label: 'All Card Statuses' },
+                        { value: 'active', label: 'Active' },
+                        { value: 'pending_production', label: 'Pending Production' },
+                        { value: 'pending_payment', label: 'Pending Payment' },
+                        { value: 'printed', label: 'Printed' },
+                        { value: 'dispatched', label: 'Dispatched' },
+                        { value: 'delivered', label: 'Delivered' },
+                        { value: 'blocked', label: 'Blocked' },
+                        { value: 'replaced', label: 'Replaced' },
+                      ],
+                    },
+                    {
+                      id: 'pat-public',
+                      label: 'Public Visibility',
+                      value: patientPublicFilter,
+                      onChange: setPatientPublicFilter,
+                      options: [
+                        { value: 'all', label: 'All Visibility' },
+                        { value: 'visible', label: 'Visible' },
+                        { value: 'hidden', label: 'Hidden' },
+                      ],
+                    },
+                  ]}
+                  totalCount={patients.length}
+                  filteredCount={filteredPatients.length}
+                  itemLabel="patients"
+                />
+
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
@@ -785,7 +1208,14 @@ export function AdminDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {patients.map((pat) => (
+                    {filteredPatients.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          No matching patient profiles found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPatients.map((pat) => (
                       <tr key={pat.id}>
                         <td className="py-2.5 pr-3 font-semibold text-slate-900">{pat.fullName}</td>
                         <td className="py-2.5 pr-3 font-mono">{pat.cardSerial} · {pat.publicSlug}</td>
@@ -831,12 +1261,67 @@ export function AdminDashboard({
                           >
                             {pat.cardStatus === 'blocked' ? 'Unblock' : 'Block Card'}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setPatientToDelete(pat)}
+                            className="px-2 py-1 bg-white border border-red-300 hover:bg-red-50 text-red-700 rounded font-medium inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
                         </td>
-                      </tr>
-                    ))}
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
+
+              {patientToDelete && (
+                <div className="bg-red-50 border border-red-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-bold text-red-900">
+                      Delete patient profile &ldquo;{patientToDelete.fullName}&rdquo; ({patientToDelete.cardSerial})?
+                    </p>
+                    <p className="text-xs text-red-800 mt-0.5">
+                      This permanently deletes the patient profile, its public emergency link, and uploaded medical vault records.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingPatientBusy}
+                      onClick={async () => {
+                        setDeletingPatientBusy(true);
+                        try {
+                          await deletePatientProfilePermanently({
+                            patient: patientToDelete,
+                            actorRole: role,
+                            getIdToken,
+                          });
+                          if (editingPatient?.id === patientToDelete.id) setEditingPatient(null);
+                          if (vaultPatient?.id === patientToDelete.id) setVaultPatient(null);
+                          notify(`Deleted patient profile ${patientToDelete.fullName}`);
+                          setPatientToDelete(null);
+                        } finally {
+                          setDeletingPatientBusy(false);
+                        }
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
+                    >
+                      {deletingPatientBusy ? 'Deleting...' : 'Confirm Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingPatientBusy}
+                      onClick={() => setPatientToDelete(null)}
+                      className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {editingPatient && (
                 <form
@@ -926,10 +1411,47 @@ export function AdminDashboard({
 
           {/* 4 & 5. ORDERS & PAYMENTS */}
           {(activeTab === 'orders' || activeTab === 'payments') && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
-              <h2 className="text-sm font-bold text-slate-900 mb-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+              <h2 className="text-sm font-bold text-slate-900">
                 {activeTab === 'payments' ? 'Payment Approvals & Transactions' : 'All Customer Orders'} ({orders.length})
               </h2>
+
+              <SearchFilterBar
+                searchValue={orderSearch}
+                onSearchChange={setOrderSearch}
+                searchPlaceholder="Search order ID, customer email, product, or UTR..."
+                filters={[
+                  {
+                    id: 'ord-status',
+                    label: 'Order Status',
+                    value: orderStatusFilter,
+                    onChange: setOrderStatusFilter,
+                    options: [
+                      { value: 'all', label: 'All Statuses' },
+                      { value: 'pending', label: 'Pending' },
+                      { value: 'approved', label: 'Approved' },
+                      { value: 'rejected', label: 'Rejected' },
+                      { value: 'refunded', label: 'Refunded' },
+                    ],
+                  },
+                  {
+                    id: 'ord-method',
+                    label: 'Payment Method',
+                    value: orderMethodFilter,
+                    onChange: setOrderMethodFilter,
+                    options: [
+                      { value: 'all', label: 'All Methods' },
+                      { value: 'offline_upi', label: 'Offline UPI' },
+                      { value: 'bank_transfer', label: 'Bank Transfer' },
+                      { value: 'online', label: 'Online' },
+                    ],
+                  },
+                ]}
+                totalCount={orders.length}
+                filteredCount={filteredOrders.length}
+                itemLabel="orders"
+              />
+
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -943,65 +1465,73 @@ export function AdminDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {orders.map((ord) => (
-                    <tr key={ord.id}>
-                      <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
-                      <td className="py-2.5 pr-3">{ord.customerEmail}</td>
-                      <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
-                      <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
-                      <td className="py-2.5 pr-3 font-mono">{ord.paymentMethod} · {ord.transactionRef || '—'}</td>
-                      <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
-                      <td className="py-2.5 flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminReviewOrder({
-                              order: ord,
-                              newStatus: 'approved',
-                              actorUid: firebaseUser!.uid,
-                              actorRole: role,
-                              reason: 'Verified payment approved',
-                            }).then(() => notify(`Approved order ${ord.id}`))
-                          }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium"
-                        >
-                          <CheckCircle2 className="w-3 h-3" />
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminReviewOrder({
-                              order: ord,
-                              newStatus: 'rejected',
-                              actorUid: firebaseUser!.uid,
-                              actorRole: role,
-                              reason: 'Payment verification failed',
-                            }).then(() => notify(`Rejected order ${ord.id}`))
-                          }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
-                        >
-                          <XCircle className="w-3 h-3" />
-                          Reject
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminReviewOrder({
-                              order: ord,
-                              newStatus: 'refunded',
-                              actorUid: firebaseUser!.uid,
-                              actorRole: role,
-                              reason: 'Refund processed by admin',
-                            }).then(() => notify(`Marked order ${ord.id} refunded`))
-                          }
-                          className="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium"
-                        >
-                          Refund
-                        </button>
+                  {filteredOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-500">
+                        No matching orders found.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredOrders.map((ord) => (
+                      <tr key={ord.id}>
+                        <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
+                        <td className="py-2.5 pr-3">{ord.customerEmail}</td>
+                        <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
+                        <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
+                        <td className="py-2.5 pr-3 font-mono">{ord.paymentMethod} · {ord.transactionRef || '—'}</td>
+                        <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
+                        <td className="py-2.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminReviewOrder({
+                                order: ord,
+                                newStatus: 'approved',
+                                actorUid: firebaseUser!.uid,
+                                actorRole: role,
+                                reason: 'Verified payment approved',
+                              }).then(() => notify(`Approved order ${ord.id}`))
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminReviewOrder({
+                                order: ord,
+                                newStatus: 'rejected',
+                                actorUid: firebaseUser!.uid,
+                                actorRole: role,
+                                reason: 'Payment verification failed',
+                              }).then(() => notify(`Rejected order ${ord.id}`))
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                          >
+                            <XCircle className="w-3 h-3" />
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminReviewOrder({
+                                order: ord,
+                                newStatus: 'refunded',
+                                actorUid: firebaseUser!.uid,
+                                actorRole: role,
+                                reason: 'Refund processed by admin',
+                              }).then(() => notify(`Marked order ${ord.id} refunded`))
+                            }
+                            className="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium"
+                          >
+                            Refund
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1009,8 +1539,35 @@ export function AdminDashboard({
 
           {/* 6. CARDS */}
           {activeTab === 'cards' && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
-              <h2 className="text-sm font-bold text-slate-900 mb-4">Card Inventory &amp; Serials ({cards.length})</h2>
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+              <h2 className="text-sm font-bold text-slate-900">Card Inventory &amp; Serials ({cards.length})</h2>
+
+              <SearchFilterBar
+                searchValue={cardSearch}
+                onSearchChange={setCardSearch}
+                searchPlaceholder="Search card serial, public slug, or patient name..."
+                filters={[
+                  {
+                    id: 'card-status',
+                    label: 'Production Status',
+                    value: cardStatusFilter,
+                    onChange: setCardStatusFilter,
+                    options: [
+                      { value: 'all', label: 'All Statuses' },
+                      { value: 'pending', label: 'Pending' },
+                      { value: 'printed', label: 'Printed' },
+                      { value: 'dispatched', label: 'Dispatched' },
+                      { value: 'delivered', label: 'Delivered' },
+                      { value: 'blocked', label: 'Blocked' },
+                      { value: 'replaced', label: 'Replaced' },
+                    ],
+                  },
+                ]}
+                totalCount={cards.length}
+                filteredCount={filteredCards.length}
+                itemLabel="cards"
+              />
+
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
@@ -1021,55 +1578,63 @@ export function AdminDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {cards.map((card) => {
-                    const pat = patients.find((p) => p.id === card.patientId);
-                    return (
-                      <tr key={card.id}>
-                        <td className="py-2.5 pr-3 font-mono font-semibold">{card.serialNumber}</td>
-                        <td className="py-2.5 pr-3 font-mono">{card.publicSlug}</td>
-                        <td className="py-2.5 pr-3 font-mono capitalize">{card.productionStatus}</td>
-                        <td className="py-2.5 flex flex-wrap gap-1.5">
-                          {pat && (
-                            <>
-                              {(['printed', 'dispatched', 'delivered', 'blocked'] as const).map((st) => (
+                  {filteredCards.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-slate-500">
+                        No matching card inventory records found.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredCards.map((card) => {
+                      const pat = patients.find((p) => p.id === card.patientId);
+                      return (
+                        <tr key={card.id}>
+                          <td className="py-2.5 pr-3 font-mono font-semibold">{card.serialNumber}</td>
+                          <td className="py-2.5 pr-3 font-mono">{card.publicSlug}</td>
+                          <td className="py-2.5 pr-3 font-mono capitalize">{card.productionStatus}</td>
+                          <td className="py-2.5 flex flex-wrap gap-1.5">
+                            {pat && (
+                              <>
+                                {(['printed', 'dispatched', 'delivered', 'blocked'] as const).map((st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() =>
+                                      adminUpdateCardProduction({
+                                        card,
+                                        patient: pat,
+                                        productionStatus: st,
+                                        actorRole: role,
+                                      }).then(() => notify(`Card ${card.serialNumber} marked ${st}`))
+                                    }
+                                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 capitalize font-medium"
+                                  >
+                                    Mark {st}
+                                  </button>
+                                ))}
                                 <button
-                                  key={st}
                                   type="button"
                                   onClick={() =>
-                                    adminUpdateCardProduction({
-                                      card,
+                                    adminReplaceLostCard({
+                                      oldCard: card,
                                       patient: pat,
-                                      productionStatus: st,
+                                      reason: 'Lost / compromised replacement',
+                                      origin: window.location.origin,
                                       actorRole: role,
-                                    }).then(() => notify(`Card ${card.serialNumber} marked ${st}`))
+                                    }).then((nc) => notify(`Issued replacement serial ${nc.serialNumber}`))
                                   }
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 capitalize font-medium"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium"
                                 >
-                                  Mark {st}
+                                  <RefreshCw className="w-3 h-3" />
+                                  Replace Card
                                 </button>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  adminReplaceLostCard({
-                                    oldCard: card,
-                                    patient: pat,
-                                    reason: 'Lost / compromised replacement',
-                                    origin: window.location.origin,
-                                    actorRole: role,
-                                  }).then((nc) => notify(`Issued replacement serial ${nc.serialNumber}`))
-                                }
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium"
-                              >
-                                <RefreshCw className="w-3 h-3" />
-                                Replace Card
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1079,14 +1644,24 @@ export function AdminDashboard({
           {activeTab === 'card-production' && (
             <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs font-semibold text-slate-600">Select Patient Card:</span>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={studioPatientSearch}
+                      onChange={(e) => setStudioPatientSearch(e.target.value)}
+                      placeholder="Filter patient..."
+                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-44"
+                    />
+                  </div>
                   <select
                     value={selectedPatient?.id || ''}
                     onChange={(e) => setSelectedPatientId(e.target.value)}
                     className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
                   >
-                    {patients.map((p) => (
+                    {filteredStudioPatients.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.fullName} — {p.cardSerial}
                       </option>
@@ -1168,6 +1743,22 @@ export function AdminDashboard({
                         onChange={(e) => setFooterDraft({ ...footerDraft, contactVisible: e.target.checked })}
                       />
                       Contact Visible
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-[#11126B]">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.showNfcIcon !== false}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, showNfcIcon: e.target.checked })}
+                      />
+                      Show NFC Icon on Card Front
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-[#11126B]">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.showTapOrScanText !== false}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, showTapOrScanText: e.target.checked })}
+                      />
+                      Show &ldquo;Tap or Scan&rdquo; Text Below QR
                     </label>
                   </div>
                   <button
@@ -1262,9 +1853,59 @@ export function AdminDashboard({
             </div>
           )}
 
+          {/* 7B. USER-APPROVED CARDS (EXACT CR80 PRINT & DOWNLOAD) */}
+          {activeTab === 'approved-cards' && (
+            <ApprovedCardsPanel
+              patients={patients}
+              onOpenInStudio={(pid) => {
+                setSelectedPatientId(pid);
+                setActiveTab('card-production');
+              }}
+              onNotify={notify}
+            />
+          )}
+
           {/* 8. PUBLIC PROFILES */}
           {activeTab === 'public-profiles' && (
             <div className="space-y-6">
+              <SearchFilterBar
+                searchValue={studioPatientSearch}
+                onSearchChange={setStudioPatientSearch}
+                searchPlaceholder="Search patient name, serial, or public slug..."
+                filters={[
+                  {
+                    id: 'pub-vis',
+                    label: 'Public Visibility',
+                    value: publicProfileVisibilityFilter,
+                    onChange: setPublicProfileVisibilityFilter,
+                    options: [
+                      { value: 'all', label: 'All Profiles' },
+                      { value: 'visible', label: 'Public Visible' },
+                      { value: 'hidden', label: 'Hidden / Disabled' },
+                    ],
+                  },
+                ]}
+                totalCount={patients.length}
+                filteredCount={filteredStudioPatients.length}
+                itemLabel="public profiles"
+                rightSlot={
+                  filteredStudioPatients.length > 0 ? (
+                    <select
+                      aria-label="Select patient profile"
+                      value={selectedPatient?.id || ''}
+                      onChange={(e) => setSelectedPatientId(e.target.value)}
+                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-medium"
+                    >
+                      {filteredStudioPatients.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.fullName} ({p.cardSerial})
+                        </option>
+                      ))}
+                    </select>
+                  ) : null
+                }
+              />
+
               {selectedPatient && (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1403,24 +2044,62 @@ export function AdminDashboard({
                 </button>
               </form>
 
-              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6">
-                <h3 className="text-sm font-bold text-slate-900 mb-4">Product Catalogue ({products.length})</h3>
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900">Product Catalogue ({products.length})</h3>
+                <SearchFilterBar
+                  searchValue={productSearch}
+                  onSearchChange={setProductSearch}
+                  searchPlaceholder="Search product name or description..."
+                  filters={[
+                    {
+                      id: 'prod-type',
+                      label: 'Card Type',
+                      value: productTypeFilter,
+                      onChange: setProductTypeFilter,
+                      options: [
+                        { value: 'all', label: 'All Types' },
+                        { value: 'nfc_qr_pvc', label: 'PVC NFC + QR' },
+                        { value: 'metal_nfc', label: 'Metal NFC' },
+                        { value: 'family_pack', label: 'Family Pack' },
+                        { value: 'digital_pass', label: 'Digital Pass' },
+                      ],
+                    },
+                    {
+                      id: 'prod-status',
+                      label: 'Status',
+                      value: productStatusFilter,
+                      onChange: setProductStatusFilter,
+                      options: [
+                        { value: 'all', label: 'All Statuses' },
+                        { value: 'active', label: 'Active' },
+                        { value: 'disabled', label: 'Disabled' },
+                      ],
+                    },
+                  ]}
+                  totalCount={products.length}
+                  filteredCount={filteredProducts.length}
+                  itemLabel="products"
+                />
                 <div className="space-y-3">
-                  {products.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
-                      <div>
-                        <p className="font-semibold text-slate-900">{p.name}</p>
-                        <p className="font-mono text-slate-500">{p.currency} {p.price} · {p.cardType}</p>
+                  {filteredProducts.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4 text-center">No matching products found.</p>
+                  ) : (
+                    filteredProducts.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
+                        <div>
+                          <p className="font-semibold text-slate-900">{p.name}</p>
+                          <p className="font-mono text-slate-500">{p.currency} {p.price} · {p.cardType}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
+                          className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
+                        >
+                          {p.active ? 'Disable' : 'Enable'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
-                        className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
-                      >
-                        {p.active ? 'Disable' : 'Enable'}
-                      </button>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -1519,12 +2198,19 @@ export function AdminDashboard({
               onSubmit={async (e) => {
                 e.preventDefault();
                 await saveOperationalSetting('branding', brandingDraft, role);
-                notify('LIFORA branding settings updated.');
+                setLogoUploadInfo(null);
+                notify('LIFORA branding settings updated across portal and public views.');
               }}
-              className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-xl"
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-2xl"
             >
-              <h2 className="text-sm font-bold text-slate-900">LIFORA Brand Identity</h2>
-              <div className="text-xs space-y-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">LIFORA Brand Identity</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure your organization name, tagline, and header logo with automatic proportional fit.
+                </p>
+              </div>
+
+              <div className="text-xs space-y-4">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Brand Name</label>
                   <input
@@ -1541,16 +2227,121 @@ export function AdminDashboard({
                     className="w-full border border-slate-300 rounded-lg px-3 py-2"
                   />
                 </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Logo Path / URL</label>
+
+                {/* Brand Logo Upload with Auto-Fit */}
+                <div className="space-y-2.5">
+                  <label className="block font-medium text-slate-700">Brand Logo (Auto-Fit)</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="border border-slate-200 rounded-xl p-4 bg-slate-50 flex flex-col items-center justify-center min-h-[112px]">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Light Header Preview
+                      </span>
+                      <img
+                        src={brandingDraft.logoUrl || DEFAULT_BRANDING.logoUrl}
+                        alt={brandingDraft.brandName}
+                        referrerPolicy="no-referrer"
+                        className="max-h-16 max-w-full w-auto object-contain"
+                      />
+                    </div>
+                    <div className="border border-slate-800 rounded-xl p-4 bg-slate-950 flex flex-col items-center justify-center min-h-[112px]">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Admin Sidebar Preview
+                      </span>
+                      <div className="bg-white rounded-lg px-3 py-1.5 flex items-center justify-center max-w-full">
+                        <img
+                          src={brandingDraft.logoUrl || DEFAULT_BRANDING.logoUrl}
+                          alt={brandingDraft.brandName}
+                          referrerPolicy="no-referrer"
+                          className="max-h-14 max-w-full w-auto object-contain"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <input
-                    value={brandingDraft.logoUrl}
-                    onChange={(e) => setBrandingDraft({ ...brandingDraft, logoUrl: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    ref={logoInputRef}
+                    type="file"
+                    accept={LOGO_UPLOAD_SPECS.acceptAttr}
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setLogoUploading(true);
+                      setLogoUploadError(null);
+                      setLogoUploadInfo(null);
+                      try {
+                        const result = await autoFitBrandLogo(file);
+                        setBrandingDraft((prev) => ({ ...prev, logoUrl: result.dataUrl }));
+                        setLogoUploadInfo(
+                          `Logo auto-fitted from ${result.originalWidth}×${result.originalHeight} px to ${result.fittedWidth}×${result.fittedHeight} px (${result.sizeKb} KB ${result.format}). Click "Save Branding" to publish.`
+                        );
+                      } catch (err) {
+                        setLogoUploadError(
+                          err instanceof Error ? err.message : 'Unable to process uploaded logo.'
+                        );
+                      } finally {
+                        setLogoUploading(false);
+                      }
+                    }}
                   />
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={logoUploading}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {logoUploading ? 'Processing & Auto-Fitting...' : 'Upload Logo'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={logoUploading}
+                      onClick={() => {
+                        setBrandingDraft((prev) => ({ ...prev, logoUrl: DEFAULT_BRANDING.logoUrl }));
+                        setLogoUploadError(null);
+                        setLogoUploadInfo('Restored default LIFORA logo. Click "Save Branding" to apply.');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset to Default
+                    </button>
+                  </div>
+
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 space-y-1">
+                    <p>
+                      <strong className="text-slate-800">Recommended Dimensions:</strong>{' '}
+                      {LOGO_UPLOAD_SPECS.dimensionsLabel}
+                    </p>
+                    <p>
+                      <strong className="text-slate-800">Max File Size:</strong>{' '}
+                      {LOGO_UPLOAD_SPECS.maxSizeLabel} &nbsp;·&nbsp;{' '}
+                      <strong className="text-slate-800">Supported Formats:</strong>{' '}
+                      {LOGO_UPLOAD_SPECS.supportedFormatsLabel}
+                    </p>
+                  </div>
+
+                  {logoUploadError && (
+                    <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {logoUploadError}
+                    </p>
+                  )}
+                  {logoUploadInfo && (
+                    <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                      {logoUploadInfo}
+                    </p>
+                  )}
                 </div>
               </div>
-              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg">
+
+              <button
+                type="submit"
+                disabled={logoUploading}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-lg"
+              >
                 Save Branding
               </button>
             </form>
@@ -1559,39 +2350,58 @@ export function AdminDashboard({
           {/* 12. LANGUAGE MANAGEMENT */}
           {activeTab === 'languages' && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-3xl">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-bold text-slate-900">Multilingual Translation Editor</h2>
-                <select
-                  value={translationLang}
-                  onChange={(e) => setTranslationLang(e.target.value as SupportedLanguage)}
-                  className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white"
-                >
-                  <option value="en">English (en)</option>
-                  <option value="hi">Hindi (hi)</option>
-                  <option value="mr">Marathi (mr)</option>
-                  <option value="es">Spanish (es)</option>
-                  <option value="ar">Arabic (ar)</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                {Object.keys(translationDraft.en).map((key) => (
-                  <div key={key}>
-                    <label className="block font-mono text-slate-500 mb-1">{key}</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
-                      value={translationDraft[translationLang]?.[key] || ''}
-                      onChange={(e) =>
-                        setTranslationDraft({
-                          ...translationDraft,
-                          [translationLang]: {
-                            ...translationDraft[translationLang],
-                            [key]: e.target.value,
-                          },
-                        })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-3 py-1.5"
+                      type="text"
+                      value={translationSearch}
+                      onChange={(e) => setTranslationSearch(e.target.value)}
+                      placeholder="Filter keys or text..."
+                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-48"
                     />
                   </div>
-                ))}
+                  <select
+                    value={translationLang}
+                    onChange={(e) => setTranslationLang(e.target.value as SupportedLanguage)}
+                    className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white"
+                  >
+                    <option value="en">English (en)</option>
+                    <option value="hi">Hindi (hi)</option>
+                    <option value="mr">Marathi (mr)</option>
+                    <option value="es">Spanish (es)</option>
+                    <option value="ar">Arabic (ar)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {Object.keys(translationDraft.en)
+                  .filter((key) => {
+                    const q = translationSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    const val = (translationDraft[translationLang]?.[key] || '').toLowerCase();
+                    return key.toLowerCase().includes(q) || val.includes(q);
+                  })
+                  .map((key) => (
+                    <div key={key}>
+                      <label className="block font-mono text-slate-500 mb-1">{key}</label>
+                      <input
+                        value={translationDraft[translationLang]?.[key] || ''}
+                        onChange={(e) =>
+                          setTranslationDraft({
+                            ...translationDraft,
+                            [translationLang]: {
+                              ...translationDraft[translationLang],
+                              [key]: e.target.value,
+                            },
+                          })
+                        }
+                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5"
+                      />
+                    </div>
+                  ))}
               </div>
               <button
                 type="button"
@@ -1659,33 +2469,130 @@ export function AdminDashboard({
           {/* 14. SUPPORT */}
           {activeTab === 'support' && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-              <h2 className="text-sm font-bold text-slate-900">Support &amp; Replacement Requests ({tickets.length})</h2>
-              {tickets.length === 0 ? (
-                <p className="text-xs text-slate-500">No support tickets submitted.</p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Support &amp; Replacement Chats ({tickets.length})
+                </h2>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-blue-800 border border-blue-200">
+                    <span className="w-2 h-2 rounded-full bg-blue-600" />
+                    Active: {activeSupportTickets.length}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    Resolved / Closed: {tickets.length - activeSupportTickets.length}
+                  </span>
+                </div>
+              </div>
+
+              <SearchFilterBar
+                searchValue={ticketSearch}
+                onSearchChange={setTicketSearch}
+                searchPlaceholder="Search subject, customer name/email, or message..."
+                filters={[
+                  {
+                    id: 'tkt-status',
+                    label: 'Status',
+                    value: ticketStatusFilter,
+                    onChange: setTicketStatusFilter,
+                    options: [
+                      { value: 'all', label: 'All Statuses' },
+                      { value: 'open', label: 'Open' },
+                      { value: 'in_progress', label: 'In Progress' },
+                      { value: 'closed_all', label: 'Resolved & Closed' },
+                    ],
+                  },
+                  {
+                    id: 'tkt-type',
+                    label: 'Request Type',
+                    value: ticketTypeFilter,
+                    onChange: setTicketTypeFilter,
+                    options: [
+                      { value: 'all', label: 'All Types' },
+                      { value: 'replacement_card', label: 'Replacement Card' },
+                      { value: 'profile_help', label: 'Medical Profile Help' },
+                      { value: 'billing', label: 'Billing & Payment' },
+                      { value: 'general', label: 'General Inquiry' },
+                    ],
+                  },
+                ]}
+                totalCount={tickets.length}
+                filteredCount={filteredTickets.length}
+                itemLabel="tickets"
+              />
+
+              {filteredTickets.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">
+                  {tickets.length === 0 ? 'No support tickets submitted.' : 'No matching support tickets found.'}
+                </p>
               ) : (
-                <div className="space-y-3">
-                  {tickets.map((tkt) => (
-                    <div key={tkt.id} className="border border-slate-200 rounded-lg p-4 text-xs space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900">{tkt.subject} ({tkt.type})</span>
-                        <span className="font-mono capitalize">{tkt.status}</span>
-                      </div>
-                      <p className="text-slate-600">{tkt.message}</p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateSupportTicket(tkt, 'resolved', 'Resolved by LIFORA Admin', role).then(() =>
-                              notify('Ticket marked resolved')
-                            )
+                <div className="space-y-2.5">
+                  {filteredTickets.map((tkt) => {
+                    const ticketUser = users.find((u) => u.uid === tkt.userId);
+                    const actorDisplayName =
+                      userProfile?.displayName ||
+                      firebaseUser?.displayName ||
+                      (role === 'super_admin' ? 'Super Admin' : 'Admin');
+                    const actorEmail = userProfile?.email || firebaseUser?.email || '';
+
+                    return (
+                      <SupportTicketThread
+                        key={tkt.id}
+                        ticket={tkt}
+                        viewerRole="admin"
+                        expanded={expandedTicketId === tkt.id}
+                        onToggleExpand={() =>
+                          setExpandedTicketId((prev) => (prev === tkt.id ? null : tkt.id))
+                        }
+                        customerName={ticketUser?.displayName || tkt.userName}
+                        customerEmail={ticketUser?.email || tkt.userEmail}
+                        replyDraft={ticketReplies[tkt.id] || ''}
+                        onReplyDraftChange={(val) =>
+                          setTicketReplies((prev) => ({ ...prev, [tkt.id]: val }))
+                        }
+                        busy={supportBusyId === tkt.id}
+                        onSendReply={async () => {
+                          const text = (ticketReplies[tkt.id] || '').trim();
+                          if (!text) return;
+                          setSupportBusyId(tkt.id);
+                          try {
+                            await replyToSupportTicket({
+                              ticket: tkt,
+                              text,
+                              senderName: actorDisplayName,
+                              senderEmail: actorEmail,
+                              senderRole: role,
+                            });
+                            setTicketReplies((prev) => ({ ...prev, [tkt.id]: '' }));
+                            notify('Reply sent to user.');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Unable to send reply.');
+                          } finally {
+                            setSupportBusyId(null);
                           }
-                          className="px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded font-medium"
-                        >
-                          Resolve Ticket
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                        }}
+                        onResolveAndClose={async (closingNote) => {
+                          setSupportBusyId(tkt.id);
+                          try {
+                            await resolveAndCloseSupportTicket({
+                              ticket: tkt,
+                              actorRole: role,
+                              actorName: actorDisplayName,
+                              actorEmail: actorEmail,
+                              closingNote,
+                            });
+                            setTicketReplies((prev) => ({ ...prev, [tkt.id]: '' }));
+                            setExpandedTicketId((prev) => (prev === tkt.id ? null : prev));
+                            notify('Ticket marked resolved and closed.');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Unable to close ticket.');
+                          } finally {
+                            setSupportBusyId(null);
+                          }
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1693,14 +2600,48 @@ export function AdminDashboard({
 
           {/* 15. ACTIVITY LOGS */}
           {activeTab === 'activity-logs' && (
-            <div className="bg-white border border-slate-200 rounded-xl p-6">
-              <div className="flex items-center justify-between mb-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Lock className="w-4 h-4 text-slate-500" />
                   Operational Activity Logs (Immutable)
                 </h2>
                 <span className="text-xs text-slate-500">{auditLogs.length} entries</span>
               </div>
+
+              <SearchFilterBar
+                searchValue={auditSearch}
+                onSearchChange={setAuditSearch}
+                searchPlaceholder="Search action, actor, resource ID, or detail..."
+                filters={[
+                  {
+                    id: 'log-role',
+                    label: 'Role',
+                    value: auditRoleFilter,
+                    onChange: setAuditRoleFilter,
+                    options: [
+                      { value: 'all', label: 'All Roles' },
+                      { value: 'super_admin', label: 'Super Admin' },
+                      { value: 'admin', label: 'Admin' },
+                      { value: 'customer', label: 'Customer' },
+                    ],
+                  },
+                  {
+                    id: 'log-category',
+                    label: 'Category',
+                    value: auditCategoryFilter,
+                    onChange: setAuditCategoryFilter,
+                    options: [
+                      { value: 'all', label: 'All Categories' },
+                      ...auditCategories.map((c) => ({ value: c, label: c })),
+                    ],
+                  },
+                ]}
+                totalCount={auditLogs.length}
+                filteredCount={filteredAuditLogs.length}
+                itemLabel="entries"
+              />
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
@@ -1713,17 +2654,25 @@ export function AdminDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {auditLogs.map((log) => (
-                      <tr key={log.id}>
-                        <td className="py-2.5 pr-3 font-mono font-semibold">{log.action}</td>
-                        <td className="py-2.5 pr-3">{log.actorEmail || log.actorId}</td>
-                        <td className="py-2.5 pr-3 font-mono">{log.actorRole}</td>
-                        <td className="py-2.5 pr-3 font-mono">{log.resourceId}</td>
-                        <td className="py-2.5 text-slate-600">
-                          {log.updatedValue || log.reason || '—'}
+                    {filteredAuditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          No matching activity logs found.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredAuditLogs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="py-2.5 pr-3 font-mono font-semibold">{log.action}</td>
+                          <td className="py-2.5 pr-3">{log.actorEmail || log.actorId}</td>
+                          <td className="py-2.5 pr-3 font-mono">{log.actorRole}</td>
+                          <td className="py-2.5 pr-3 font-mono">{log.resourceId}</td>
+                          <td className="py-2.5 text-slate-600">
+                            {log.updatedValue || log.reason || '—'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

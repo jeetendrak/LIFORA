@@ -86,6 +86,11 @@
         "templateId": { "type": "string", "maxLength": 64 },
         "visibilitySettings": { "type": "object" },
         "adminForcedVisibility": { "type": "object" },
+        "planType": { "type": "string", "enum": ["paid", "trial", "complimentary"] },
+        "planExpiresAt": { "type": "string", "maxLength": 40 },
+        "userCardApproved": { "type": "boolean" },
+        "userCardApprovedAt": { "type": "string", "maxLength": 40 },
+        "userCardApprovedTemplateId": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -119,6 +124,7 @@
         "hospitalPhone": { "type": "string", "maxLength": 30 },
         "ambulanceNumber": { "type": "string", "maxLength": 30 },
         "address": { "type": "string", "maxLength": 300 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["slug", "patientId", "ownerId", "isActive", "updatedAt"]
@@ -218,17 +224,22 @@
     },
     "SupportTicket": {
       "title": "SupportTicket",
-      "description": "Customer support and card replacement requests.",
+      "description": "Customer support and card replacement requests with two-way conversation history.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 254 },
         "patientId": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "enum": ["replacement_card", "profile_help", "billing", "general"] },
         "subject": { "type": "string", "maxLength": 160 },
         "message": { "type": "string", "maxLength": 1500 },
         "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
         "adminNotes": { "type": "string", "maxLength": 1000 },
+        "messages": { "type": "array", "description": "Bounded two-way support conversation thread (max 100 entries)." },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "resolvedBy": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

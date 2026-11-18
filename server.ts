@@ -451,6 +451,59 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function getInitials(name: string): string {
+  const parts = String(name || 'LF').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'LF';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function buildServerTapOrScanBadgeSvg(
+  centerX: number,
+  y: number,
+  showNfcIcon: boolean,
+  showTapOrScanText: boolean
+): string {
+  if (!showNfcIcon && !showTapOrScanText) return '';
+  const nfcWaveSvg = (offsetX: number, offsetY: number) => `
+    <g transform="translate(${offsetX}, ${offsetY})" stroke="#11126B" stroke-width="2.5" fill="none" stroke-linecap="round">
+      <circle cx="2" cy="11" r="1.8" fill="#11126B" stroke="none" />
+      <path d="M7 6.5 a7 7 0 0 1 0 9" />
+      <path d="M12 3.5 a11 11 0 0 1 0 15" />
+      <path d="M17 0.5 a15 15 0 0 1 0 21" />
+    </g>
+  `;
+  if (showNfcIcon && showTapOrScanText) {
+    const w = 224;
+    const x = centerX - w / 2;
+    return `
+      <g>
+        <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#srvCyanViolet)" stroke-width="2.4" />
+        ${nfcWaveSvg(x + 24, y + 9)}
+        <text x="${x + 56}" y="${y + 26}" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+      </g>
+    `;
+  }
+  if (showNfcIcon) {
+    const w = 78;
+    const x = centerX - w / 2;
+    return `
+      <g>
+        <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#srvCyanViolet)" stroke-width="2.4" />
+        ${nfcWaveSvg(centerX - 11, y + 9)}
+      </g>
+    `;
+  }
+  const w = 182;
+  const x = centerX - w / 2;
+  return `
+    <g>
+      <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#srvCyanViolet)" stroke-width="2.4" />
+      <text x="${centerX}" y="${y + 26}" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+    </g>
+  `;
+}
+
 async function buildServerCardFrontSvg(
   patient: Record<string, any>,
   footer: Record<string, any>,
@@ -461,31 +514,161 @@ async function buildServerCardFrontSvg(
     template?.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
     template?.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#11126B';
+  const isSignatureTemplate =
+    template?.backgroundStyle === 'signature_emergency' || patient.templateId === 'tpl_lifora_signature';
+  const showNfcIcon = footer?.showNfcIcon !== false;
+  const showTapOrScanText = footer?.showTapOrScanText !== false;
+
+  const qrRenderSize = isSignatureTemplate ? 210 : 230;
   const qrRaw = await QRCode.toString(publicUrl, {
     type: 'svg',
     margin: 1,
-    width: 246,
-    color: { dark: '#11126B', light: '#FFFFFF' },
+    width: qrRenderSize,
+    color: { dark: isSignatureTemplate ? '#050505' : '#11126B', light: '#FFFFFF' },
     errorCorrectionLevel: 'H',
   });
-  const qrInner = qrRaw.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '');
+  const qrInner = qrRaw.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>\s*$/i, '');
   const viewMatch = qrRaw.match(/viewBox="0 0 (\d+) (\d+)"/);
   const qrSize = viewMatch ? Number(viewMatch[1]) : 33;
-  const scale = 246 / qrSize;
+  const scale = qrRenderSize / qrSize;
 
   const footerItems: string[] = [];
   if (footer?.footerVisible !== false) {
     if (footer?.websiteVisible !== false && footer?.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
     if (footer?.contactVisible !== false && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
-  const promo =
+  const rawPromo =
     footer?.footerVisible !== false && footer?.promoMessage
-      ? escapeXml(footer.promoMessage)
+      ? String(footer.promoMessage)
       : 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD';
+  const cleanPromo = rawPromo.trim().slice(0, 72);
+  const promo = escapeXml(cleanPromo);
   const fullName = String(patient.fullName || 'Patient Name');
-  const nameSize = fullName.length > 26 ? 25 : 31;
+  const hasPhoto = Boolean(patient.photoUrl && String(patient.photoUrl).trim().length > 0);
+  const contacts = Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts : [];
+  const primaryContact = contacts.find((c: any) => c?.phone?.trim() || c?.name?.trim());
+  const emergencyPhone = String(primaryContact?.phone || '').trim() || 'Not Added';
+  const rawRel = String(primaryContact?.relation || '').trim();
+  const cleanRel = rawRel && rawRel !== 'Emergency Contact' ? rawRel : '';
+  const emergencyLabel = primaryContact?.name?.trim()
+    ? `${primaryContact.name.trim()}${cleanRel ? ` (${cleanRel})` : ''}`
+    : 'Primary Emergency Contact';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="1011" height="638">
+  if (isSignatureTemplate) {
+    const sigNameSize = fullName.length > 22 ? 24 : fullName.length > 16 ? 28 : 34;
+    const emergencyPhoneSize = emergencyPhone.length > 16 ? 21 : 26;
+    const allergyDisplay = String(patient.allergies || 'None reported').trim().slice(0, 24);
+    const sigWebsite =
+      footer?.websiteVisible !== false && footer?.websiteUrl
+        ? escapeXml(String(footer.websiteUrl).replace(/^https?:\/\//, ''))
+        : '';
+    const sigPhone =
+      footer?.contactVisible !== false && footer?.contactNumber ? escapeXml(String(footer.contactNumber)) : '';
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
+  <defs>
+    <linearGradient id="srvSigBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="55%" stop-color="#F6F9FF" />
+      <stop offset="100%" stop-color="#E7F1FF" />
+    </linearGradient>
+    <linearGradient id="srvSigNavy" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0C236B" />
+      <stop offset="100%" stop-color="#17389A" />
+    </linearGradient>
+    <linearGradient id="srvCyanViolet" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#56DFFF" />
+      <stop offset="52%" stop-color="#354BFF" />
+      <stop offset="100%" stop-color="#8B3FF2" />
+    </linearGradient>
+    <linearGradient id="srvSigBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0C236B" />
+      <stop offset="52%" stop-color="#2948EC" />
+      <stop offset="100%" stop-color="#903DF2" />
+    </linearGradient>
+    <linearGradient id="srvSigRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="55%" stop-color="#354BFF" />
+      <stop offset="100%" stop-color="#56DFFF" />
+    </linearGradient>
+    <linearGradient id="srvSigLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#354BFF" />
+      <stop offset="100%" stop-color="#354BFF" stop-opacity="0" />
+    </linearGradient>
+    <clipPath id="srvCardClip"><rect x="0" y="0" width="1011" height="638" rx="34" /></clipPath>
+    <clipPath id="srvCircleClip"><circle cx="158" cy="272" r="85" /></clipPath>
+  </defs>
+  <g clip-path="url(#srvCardClip)">
+    <rect width="1011" height="638" fill="url(#srvSigBg)" />
+    <polygon points="552,0 606,0 526,136 472,136" fill="url(#srvCyanViolet)" opacity="0.88" />
+    <polygon points="606,0 1011,0 1011,136 526,136" fill="url(#srvSigNavy)" />
+    <g transform="translate(642, 34)">
+      <path d="M24 2 L44 10 V27 C44 41 35 51 24 56 C13 51 4 41 4 27 V10 Z" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linejoin="round" />
+      <path d="M21 16 h6 v9 h9 v6 h-9 v9 h-6 v-9 h-9 v-6 h9 z" fill="#FFFFFF" />
+    </g>
+    <text x="704" y="61" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
+    <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="27" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
+    <g transform="translate(52, 26)">
+      <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#srvSigNavy)" />
+      <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M58 10 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.4" fill="none" stroke-linecap="round" />
+      <path d="M58 2 a24 24 0 0 1 24 24" stroke="#56DFFF" stroke-width="3" fill="none" stroke-linecap="round" />
+      <text x="92" y="50" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#srvCyanViolet)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
+      <text x="266" y="25" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11" font-weight="800">TM</text>
+      <text x="118" y="72" fill="#1E293B" font-family="DM Sans, Arial, sans-serif" font-size="12.5" font-weight="600">Tap to Access Medical Information</text>
+    </g>
+    <circle cx="158" cy="272" r="91" fill="#FFFFFF" stroke="url(#srvSigRing)" stroke-width="6" />
+    <circle cx="158" cy="272" r="85" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
+    ${hasPhoto ? `
+    <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="73" y="187" width="170" height="170" preserveAspectRatio="xMidYMid meet" clip-path="url(#srvCircleClip)" />
+    ` : `
+    <text x="158" y="286" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
+    `}
+    <text x="274" y="218" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${sigNameSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
+    <rect x="274" y="230" width="275" height="3.5" rx="1.75" fill="url(#srvSigLine)" />
+    <g transform="translate(274, 250)">
+      <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.4" />
+      <text x="32" y="22" fill="#0F172A" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18" font-weight="700">Blood Group:</text>
+      <rect x="156" y="1" width="64" height="29" rx="14" fill="#EDE9FE" />
+      <text x="188" y="21" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    </g>
+    <g transform="translate(274, 298)">
+      <circle cx="12" cy="14" r="10" fill="none" stroke="#DC2626" stroke-width="2.2" />
+      <line x1="5" y1="7" x2="19" y2="21" stroke="#DC2626" stroke-width="2.2" />
+      <text x="32" y="20" fill="#0F172A" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18" font-weight="700">Allergy:</text>
+      <rect x="108" y="0" width="${Math.min(244, Math.max(118, allergyDisplay.length * 10.5 + 32))}" height="29" rx="14" fill="#FFE4E6" />
+      <text x="122" y="20" fill="#DC2626" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16" font-weight="800">${escapeXml(allergyDisplay)}</text>
+    </g>
+    <text x="274" y="356" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? '  ·  ORGAN DONOR' : ''}</text>
+    <rect x="48" y="394" width="574" height="68" rx="34" fill="url(#srvSigBar)" />
+    <text x="122" y="423" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13.5" font-weight="800" letter-spacing="0.8">EMERGENCY</text>
+    <text x="122" y="443" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13.5" font-weight="800" letter-spacing="0.8">CONTACT</text>
+    <line x1="238" y1="410" x2="238" y2="446" stroke="#FFFFFF" stroke-width="2" opacity="0.65" />
+    <text x="256" y="432" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800">${escapeXml(emergencyPhone)}</text>
+    <text x="256" y="451" fill="#E0E7FF" font-family="DM Sans, Arial, sans-serif" font-size="11.5" font-weight="600">${escapeXml(emergencyLabel.slice(0, 42))}</text>
+    <line x1="650" y1="176" x2="650" y2="494" stroke="#CBD5E1" stroke-width="1.6" />
+    <rect x="695" y="176" width="210" height="210" rx="14" fill="#FFFFFF" />
+    <g transform="translate(695, 176) scale(${scale.toFixed(4)})">${qrInner}</g>
+    <path d="M684 218 v-32 a22 22 0 0 1 22 -22 h32" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M862 164 h32 a22 22 0 0 1 22 22 v32" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M684 352 v32 a22 22 0 0 0 22 22 h32" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M862 406 h32 a22 22 0 0 0 22 -22 v-32" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+    <text x="800" y="426" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.5">SCAN FOR</text>
+    <text x="800" y="445" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.5">MEDICAL INFORMATION</text>
+    ${buildServerTapOrScanBadgeSvg(800, 458, showNfcIcon, showTapOrScanText)}
+    ${footer?.footerVisible !== false ? `
+    <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
+    <text x="74" y="611" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14.5" font-weight="600" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${sigWebsite || 'lifora.health'}</tspan>${sigPhone ? `   |   ☎ ${sigPhone}` : ''}</text>
+    ` : ''}
+    <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
+  </g>
+</svg>`;
+  }
+
+  const nameSize = hasPhoto ? (fullName.length > 20 ? 23 : 27) : fullName.length > 26 ? 25 : 31;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
   <defs>
     <linearGradient id="srvBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF" />
@@ -503,6 +686,7 @@ async function buildServerCardFrontSvg(
       <stop offset="100%" stop-color="#8B3FF2" />
     </linearGradient>
     <clipPath id="srvCardClip"><rect x="0" y="0" width="1011" height="638" rx="34" /></clipPath>
+    <clipPath id="srvPhotoClip"><rect x="498" y="176" width="112" height="112" rx="14" /></clipPath>
   </defs>
   <g clip-path="url(#srvCardClip)">
     <rect width="1011" height="638" fill="url(#srvBg)" />
@@ -517,18 +701,26 @@ async function buildServerCardFrontSvg(
       <text x="242" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11" font-weight="700">TM</text>
       <text x="80" y="70" fill="#3E56DF" font-family="DM Sans, Arial, sans-serif" font-size="13" font-weight="600">Tap to Access Medical Information</text>
     </g>
-    <text x="56" y="188" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">CARDHOLDER</text>
-    <text x="56" y="232" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${nameSize}" font-weight="800">${escapeXml(fullName.slice(0, 32))}</text>
-    <rect x="56" y="254" width="166" height="38" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5" />
-    <text x="139" y="279" text-anchor="middle" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="15.5" font-weight="700">BLOOD: ${escapeXml(patient.bloodGroup || 'O+')}</text>
-    <rect x="0" y="328" width="582" height="4" fill="url(#srvCyanViolet)" />
-    <polygon points="0,332 574,332 604,362 574,392 0,392" fill="url(#srvHeader)" />
-    <text x="56" y="369" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="20" font-weight="700" letter-spacing="1">LIFORA ID: ${escapeXml(patient.cardSerial)}</text>
-    <text x="56" y="454" fill="#050505" font-family="DM Sans, Arial, sans-serif" font-size="15" font-weight="700">${promo.slice(0, 52)}</text>
-    <text x="56" y="482" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">NFC TAP + QR · ${escapeXml(patient.publicSlug)}</text>
-    <rect x="646" y="178" width="308" height="316" rx="22" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
-    <g transform="translate(677, 194) scale(${scale.toFixed(4)})">${qrInner}</g>
-    <text x="800" y="476" text-anchor="middle" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.4">SCAN QR FOR MEDICAL RECORD</text>
+    <text x="56" y="182" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">CARDHOLDER</text>
+    <text x="56" y="224" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${nameSize}" font-weight="800">${escapeXml(fullName.slice(0, hasPhoto ? 24 : 32))}</text>
+    <rect x="56" y="244" width="166" height="36" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5" />
+    <text x="139" y="268" text-anchor="middle" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="15.5" font-weight="700">BLOOD: ${escapeXml(patient.bloodGroup || 'O+')}</text>
+    ${hasPhoto ? `
+    <rect x="495" y="173" width="118" height="118" rx="16" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
+    <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="498" y="176" width="112" height="112" preserveAspectRatio="xMidYMid meet" clip-path="url(#srvPhotoClip)" />
+    ` : ''}
+    <rect x="0" y="312" width="582" height="4" fill="url(#srvCyanViolet)" />
+    <polygon points="0,316 574,316 604,344 574,372 0,372" fill="url(#srvHeader)" />
+    <text x="56" y="351" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="700" letter-spacing="1">LIFORA ID: ${escapeXml(patient.cardSerial)}</text>
+    <rect x="54" y="394" width="554" height="68" rx="16" fill="url(#srvHeader)" />
+    <text x="116" y="423" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">EMERGENCY CONTACT</text>
+    <text x="116" y="446" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="19" font-weight="800">${escapeXml(emergencyPhone)} · ${escapeXml(emergencyLabel.slice(0, 26))}</text>
+    <text x="56" y="492" fill="#050505" font-family="DM Sans, Arial, sans-serif" font-size="${cleanPromo.length > 62 ? '11.5' : '12.5'}" font-weight="700">${promo}</text>
+    <text x="56" y="516" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600">NFC TAP + QR · ${escapeXml(patient.publicSlug)}</text>
+    <rect x="646" y="168" width="308" height="292" rx="22" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
+    <g transform="translate(685, 182) scale(${scale.toFixed(4)})">${qrInner}</g>
+    <text x="800" y="442" text-anchor="middle" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">SCAN QR FOR MEDICAL RECORD</text>
+    ${buildServerTapOrScanBadgeSvg(800, 472, showNfcIcon, showTapOrScanText)}
     <rect x="0" y="574" width="1011" height="64" fill="#11126B" />
     <rect x="0" y="574" width="1011" height="4" fill="url(#srvCyanViolet)" />
     <text x="56" y="612" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="14">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
@@ -538,9 +730,39 @@ async function buildServerCardFrontSvg(
 </svg>`;
 }
 
+function formatServerDobDdmmyyyy(raw?: string): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
+  const slashMatch = value.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (slashMatch) {
+    return `${slashMatch[1]}-${slashMatch[2]}-${slashMatch[3]}`;
+  }
+  return value;
+}
+
+function buildServerBackDobLine(patient: Record<string, any>): string {
+  const vis = patient.visibilitySettings || {};
+  const forced = patient.forcedVisibility || {};
+  const canShowDob = vis.showDateOfBirth !== false && forced.dateOfBirth !== 'force_off';
+  const formattedDob = formatServerDobDdmmyyyy(patient.dateOfBirth);
+  if (!canShowDob || !formattedDob) {
+    return 'DOB: Prefer not to say';
+  }
+  const canShowGender = vis.showGender !== false && forced.gender !== 'force_off';
+  const genderText = String(patient.gender || '').trim();
+  const hasMeaningfulGender =
+    canShowGender && Boolean(genderText) && genderText.toLowerCase() !== 'prefer not to say';
+  return hasMeaningfulGender ? `DOB: ${formattedDob} · ${genderText}` : `DOB: ${formattedDob}`;
+}
+
 async function buildServerCardBackSvg(
   patient: Record<string, any>,
-  footer: Record<string, any>
+  footer: Record<string, any>,
+  template: Record<string, any> = {}
 ): Promise<string> {
   const contact = Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts[0] : null;
   const footerItems: string[] = [];
@@ -548,8 +770,56 @@ async function buildServerCardBackSvg(
     if (footer?.websiteVisible !== false && footer?.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
     if (footer?.contactVisible !== false && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
+  const isSignatureTemplate =
+    template?.backgroundStyle === 'signature_emergency' || patient.templateId === 'tpl_lifora_signature';
+  const dobLine = buildServerBackDobLine(patient);
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="1011" height="638">
+  if (isSignatureTemplate) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
+  <defs>
+    <linearGradient id="srvSigBackBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="60%" stop-color="#F6F9FF" />
+      <stop offset="100%" stop-color="#E7F1FF" />
+    </linearGradient>
+    <linearGradient id="srvBackStripe" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#56DFFF" />
+      <stop offset="50%" stop-color="#354BFF" />
+      <stop offset="100%" stop-color="#8B3FF2" />
+    </linearGradient>
+    <clipPath id="srvBackClip"><rect x="0" y="0" width="1011" height="638" rx="34" /></clipPath>
+  </defs>
+  <g clip-path="url(#srvBackClip)">
+    <rect width="1011" height="638" fill="url(#srvSigBackBg)" />
+    <rect x="0" y="0" width="1011" height="92" fill="#0C236B" />
+    <rect x="0" y="88" width="1011" height="5" fill="url(#srvBackStripe)" />
+    <text x="56" y="55" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="800">LIFORA™ SIGNATURE MEDICAL SUMMARY</text>
+    <text x="955" y="55" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">${escapeXml(patient.cardSerial)}</text>
+    <rect x="48" y="114" width="915" height="96" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5" />
+    <text x="72" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">CARDHOLDER FULL NAME</text>
+    <text x="72" y="182" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="26" font-weight="800">${escapeXml(patient.fullName)}</text>
+    <text x="640" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">BLOOD GROUP</text>
+    <text x="640" y="182" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="800">${escapeXml(patient.bloodGroup)}</text>
+    <rect x="48" y="226" width="445" height="122" rx="16" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.5" />
+    <text x="72" y="254" fill="#DC2626" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">CRITICAL ALLERGIES</text>
+    <text x="72" y="286" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="18" font-weight="700">${escapeXml(String(patient.allergies || 'None reported').slice(0, 36))}</text>
+    <text x="72" y="324" fill="#475569" font-family="DM Sans, Arial, sans-serif" font-size="13.5" font-weight="600">${escapeXml(dobLine)}</text>
+    <rect x="512" y="226" width="451" height="122" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5" />
+    <text x="536" y="254" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">CONDITIONS &amp; MEDICATIONS</text>
+    <text x="536" y="286" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="16" font-weight="700">${escapeXml(String(patient.conditions || 'No chronic conditions').slice(0, 38))}</text>
+    <text x="536" y="320" fill="#334155" font-family="DM Sans, Arial, sans-serif" font-size="14.5" font-weight="600">Meds: ${escapeXml(String(patient.medications || 'None listed').slice(0, 38))}</text>
+    <rect x="48" y="366" width="915" height="74" rx="22" fill="#0C236B" />
+    <text x="74" y="394" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">PRIMARY EMERGENCY CONTACT</text>
+    <text x="74" y="423" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="21" font-weight="800">${contact ? escapeXml(`${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`) : 'Not specified'}</text>
+    <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
+    <text x="56" y="611" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
+    <text x="955" y="611" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12.5" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
+    <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
+  </g>
+</svg>`;
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
   <defs>
     <linearGradient id="srvBackStripe" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#56DFFF" />
@@ -564,21 +834,22 @@ async function buildServerCardBackSvg(
     <rect x="0" y="88" width="1011" height="4" fill="url(#srvBackStripe)" />
     <text x="56" y="57" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="700">LIFORA EMERGENCY MEDICAL SUMMARY</text>
     <text x="955" y="57" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">${escapeXml(patient.cardSerial)}</text>
-    <text x="56" y="150" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">PATIENT</text>
-    <text x="56" y="180" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="700">${escapeXml(patient.fullName)}</text>
-    <text x="640" y="150" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">BLOOD GROUP</text>
-    <text x="640" y="182" fill="#DC2626" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700">${escapeXml(patient.bloodGroup)}</text>
-    <line x1="56" y1="212" x2="955" y2="212" stroke="#9CAAF6" stroke-width="1.5" />
+    <text x="56" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">PATIENT</text>
+    <text x="56" y="174" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="700">${escapeXml(patient.fullName)}</text>
+    <text x="56" y="198" fill="#475569" font-family="DM Sans, Arial, sans-serif" font-size="13.5" font-weight="600">${escapeXml(dobLine)}</text>
+    <text x="640" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">BLOOD GROUP</text>
+    <text x="640" y="178" fill="#DC2626" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700">${escapeXml(patient.bloodGroup)}</text>
+    <line x1="56" y1="214" x2="955" y2="214" stroke="#9CAAF6" stroke-width="1.5" />
     <text x="56" y="252" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">CRITICAL ALLERGIES</text>
     <text x="56" y="282" fill="#050505" font-family="DM Sans, Arial, sans-serif" font-size="18" font-weight="600">${escapeXml(patient.allergies || 'None reported')}</text>
     <text x="56" y="335" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">CONDITIONS &amp; MEDICATIONS</text>
     <text x="56" y="365" fill="#050505" font-family="DM Sans, Arial, sans-serif" font-size="17">${escapeXml([patient.conditions, patient.medications].filter(Boolean).join(' · ') || 'None')}</text>
     <line x1="56" y1="398" x2="955" y2="398" stroke="#9CAAF6" stroke-width="1.5" />
     <text x="56" y="438" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">EMERGENCY CONTACT</text>
-    <text x="56" y="468" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="20" font-weight="700">${contact ? escapeXml(`${contact.name} (${contact.relation}) — ${contact.phone}`) : 'Not specified'}</text>
+    <text x="56" y="468" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="20" font-weight="700">${contact ? escapeXml(`${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`) : 'Not specified'}</text>
     <rect x="0" y="578" width="1011" height="60" fill="#EEF2FF" />
     <text x="56" y="614" fill="#11126B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
-    <text x="955" y="614" text-anchor="end" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">TAP OR SCAN FOR LIVE UPDATES</text>
+    <text x="955" y="614" text-anchor="end" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12.5" font-weight="700">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
   </g>
 </svg>`;
@@ -737,7 +1008,7 @@ async function startServer() {
           contentType = 'image/svg+xml; charset=utf-8';
           filename = `${patient.cardSerial}-front.svg`;
         } else if (assetType === 'card-back-svg') {
-          content = await buildServerCardBackSvg(patient, footer);
+          content = await buildServerCardBackSvg(patient, footer, template);
           contentType = 'image/svg+xml; charset=utf-8';
           filename = `${patient.cardSerial}-back.svg`;
         } else if (assetType === 'patient-record-json') {
@@ -1101,6 +1372,15 @@ async function startServer() {
     }
   });
 
+  const isExpiredTimestamp = (expiresAt?: unknown): boolean => {
+    if (typeof expiresAt !== 'string' || !expiresAt.trim()) return false;
+    const trimmed = expiresAt.trim();
+    const ms = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+      ? Date.parse(`${trimmed}T23:59:59.999Z`)
+      : Date.parse(trimmed);
+    return !Number.isNaN(ms) && Date.now() >= ms;
+  };
+
   // Public Emergency Profile REST Lookup (for /p/:slug without auth)
   app.get('/api/public/patient/:slug', async (req, res) => {
     try {
@@ -1114,10 +1394,12 @@ async function startServer() {
         res.status(404).json({ error: 'Public medical profile not found' });
         return;
       }
-      if (!profile.isActive) {
+      if (!profile.isActive || isExpiredTimestamp(profile.expiresAt)) {
         res.status(403).json({
           isActive: false,
-          revokedReason: profile.revokedReason || 'Profile is deactivated or card credential was revoked.',
+          revokedReason: isExpiredTimestamp(profile.expiresAt)
+            ? 'Your 3-day LIFORA trial plan has expired. Purchase or renew a plan to re-enable access.'
+            : profile.revokedReason || 'Profile is disabled, expired, or card credential was revoked.',
         });
         return;
       }
@@ -1136,8 +1418,8 @@ async function startServer() {
         return;
       }
       const profile = await firestoreQueryActivePublicProfileBySerial(serial).catch(() => null);
-      if (!profile) {
-        res.status(404).json({ error: 'Active public medical profile not found for this card serial' });
+      if (!profile || isExpiredTimestamp(profile.expiresAt)) {
+        res.status(404).json({ error: 'Active public medical profile not found or trial expired for this card serial' });
         return;
       }
       res.json(profile);
