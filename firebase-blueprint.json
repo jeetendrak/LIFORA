@@ -1,0 +1,372 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered LIFORA user account with status and metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["customer", "admin", "super_admin"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended", "deleted"] },
+        "accessType": { "type": "string", "enum": ["standard", "complimentary", "trial"] },
+        "trialEndsAt": { "type": "string", "maxLength": 40 },
+        "mfaEnabled": { "type": "boolean" },
+        "preferredLanguage": { "type": "string", "maxLength": 10 },
+        "lastLoginAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "accessType", "createdAt", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Trusted RBAC role and granular 15-module permission mapping per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["customer", "admin", "super_admin"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended"] },
+        "permissions": { "type": "object" },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "status", "permissions", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pre-provisioned user or administrator account invitation.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["customer", "admin", "super_admin"] },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "email", "displayName", "role", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Private patient medical profile owned by a customer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publicSlug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardSerial": { "type": "string", "maxLength": 64 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "gender": { "type": "string", "maxLength": 30 },
+        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "photoUrl": { "type": "string", "maxLength": 200000 },
+        "allergies": { "type": "string", "maxLength": 1000 },
+        "conditions": { "type": "string", "maxLength": 1000 },
+        "medications": { "type": "string", "maxLength": 1000 },
+        "medicalNotes": { "type": "string", "maxLength": 1500 },
+        "organDonor": { "type": "boolean" },
+        "emergencyContacts": { "type": "array" },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "doctorPhone": { "type": "string", "maxLength": 30 },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "hospitalPhone": { "type": "string", "maxLength": 30 },
+        "ambulanceNumber": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "publicVisible": { "type": "boolean" },
+        "cardStatus": { "type": "string", "enum": ["pending_payment", "pending_production", "printed", "dispatched", "delivered", "active", "blocked", "replaced", "deactivated"] },
+        "templateId": { "type": "string", "maxLength": 64 },
+        "visibilitySettings": { "type": "object" },
+        "adminForcedVisibility": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "publicSlug", "cardSerial", "fullName", "bloodGroup", "publicVisible", "cardStatus", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "PII-isolated public emergency projection keyed by publicSlug.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "revokedReason": { "type": "string", "maxLength": 300 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "gender": { "type": "string", "maxLength": 30 },
+        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "cardSerial": { "type": "string", "maxLength": 64 },
+        "photoUrl": { "type": "string", "maxLength": 200000 },
+        "allergies": { "type": "string", "maxLength": 1000 },
+        "conditions": { "type": "string", "maxLength": 1000 },
+        "medications": { "type": "string", "maxLength": 1000 },
+        "medicalNotes": { "type": "string", "maxLength": 1500 },
+        "organDonor": { "type": "boolean" },
+        "emergencyContacts": { "type": "array" },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "doctorPhone": { "type": "string", "maxLength": 30 },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "hospitalPhone": { "type": "string", "maxLength": 30 },
+        "ambulanceNumber": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "patientId", "ownerId", "isActive", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer purchase order and payment verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 254 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 64 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "paymentMethod": { "type": "string", "enum": ["online", "offline_upi", "bank_transfer", "complimentary", "trial"] },
+        "transactionRef": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "refunded"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerEmail", "patientId", "productId", "productName", "amount", "currency", "paymentMethod", "status", "createdAt", "updatedAt"]
+    },
+    "CardRecord": {
+      "title": "CardRecord",
+      "description": "Physical/NFC card production, serial, and dispatch record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "serialNumber": { "type": "string", "maxLength": 64 },
+        "publicSlug": { "type": "string", "maxLength": 64 },
+        "nfcUrl": { "type": "string", "maxLength": 300 },
+        "publicUrl": { "type": "string", "maxLength": 300 },
+        "templateId": { "type": "string", "maxLength": 64 },
+        "productionStatus": { "type": "string", "enum": ["pending", "printed", "dispatched", "delivered", "replaced", "blocked"] },
+        "trackingNumber": { "type": "string", "maxLength": 100 },
+        "replacementReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientId", "ownerId", "serialNumber", "publicSlug", "productionStatus", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "LIFORA Health ID card product catalogue entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "cardType": { "type": "string", "enum": ["nfc_qr_pvc", "metal_nfc", "family_pack", "digital_pass"] },
+        "features": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "price", "currency", "cardType", "active", "updatedAt"]
+    },
+    "CardTemplate": {
+      "title": "CardTemplate",
+      "description": "Card artwork template configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "secondaryColor": { "type": "string", "maxLength": 20 },
+        "backgroundStyle": { "type": "string", "maxLength": 40 },
+        "showCaduceus": { "type": "boolean" },
+        "showHexPattern": { "type": "boolean" },
+        "showPlusPattern": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "accentColor", "secondaryColor", "isDefault", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Application configuration document (footer, branding, translations, global settings).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["operational", "system"] },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "scope", "payload", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support and card replacement requests.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["replacement_card", "profile_help", "billing", "general"] },
+        "subject": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for privileged and sensitive actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "enum": ["customer", "admin", "super_admin"] },
+        "action": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 64 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "previousValue": { "type": "string", "maxLength": 2000 },
+        "updatedValue": { "type": "string", "maxLength": 2000 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorRole", "action", "resourceId", "createdAt"]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Immutable security event telemetry (login failures, permission denials, MFA events).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "detail": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "eventType", "severity", "detail", "createdAt"]
+    },
+    "MedicalFolder": {
+      "title": "MedicalFolder",
+      "description": "User-created folder for organizing patient prescriptions, tests, and medical records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["prescriptions", "lab_tests", "xrays", "discharge_summaries", "vaccinations", "general"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "patientId", "name", "category", "createdAt", "updatedAt"]
+    },
+    "MedicalFile": {
+      "title": "MedicalFile",
+      "description": "Uploaded medical history document (prescription, test, x-ray) up to 5 MB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileSize": { "type": "number" },
+        "category": { "type": "string", "enum": ["prescription", "record", "lab_test", "xray", "vaccination", "other"] },
+        "recordDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "storageBackend": { "type": "string", "enum": ["firebase_storage", "server_vault"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "patientId", "folderId", "fileName", "mimeType", "fileSize", "category", "storagePath", "storageBackend", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User accounts indexed by Firebase Auth UID."
+    },
+    "/role_assignments/{userId}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Trusted RBAC roles and 15-category module permissions."
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Pre-provisioned user and administrator role invites."
+    },
+    "/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "Private patient medical profiles owned by customers."
+    },
+    "/public_profiles/{slug}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "PII-isolated public emergency view keyed by publicSlug."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer card orders and payment approvals."
+    },
+    "/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/CardRecord" },
+      "description": "Card production lifecycle, serials, and dispatch status."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "LIFORA Health ID card product catalogue."
+    },
+    "/card_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CardTemplate" },
+      "description": "Card design templates."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Application settings split by operational and system scope."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer support and replacement card requests."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit log."
+    },
+    "/security_events/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Immutable append-only security event log."
+    },
+    "/medical_folders/{folderId}": {
+      "schema": { "$ref": "#/entities/MedicalFolder" },
+      "description": "Folders created by patients or admins to organize medical history documents."
+    },
+    "/medical_files/{fileId}": {
+      "schema": { "$ref": "#/entities/MedicalFile" },
+      "description": "Metadata for uploaded medical files (prescriptions, records, lab tests, x-rays) max 5 MB."
+    }
+  }
+}

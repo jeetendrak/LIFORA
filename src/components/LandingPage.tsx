@@ -1,0 +1,329 @@
+import React, { useState } from 'react';
+import { ArrowRight, CheckCircle2, Globe, QrCode, Search, ShieldCheck, Smartphone } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import type { SupportedLanguage } from '../types/lifora';
+
+interface LandingPageProps {
+  onNavigate: (path: string) => void;
+}
+
+export function LandingPage({ onNavigate }: LandingPageProps) {
+  const { firebaseUser, role, signInWithGoogle, authError } = useAuth();
+  const { branding, websiteContent, products, globalConfig, language, setLanguage } = useSettings();
+  const [lookupInput, setLookupInput] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  const handleAuthAction = async () => {
+    if (firebaseUser) {
+      if (role === 'super_admin') onNavigate('/super-admin');
+      else if (role === 'admin') onNavigate('/admin');
+      else onNavigate('/dashboard');
+      return;
+    }
+    setSigningIn(true);
+    try {
+      const resolvedRole = await signInWithGoogle();
+      if (resolvedRole === 'super_admin') onNavigate('/super-admin');
+      else if (resolvedRole === 'admin') onNavigate('/admin');
+      else if (resolvedRole === 'customer') onNavigate('/dashboard');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleLookup = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = lookupInput.trim();
+    if (!cleaned) return;
+    const nfcMatch = cleaned.match(/\/(?:nfc|serial)\/([^/?#]+)/i);
+    const pMatch = cleaned.match(/\/(?:p|public|profile|card)\/([^/?#]+)/i);
+    if (nfcMatch?.[1]) {
+      onNavigate(`/nfc/${encodeURIComponent(nfcMatch[1])}`);
+      return;
+    }
+    if (pMatch?.[1]) {
+      onNavigate(`/p/${encodeURIComponent(pMatch[1])}`);
+      return;
+    }
+    if (cleaned.toUpperCase().startsWith('LFR-')) {
+      onNavigate(`/nfc/${encodeURIComponent(cleaned)}`);
+    } else {
+      onNavigate(`/p/${encodeURIComponent(cleaned)}`);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {globalConfig.maintenanceMode && (
+        <div className="bg-amber-600 text-white text-xs font-medium py-2 px-6 text-center">
+          {globalConfig.maintenanceMessage}
+        </div>
+      )}
+
+      {/* 3-Zone Top Bar Contract */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-6 py-2.5 flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/');
+            }}
+            className="flex items-center gap-3 whitespace-nowrap shrink-0"
+          >
+            <img
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              alt={branding.brandName}
+              referrerPolicy="no-referrer"
+              className="h-14 sm:h-16 w-auto object-contain"
+            />
+          </a>
+
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+            <a href="#how-it-works" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              How It Works
+            </a>
+            <a href="#products" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              Health ID Cards
+            </a>
+            <a href="#faq" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              FAQ
+            </a>
+            <a href="#legal" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+              Privacy
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={handleAuthAction}
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              {firebaseUser ? 'Open Workspace' : signingIn ? 'Signing In...' : 'Sign In with Google'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero Section */}
+      <main id="top" className="flex-1">
+        <section className="max-w-7xl mx-auto px-6 py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch">
+          <div className="lg:col-span-6 flex flex-col justify-center">
+            <p className="text-xs font-semibold text-blue-700 tracking-wide mb-3">
+              {branding.brandName} · {branding.tagline}
+            </p>
+            <h1 className="text-4xl lg:text-5xl font-bold text-slate-950 tracking-tight leading-tight text-balance">
+              {websiteContent.heroTitle}
+            </h1>
+            <p className="mt-5 text-base text-slate-600 leading-relaxed max-w-xl">
+              {websiteContent.heroSubtitle}
+            </p>
+
+            {authError && (
+              <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {authError}
+              </div>
+            )}
+
+            <div className="mt-8 flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={handleAuthAction}
+                className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                {firebaseUser ? 'Go to Dashboard' : 'Access Your LIFORA Portal'}
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <Globe className="w-4 h-4 text-slate-400" />
+                <select
+                  aria-label="Select Language"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+                  className="bg-white border border-slate-200 rounded-md px-2.5 py-2 text-xs font-medium text-slate-700"
+                >
+                  <option value="en">English</option>
+                  <option value="hi">हिन्दी</option>
+                  <option value="mr">मराठी</option>
+                  <option value="es">Español</option>
+                  <option value="ar">العربية</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Emergency Responder Lookup */}
+            <form onSubmit={handleLookup} className="mt-10 pt-8 border-t border-slate-200 max-w-lg">
+              <label htmlFor="emergency-lookup" className="block text-xs font-semibold text-slate-700 mb-2">
+                First Responder Quick Lookup (Public Slug or Card Serial)
+              </label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="emergency-lookup"
+                    type="text"
+                    value={lookupInput}
+                    onChange={(e) => setLookupInput(e.target.value)}
+                    placeholder="e.g. LF-8492A1 or LFR-2026-104218"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-900 bg-slate-200 hover:bg-slate-300 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  Open Record
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div className="lg:col-span-6 flex items-center">
+            <div className="w-full bg-white border border-slate-200 rounded-2xl p-4 overflow-hidden">
+              <img
+                src="/assets/aistudio/hero_799d8283.png"
+                alt="LIFORA Smart NFC and QR Emergency Health ID Card"
+                referrerPolicy="no-referrer"
+                className="w-full h-80 lg:h-96 object-cover rounded-xl"
+              />
+              <div className="mt-4 px-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>CR80 ISO Waterproof PVC &amp; Metal NFC</span>
+                <span aria-hidden="true">·</span>
+                <span>Zero-App Paramedic Scan</span>
+                <span aria-hidden="true">·</span>
+                <span>Instant Credential Revocation</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Mechanism Section */}
+        <section id="how-it-works" className="bg-white border-y border-slate-200 py-16">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="max-w-2xl">
+              <h2 className="text-2xl lg:text-3xl font-bold text-slate-950 tracking-tight">
+                Engineered for critical emergencies and strict clinical governance
+              </h2>
+              <p className="mt-3 text-sm text-slate-600">
+                LIFORA separates patient-controlled emergency visibility from backend card production and administrative security.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-8">
+              <div className="border border-slate-200 rounded-xl p-6 bg-slate-50/50">
+                <Smartphone className="w-6 h-6 text-blue-700" />
+                <h3 className="mt-4 text-base font-semibold text-slate-900">01. NFC Tap &amp; QR Scan</h3>
+                <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                  First responders tap any smartphone or scan the production QR code to load verified allergies, blood group, and emergency contacts.
+                </p>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl p-6 bg-slate-50/50">
+                <ShieldCheck className="w-6 h-6 text-emerald-700" />
+                <h3 className="mt-4 text-base font-semibold text-slate-900">02. PII-Isolated Storage</h3>
+                <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                  Private patient data remains locked behind role-based Firestore rules while public emergency pages expose only authorized fields.
+                </p>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl p-6 bg-slate-50/50">
+                <QrCode className="w-6 h-6 text-slate-900" />
+                <h3 className="mt-4 text-base font-semibold text-slate-900">03. Controlled Production</h3>
+                <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                  Customers preview watermarked layouts while authorized LIFORA production administrators manage print-ready SVG/PDF exports and dispatch.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Product Plans */}
+        <section id="products" className="max-w-7xl mx-auto px-6 py-16">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl lg:text-3xl font-bold text-slate-950 tracking-tight">
+                LIFORA Health ID Cards
+              </h2>
+              <p className="mt-2 text-sm text-slate-600">
+                Select a smart NFC &amp; QR credential plan inside your Customer Portal.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+            {products
+              .filter((p) => p.active)
+              .map((product) => (
+                <div key={product.id} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
+                  <div>
+                    <p className="text-xs font-mono text-slate-500">{product.cardType}</p>
+                    <h3 className="mt-2 text-lg font-semibold text-slate-900">{product.name}</h3>
+                    <p className="mt-2 text-sm text-slate-600">{product.description}</p>
+                    <p className="mt-5 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                      {product.currency} {product.price}
+                    </p>
+                    <ul className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+                      {(product.features || []).map((feat) => (
+                        <li key={feat} className="text-xs text-slate-700 flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAuthAction}
+                    className="mt-6 w-full py-2.5 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                  >
+                    Order in Customer Portal
+                  </button>
+                </div>
+              ))}
+          </div>
+        </section>
+
+        {/* FAQs */}
+        <section id="faq" className="bg-white border-t border-slate-200 py-16">
+          <div className="max-w-4xl mx-auto px-6">
+            <h2 className="text-2xl font-bold text-slate-950 tracking-tight">Frequently Asked Questions</h2>
+            <div className="mt-8 divide-y divide-slate-200 border-y border-slate-200">
+              {websiteContent.faqs.map((faq, idx) => (
+                <div key={idx} className="py-5">
+                  <h3 className="text-sm font-semibold text-slate-900">{faq.q}</h3>
+                  <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">{faq.a}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Quiet Footer */}
+      <footer id="legal" className="bg-slate-950 text-slate-300 py-10 px-6">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8 text-xs">
+          <div>
+            <p className="text-sm font-bold text-white">{branding.brandName}</p>
+            <p className="mt-2 text-slate-400">{branding.tagline}</p>
+            <p className="mt-3 text-slate-400">
+              Support: {websiteContent.supportEmail} · {websiteContent.supportPhone}
+            </p>
+          </div>
+          <div>
+            <p className="font-semibold text-white">Terms of Service</p>
+            <p className="mt-2 text-slate-400 leading-relaxed">{websiteContent.termsText}</p>
+          </div>
+          <div>
+            <p className="font-semibold text-white">Privacy &amp; Security</p>
+            <p className="mt-2 text-slate-400 leading-relaxed">{websiteContent.privacyText}</p>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

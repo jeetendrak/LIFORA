@@ -1,0 +1,6 @@
+{
+  "name": "LIFORA Health ID",
+  "description": "Smart NFC & QR emergency medical identity platform with multi-tier Role-Based Access Control (Customer, Admin, Super Admin), card production studio, and patient profile management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

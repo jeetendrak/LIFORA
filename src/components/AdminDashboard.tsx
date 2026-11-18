@@ -1,0 +1,1736 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  Layers,
+  LifeBuoy,
+  Lock,
+  LogOut,
+  Palette,
+  Printer,
+  QrCode,
+  RefreshCw,
+  Search,
+  Settings,
+  Shield,
+  ShoppingBag,
+  Trash2,
+  UserPlus,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
+import { jsPDF } from 'jspdf';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  adminReplaceLostCard,
+  adminReviewOrder,
+  adminUpdateCardProduction,
+  deleteUserByRetentionPolicy,
+  makeCardSerial,
+  makeId,
+  makeSlug,
+  saveCardTemplate,
+  saveOperationalSetting,
+  saveProduct,
+  syncPublicProfileProjection,
+  updateCustomerUserByAdmin,
+  updateSupportTicket,
+  upsertPatientProfile,
+  writeAuditLog,
+} from '../lib/firestoreApi';
+import { triggerFileDownload } from '../lib/cardGenerator';
+import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import {
+  DEFAULT_FORCED_VISIBILITY,
+  DEFAULT_VISIBILITY_SETTINGS,
+  VISIBILITY_FIELD_LABELS,
+  type AdminForcedVisibility,
+  type AuditLogEntry,
+  type CardFooterConfig,
+  type CardRecord,
+  type CardTemplate,
+  type OrderRecord,
+  type PatientProfile,
+  type PatientVisibilitySettings,
+  type PermissionKey,
+  type ProductItem,
+  type SupportTicket,
+  type SupportedLanguage,
+  type UserProfile,
+} from '../types/lifora';
+import { CardArtworkStudio } from './CardArtworkStudio';
+import { MedicalVaultPanel } from './MedicalVaultPanel';
+
+export interface ExtraTabItem {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+}
+
+interface AdminDashboardProps {
+  onNavigate: (path: string) => void;
+  workspaceMode?: 'admin' | 'super_admin';
+  initialTab?: string;
+  extraTabs?: ExtraTabItem[];
+  renderExtraTab?: (tabId: string, sharedData: AdminSharedData) => React.ReactNode;
+}
+
+export interface AdminSharedData {
+  users: UserProfile[];
+  patients: PatientProfile[];
+  orders: OrderRecord[];
+  cards: CardRecord[];
+  tickets: SupportTicket[];
+  auditLogs: AuditLogEntry[];
+}
+
+const ADMIN_TABS: { id: string; label: string; perm?: PermissionKey; icon: React.ReactNode }[] = [
+  { id: 'overview', label: 'Overview', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'customers', label: 'Customers', perm: 'userManagement', icon: <Users className="w-4 h-4" /> },
+  { id: 'patients', label: 'Patients', perm: 'patientManagement', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'orders', label: 'Orders', perm: 'paymentManagement', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'payments', label: 'Payments', perm: 'paymentManagement', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'cards', label: 'Cards', perm: 'cardManagement', icon: <Layers className="w-4 h-4" /> },
+  { id: 'card-production', label: 'Card Production', perm: 'cardProduction', icon: <Printer className="w-4 h-4" /> },
+  { id: 'public-profiles', label: 'Public Profiles', perm: 'publicProfileManagement', icon: <QrCode className="w-4 h-4" /> },
+  { id: 'products', label: 'Products', perm: 'productManagement', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'website-content', label: 'Website Content', perm: 'websiteManagement', icon: <Settings className="w-4 h-4" /> },
+  { id: 'branding', label: 'Branding', perm: 'brandingManagement', icon: <Palette className="w-4 h-4" /> },
+  { id: 'languages', label: 'Language Management', perm: 'translationManagement', icon: <Globe className="w-4 h-4" /> },
+  { id: 'reports', label: 'Reports', perm: 'reports', icon: <FileText className="w-4 h-4" /> },
+  { id: 'support', label: 'Support', perm: 'support', icon: <LifeBuoy className="w-4 h-4" /> },
+  { id: 'activity-logs', label: 'Activity Logs', icon: <Activity className="w-4 h-4" /> },
+];
+
+export function AdminDashboard({
+  onNavigate,
+  workspaceMode = 'admin',
+  initialTab = 'overview',
+  extraTabs = [],
+  renderExtraTab,
+}: AdminDashboardProps) {
+  const { firebaseUser, role, hasPermission, signOut, sendResetPassword, getIdToken, isSuperAdmin } = useAuth();
+  const {
+    cardFooter,
+    branding,
+    websiteContent,
+    formPolicies,
+    translations,
+    products,
+    templates,
+  } = useSettings();
+
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [patients, setPatients] = useState<PatientProfile[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [cards, setCards] = useState<CardRecord[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // Customer creation invite modal/form
+  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newCustomerEmail, setNewCustomerEmail] = useState('');
+
+  // Selected entities for editing / production
+  const [selectedPatientId, setSelectedPatientId] = useState('');
+  const [editingPatient, setEditingPatient] = useState<PatientProfile | null>(null);
+  const [vaultPatient, setVaultPatient] = useState<PatientProfile | null>(null);
+
+  // Local editable settings states
+  const [footerDraft, setFooterDraft] = useState<CardFooterConfig>(cardFooter);
+  const [brandingDraft, setBrandingDraft] = useState(branding);
+  const [websiteDraft, setWebsiteDraft] = useState(websiteContent);
+  const [formPolicyDraft, setFormPolicyDraft] = useState(formPolicies);
+  const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
+  const [translationDraft, setTranslationDraft] = useState(translations);
+
+  // New Product form
+  const [prodName, setProdName] = useState('');
+  const [prodPrice, setProdPrice] = useState('499');
+  const [prodType, setProdType] = useState<ProductItem['cardType']>('nfc_qr_pvc');
+
+  // Template editor
+  const [tplName, setTplName] = useState('LIFORA Brand Theme');
+  const [tplAccent, setTplAccent] = useState('#354BFF');
+  const [tplSecondary, setTplSecondary] = useState('#11126B');
+
+  useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
+  useEffect(() => { setFooterDraft(cardFooter); }, [cardFooter]);
+  useEffect(() => { setBrandingDraft(branding); }, [branding]);
+  useEffect(() => { setWebsiteDraft(websiteContent); }, [websiteContent]);
+  useEffect(() => { setFormPolicyDraft(formPolicies); }, [formPolicies]);
+  useEffect(() => { setTranslationDraft(translations); }, [translations]);
+
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const unsubs: (() => void)[] = [];
+
+    if (hasPermission('userManagement')) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'users'),
+          (snap) => setUsers(snap.docs.map((d) => d.data() as UserProfile)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+        )
+      );
+    }
+    if (
+      hasPermission('patientManagement') ||
+      hasPermission('cardProduction') ||
+      hasPermission('publicProfileManagement')
+    ) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'patients'),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as PatientProfile);
+            setPatients(list);
+            if (list.length > 0 && !selectedPatientId) setSelectedPatientId(list[0].id);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'patients')
+        )
+      );
+    }
+    if (hasPermission('paymentManagement') || hasPermission('reports')) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'orders'),
+          (snap) => setOrders(snap.docs.map((d) => d.data() as OrderRecord)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'orders')
+        )
+      );
+    }
+    if (hasPermission('cardManagement') || hasPermission('cardProduction') || hasPermission('reports')) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'cards'),
+          (snap) => setCards(snap.docs.map((d) => d.data() as CardRecord)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'cards')
+        )
+      );
+    }
+    if (hasPermission('support')) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'support_tickets'),
+          (snap) => setTickets(snap.docs.map((d) => d.data() as SupportTicket)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'support_tickets')
+        )
+      );
+    }
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc')),
+        (snap) => setAuditLogs(snap.docs.map((d) => d.data() as AuditLogEntry)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'audit_logs')
+      )
+    );
+
+    return () => unsubs.forEach((u) => u());
+  }, [firebaseUser, role]);
+
+  const customersList = useMemo(
+    () =>
+      users
+        .filter((u) => u.role === 'customer')
+        .filter(
+          (u) =>
+            !searchTerm ||
+            u.displayName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            u.email.toLowerCase().includes(searchTerm.toLowerCase())
+        ),
+    [users, searchTerm]
+  );
+
+  const stats = useMemo(() => {
+    const customers = users.filter((u) => u.role === 'customer');
+    return {
+      totalCustomers: customers.length,
+      totalPatients: patients.length,
+      activeCards: cards.filter((c) => ['delivered', 'pending', 'printed', 'dispatched'].includes(c.productionStatus)).length,
+      pendingPayments: orders.filter((o) => o.status === 'pending').length,
+      successfulPayments: orders.filter((o) => o.status === 'approved').length,
+      totalRevenue: orders
+        .filter((o) => o.status === 'approved')
+        .reduce((sum, o) => sum + (Number(o.amount) || 0), 0),
+      complimentaryAccounts: customers.filter((u) => u.accessType === 'complimentary').length,
+      trialAccounts: customers.filter((u) => u.accessType === 'trial').length,
+      cardsPending: cards.filter((c) => c.productionStatus === 'pending').length,
+      cardsDispatched: cards.filter((c) => c.productionStatus === 'dispatched').length,
+      cardsDelivered: cards.filter((c) => c.productionStatus === 'delivered').length,
+      deactivatedCards: cards.filter((c) => c.productionStatus === 'blocked' || c.productionStatus === 'replaced').length,
+    };
+  }, [users, patients, orders, cards]);
+
+  const selectedPatient = patients.find((p) => p.id === selectedPatientId) || patients[0] || null;
+
+  const notify = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const handleCreateCustomerInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !newCustomerEmail.trim()) return;
+    const inviteId = makeId('inv');
+    await setDoc(doc(db, 'admin_invites', inviteId), {
+      inviteId,
+      email: newCustomerEmail.trim().toLowerCase(),
+      displayName: newCustomerName.trim() || newCustomerEmail.split('@')[0],
+      role: 'customer',
+      permissions: {},
+      status: 'pending',
+      createdBy: firebaseUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog({
+      actorRole: role,
+      action: 'CUSTOMER_INVITE_CREATED',
+      category: 'userManagement',
+      resourceId: inviteId,
+      updatedValue: newCustomerEmail.trim().toLowerCase(),
+    });
+    setNewCustomerEmail('');
+    setNewCustomerName('');
+    notify('Customer onboarding invite created.');
+  };
+
+  const handleGrantComplimentaryOrTrial = async (
+    targetUser: UserProfile,
+    accessType: 'complimentary' | 'trial'
+  ) => {
+    const trialEndsAt =
+      accessType === 'trial'
+        ? new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10)
+        : '';
+    await updateCustomerUserByAdmin({
+      user: targetUser,
+      updates: { status: 'active', accessType, trialEndsAt },
+      actorRole: role,
+      reason: `Granted ${accessType} access`,
+    });
+    // Also activate any pending_payment patients belonging to this customer
+    const ownedPatients = patients.filter((p) => p.ownerId === targetUser.uid);
+    for (const pat of ownedPatients) {
+      if (pat.cardStatus === 'pending_payment') {
+        await upsertPatientProfile(
+          { ...pat, cardStatus: 'active', publicVisible: true },
+          false,
+          role,
+          `Activated via ${accessType} grant`
+        );
+      }
+    }
+    notify(`Granted ${accessType} access to ${targetUser.email}`);
+  };
+
+  const handleCreatePatientForCustomer = async (cust: UserProfile) => {
+    const patId = makeId('pat');
+    const created = await upsertPatientProfile(
+      {
+        id: patId,
+        ownerId: cust.uid,
+        publicSlug: makeSlug(),
+        cardSerial: makeCardSerial(),
+        fullName: cust.displayName,
+        dateOfBirth: '',
+        gender: 'Prefer not to say',
+        bloodGroup: 'O+',
+        photoUrl: '',
+        allergies: '',
+        conditions: '',
+        medications: '',
+        medicalNotes: '',
+        organDonor: false,
+        emergencyContacts: [],
+        doctorName: '',
+        doctorPhone: '',
+        hospitalName: '',
+        hospitalPhone: '',
+        ambulanceNumber: '108',
+        address: '',
+        publicVisible: true,
+        cardStatus: 'pending_production',
+        templateId: 'tpl_clinical_emerald',
+        visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
+        adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
+      },
+      true,
+      role,
+      `Created by ${role} for customer ${cust.email}`
+    );
+    setSelectedPatientId(created.id);
+    notify(`Created patient profile ${created.cardSerial} for ${cust.displayName}`);
+  };
+
+  const handleExportCsvReport = async () => {
+    const token = await getIdToken();
+    const rows = orders.map((o) => ({
+      OrderID: o.id,
+      CustomerEmail: o.customerEmail,
+      Product: o.productName,
+      Amount: o.amount,
+      Currency: o.currency,
+      Method: o.paymentMethod,
+      Status: o.status,
+      Reference: o.transactionRef || '',
+    }));
+    if (rows.length === 0) {
+      notify('No order records available to export.');
+      return;
+    }
+    const resp = await fetch('/api/reports/export', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ rows, reportName: 'lifora-orders-report' }),
+    });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      triggerFileDownload(blob, 'lifora-orders-report.csv');
+      notify('CSV Report downloaded.');
+    }
+  };
+
+  const handleExportPdfReport = async () => {
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(15);
+    pdf.text('LIFORA Operational & Card Production Report', 16, 20);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(10);
+    pdf.text(`Generated: ${new Date().toLocaleString()} | Role: ${role}`, 16, 28);
+
+    const lines = [
+      `Total Customers: ${stats.totalCustomers}`,
+      `Total Patients: ${stats.totalPatients}`,
+      `Active Cards: ${stats.activeCards}`,
+      `Pending Payments: ${stats.pendingPayments}`,
+      `Successful Payments: ${stats.successfulPayments} (Revenue: ${stats.totalRevenue})`,
+      `Complimentary Accounts: ${stats.complimentaryAccounts}`,
+      `Trial Accounts: ${stats.trialAccounts}`,
+      `Cards Pending Production: ${stats.cardsPending}`,
+      `Cards Dispatched: ${stats.cardsDispatched}`,
+      `Cards Delivered: ${stats.cardsDelivered}`,
+      `Deactivated / Blocked Cards: ${stats.deactivatedCards}`,
+    ];
+    let y = 42;
+    for (const line of lines) {
+      pdf.text(line, 16, y);
+      y += 8;
+    }
+    triggerFileDownload(pdf.output('blob'), 'lifora-operational-report.pdf');
+    await writeAuditLog({
+      actorRole: role,
+      action: 'REPORT_EXPORTED_PDF',
+      category: 'reports',
+      resourceId: 'operational-summary',
+    });
+    notify('PDF Report downloaded.');
+  };
+
+  const visibleAdminTabs = ADMIN_TABS.filter((t) => !t.perm || hasPermission(t.perm));
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Sidebar */}
+      <aside className="w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 no-print">
+        <div className="px-4 py-4 border-b border-slate-800">
+          <div className="w-full bg-white rounded-xl px-3 py-2 flex items-center justify-center">
+            <img
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              alt={branding.brandName}
+              referrerPolicy="no-referrer"
+              className="h-16 w-auto object-contain"
+            />
+          </div>
+          <p className="mt-3 text-xs font-mono text-slate-300 text-center">
+            {workspaceMode === 'super_admin' ? 'SUPER ADMIN CONSOLE' : 'ADMIN OPERATIONS'}
+          </p>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          <p className="px-3 pb-1 text-[11px] font-semibold text-slate-500">OPERATIONAL MODULES</p>
+          {visibleAdminTabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
+                activeTab === item.id
+                  ? 'bg-blue-700 text-white'
+                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+              }`}
+            >
+              {item.icon}
+              <span className="truncate">{item.label}</span>
+            </button>
+          ))}
+
+          {extraTabs.length > 0 && (
+            <div className="pt-4 mt-4 border-t border-slate-800 space-y-1">
+              <p className="px-3 pb-1 text-[11px] font-semibold text-sky-400">SUPER ADMIN CONTROL</p>
+              {extraTabs.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
+                    activeTab === item.id
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </nav>
+
+        <div className="p-4 border-t border-slate-800 space-y-2 text-xs">
+          <p className="text-slate-400 truncate">{firebaseUser?.email}</p>
+          <button
+            type="button"
+            onClick={async () => {
+              await signOut();
+              onNavigate('/');
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-base font-bold text-slate-900 capitalize truncate">
+              {activeTab.replace(/-/g, ' ')}
+            </h1>
+            <span className="text-xs font-mono text-slate-500">
+              Role: {role}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('/dashboard')}
+              className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap shrink-0"
+            >
+              My Patient Profile
+            </button>
+            {isSuperAdmin && workspaceMode === 'admin' && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/super-admin')}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg whitespace-nowrap shrink-0"
+              >
+                Open Super Admin
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"
+            >
+              Public Site
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+          {notice && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-medium no-print">
+              {notice}
+            </div>
+          )}
+
+          {/* Extra Super Admin Tabs */}
+          {extraTabs.some((t) => t.id === activeTab) && renderExtraTab ? (
+            renderExtraTab(activeTab, { users, patients, orders, cards, tickets, auditLogs })
+          ) : null}
+
+          {/* 1. OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {[
+                  { label: 'Total Customers', value: stats.totalCustomers },
+                  { label: 'Total Patients', value: stats.totalPatients },
+                  { label: 'Active Cards', value: stats.activeCards },
+                  { label: 'Pending Payments', value: stats.pendingPayments },
+                  { label: 'Successful Payments', value: stats.successfulPayments },
+                  { label: 'Complimentary Accounts', value: stats.complimentaryAccounts },
+                  { label: 'Trial Accounts', value: stats.trialAccounts },
+                  { label: 'Cards Pending Production', value: stats.cardsPending },
+                  { label: 'Cards Dispatched', value: stats.cardsDispatched },
+                  { label: 'Cards Delivered', value: stats.cardsDelivered },
+                  { label: 'Deactivated / Blocked', value: stats.deactivatedCards },
+                  { label: 'Approved Revenue', value: `INR ${stats.totalRevenue}` },
+                ].map((kpi) => (
+                  <div key={kpi.label} className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500">{kpi.label}</p>
+                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                      {kpi.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-6">
+                <h2 className="text-sm font-bold text-slate-900 mb-3">Recent Activity</h2>
+                {auditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-500">No administrative activity recorded yet.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {auditLogs.slice(0, 8).map((log) => (
+                      <div key={log.id} className="py-2.5 flex items-center justify-between gap-4">
+                        <div>
+                          <span className="font-mono font-semibold text-slate-900">{log.action}</span>
+                          <span className="text-slate-500"> · {log.actorEmail || log.actorId} · {log.resourceId}</span>
+                        </div>
+                        <span className="font-mono text-slate-400">{log.actorRole}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 2. CUSTOMERS */}
+          {activeTab === 'customers' && (
+            <div className="space-y-6">
+              <form
+                onSubmit={handleCreateCustomerInvite}
+                className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
+              >
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Customer Name</label>
+                  <input
+                    required
+                    type="text"
+                    value={newCustomerName}
+                    onChange={(e) => setNewCustomerName(e.target.value)}
+                    placeholder="Full Name"
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Google Email</label>
+                  <input
+                    required
+                    type="email"
+                    value={newCustomerEmail}
+                    onChange={(e) => setNewCustomerEmail(e.target.value)}
+                    placeholder="customer@example.com"
+                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Create Customer Invite
+                </button>
+              </form>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-5">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+                  <h2 className="text-sm font-bold text-slate-900">Registered Customers ({customersList.length})</h2>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      placeholder="Filter name or email..."
+                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 text-slate-500">
+                      <tr>
+                        <th className="py-2 pr-3">Customer</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 pr-3">Access</th>
+                        <th className="py-2 pr-3">Profiles / Orders</th>
+                        <th className="py-2">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {customersList.map((cust) => {
+                        const custPatients = patients.filter((p) => p.ownerId === cust.uid);
+                        const custOrders = orders.filter((o) => o.userId === cust.uid);
+                        return (
+                          <tr key={cust.uid}>
+                            <td className="py-3 pr-3">
+                              <p className="font-semibold text-slate-900">{cust.displayName}</p>
+                              <p className="font-mono text-slate-500">{cust.email}</p>
+                            </td>
+                            <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
+                            <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
+                            <td className="py-3 pr-3 font-mono tabular-nums">
+                              {custPatients.length} patients · {custOrders.length} orders
+                            </td>
+                            <td className="py-3 flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCustomerUserByAdmin({
+                                    user: cust,
+                                    updates: { status: cust.status === 'active' ? 'suspended' : 'active' },
+                                    actorRole: role,
+                                    reason: 'Admin status toggle',
+                                  }).then(() => notify(`Updated ${cust.email} status`))
+                                }
+                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                              >
+                                {cust.status === 'active' ? 'Suspend' : 'Activate'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
+                                className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
+                              >
+                                Grant Complimentary
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
+                                className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
+                              >
+                                Grant 14d Trial
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCreatePatientForCustomer(cust)}
+                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                              >
+                                + Patient
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  sendResetPassword(cust.email).then(() =>
+                                    notify(`Password reset email dispatched to ${cust.email}`)
+                                  )
+                                }
+                                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                              >
+                                Reset Password
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  deleteUserByRetentionPolicy(cust.uid, role, 'Retention policy deletion').then(() =>
+                                    notify(`Deleted user record ${cust.email}`)
+                                  )
+                                }
+                                className="p-1 rounded text-red-600 hover:bg-red-50"
+                                title="Delete per retention policy"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3. PATIENTS */}
+          {activeTab === 'patients' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
+                <h2 className="text-sm font-bold text-slate-900 mb-4">All Patient Profiles ({patients.length})</h2>
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-3">Patient</th>
+                      <th className="py-2 pr-3">Serial / Slug</th>
+                      <th className="py-2 pr-3">Blood</th>
+                      <th className="py-2 pr-3">Card Status</th>
+                      <th className="py-2 pr-3">Public</th>
+                      <th className="py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {patients.map((pat) => (
+                      <tr key={pat.id}>
+                        <td className="py-2.5 pr-3 font-semibold text-slate-900">{pat.fullName}</td>
+                        <td className="py-2.5 pr-3 font-mono">{pat.cardSerial} · {pat.publicSlug}</td>
+                        <td className="py-2.5 pr-3 font-mono text-red-700 font-bold">{pat.bloodGroup}</td>
+                        <td className="py-2.5 pr-3 font-mono">{pat.cardStatus}</td>
+                        <td className="py-2.5 pr-3">{pat.publicVisible ? 'Visible' : 'Hidden'}</td>
+                        <td className="py-2.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPatient(pat)}
+                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded font-medium"
+                          >
+                            Edit Medical
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVaultPatient(vaultPatient?.id === pat.id ? null : pat)}
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded font-medium"
+                          >
+                            {vaultPatient?.id === pat.id ? 'Close Vault' : 'Medical Vault'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPatientId(pat.id);
+                              setActiveTab('card-production');
+                            }}
+                            className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded font-medium"
+                          >
+                            Card Studio
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              upsertPatientProfile(
+                                { ...pat, cardStatus: pat.cardStatus === 'blocked' ? 'active' : 'blocked' },
+                                false,
+                                role,
+                                'Admin credential block/unblock'
+                              ).then(() => notify(`Updated card status for ${pat.fullName}`))
+                            }
+                            className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded font-medium"
+                          >
+                            {pat.cardStatus === 'blocked' ? 'Unblock' : 'Block Card'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {editingPatient && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await upsertPatientProfile(editingPatient, false, role, 'Admin medical record correction');
+                    setEditingPatient(null);
+                    notify('Patient record updated and logged.');
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">Edit Patient: {editingPatient.fullName}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setEditingPatient(null)}
+                      className="text-xs text-slate-500 hover:text-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <input
+                      value={editingPatient.fullName}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, fullName: e.target.value })}
+                      placeholder="Full Name"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <input
+                      value={editingPatient.bloodGroup}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, bloodGroup: e.target.value })}
+                      placeholder="Blood Group"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <input
+                      value={editingPatient.allergies || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, allergies: e.target.value })}
+                      placeholder="Allergies"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <input
+                      value={editingPatient.conditions || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, conditions: e.target.value })}
+                      placeholder="Medical Conditions"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <input
+                      value={editingPatient.doctorName || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, doctorName: e.target.value })}
+                      placeholder="Doctor Name"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <input
+                      value={editingPatient.hospitalName || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, hospitalName: e.target.value })}
+                      placeholder="Hospital Name"
+                      className="border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                  >
+                    Save Patient Changes (Audit Logged)
+                  </button>
+                </form>
+              )}
+              {vaultPatient && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-5 py-3">
+                    <p className="text-xs font-semibold text-slate-700">
+                      Inspecting Medical Vault for {vaultPatient.fullName} ({vaultPatient.cardSerial})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setVaultPatient(null)}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                    >
+                      Close Vault
+                    </button>
+                  </div>
+                  <MedicalVaultPanel patient={vaultPatient} isAdminView />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4 & 5. ORDERS & PAYMENTS */}
+          {(activeTab === 'orders' || activeTab === 'payments') && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
+              <h2 className="text-sm font-bold text-slate-900 mb-4">
+                {activeTab === 'payments' ? 'Payment Approvals & Transactions' : 'All Customer Orders'} ({orders.length})
+              </h2>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500">
+                  <tr>
+                    <th className="py-2 pr-3">Order ID</th>
+                    <th className="py-2 pr-3">Customer</th>
+                    <th className="py-2 pr-3">Product</th>
+                    <th className="py-2 pr-3">Amount</th>
+                    <th className="py-2 pr-3">Method / Ref</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2">Payment Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {orders.map((ord) => (
+                    <tr key={ord.id}>
+                      <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
+                      <td className="py-2.5 pr-3">{ord.customerEmail}</td>
+                      <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
+                      <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
+                      <td className="py-2.5 pr-3 font-mono">{ord.paymentMethod} · {ord.transactionRef || '—'}</td>
+                      <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
+                      <td className="py-2.5 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminReviewOrder({
+                              order: ord,
+                              newStatus: 'approved',
+                              actorUid: firebaseUser!.uid,
+                              actorRole: role,
+                              reason: 'Verified payment approved',
+                            }).then(() => notify(`Approved order ${ord.id}`))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminReviewOrder({
+                              order: ord,
+                              newStatus: 'rejected',
+                              actorUid: firebaseUser!.uid,
+                              actorRole: role,
+                              reason: 'Payment verification failed',
+                            }).then(() => notify(`Rejected order ${ord.id}`))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                        >
+                          <XCircle className="w-3 h-3" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminReviewOrder({
+                              order: ord,
+                              newStatus: 'refunded',
+                              actorUid: firebaseUser!.uid,
+                              actorRole: role,
+                              reason: 'Refund processed by admin',
+                            }).then(() => notify(`Marked order ${ord.id} refunded`))
+                          }
+                          className="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium"
+                        >
+                          Refund
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* 6. CARDS */}
+          {activeTab === 'cards' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 overflow-x-auto">
+              <h2 className="text-sm font-bold text-slate-900 mb-4">Card Inventory &amp; Serials ({cards.length})</h2>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500">
+                  <tr>
+                    <th className="py-2 pr-3">Serial Number</th>
+                    <th className="py-2 pr-3">Public Slug</th>
+                    <th className="py-2 pr-3">Production Status</th>
+                    <th className="py-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {cards.map((card) => {
+                    const pat = patients.find((p) => p.id === card.patientId);
+                    return (
+                      <tr key={card.id}>
+                        <td className="py-2.5 pr-3 font-mono font-semibold">{card.serialNumber}</td>
+                        <td className="py-2.5 pr-3 font-mono">{card.publicSlug}</td>
+                        <td className="py-2.5 pr-3 font-mono capitalize">{card.productionStatus}</td>
+                        <td className="py-2.5 flex flex-wrap gap-1.5">
+                          {pat && (
+                            <>
+                              {(['printed', 'dispatched', 'delivered', 'blocked'] as const).map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={() =>
+                                    adminUpdateCardProduction({
+                                      card,
+                                      patient: pat,
+                                      productionStatus: st,
+                                      actorRole: role,
+                                    }).then(() => notify(`Card ${card.serialNumber} marked ${st}`))
+                                  }
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 capitalize font-medium"
+                                >
+                                  Mark {st}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  adminReplaceLostCard({
+                                    oldCard: card,
+                                    patient: pat,
+                                    reason: 'Lost / compromised replacement',
+                                    origin: window.location.origin,
+                                    actorRole: role,
+                                  }).then((nc) => notify(`Issued replacement serial ${nc.serialNumber}`))
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-50 text-amber-800 hover:bg-amber-100 font-medium"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Replace Card
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* 7. CARD PRODUCTION STUDIO + FOOTER CONTROL + TEMPLATES */}
+          {activeTab === 'card-production' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-semibold text-slate-600">Select Patient Card:</span>
+                  <select
+                    value={selectedPatient?.id || ''}
+                    onChange={(e) => setSelectedPatientId(e.target.value)}
+                    className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  >
+                    {patients.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.fullName} — {p.cardSerial}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="text-xs font-medium text-emerald-700">
+                  Unrestricted Admin Production Mode (No Watermark)
+                </span>
+              </div>
+
+              {selectedPatient ? (
+                <CardArtworkStudio patient={selectedPatient} mode="admin" />
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+                  No patient profiles exist yet. Create a patient in Customers or Patients first.
+                </div>
+              )}
+
+              {/* Card Footer Control + Template Customizer */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 no-print">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await saveOperationalSetting('card_footer', footerDraft, role);
+                    notify('Card Footer configuration saved and applied to artwork.');
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                >
+                  <h3 className="text-sm font-bold text-slate-900">Card Footer Control</h3>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Business Website URL</label>
+                    <input
+                      type="text"
+                      value={footerDraft.websiteUrl}
+                      onChange={(e) => setFooterDraft({ ...footerDraft, websiteUrl: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Contact Number</label>
+                    <input
+                      type="text"
+                      value={footerDraft.contactNumber}
+                      onChange={(e) => setFooterDraft({ ...footerDraft, contactNumber: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Footer Promotional Message</label>
+                    <input
+                      type="text"
+                      value={footerDraft.promoMessage}
+                      onChange={(e) => setFooterDraft({ ...footerDraft, promoMessage: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-4 text-xs">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.footerVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, footerVisible: e.target.checked })}
+                      />
+                      Footer Visible
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.websiteVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, websiteVisible: e.target.checked })}
+                      />
+                      Website Visible
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.contactVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, contactVisible: e.target.checked })}
+                      />
+                      Contact Visible
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg"
+                  >
+                    Save Footer Configuration
+                  </button>
+                </form>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const id = makeId('tpl');
+                    await saveCardTemplate(
+                      {
+                        id,
+                        name: tplName,
+                        accentColor: tplAccent,
+                        secondaryColor: tplSecondary,
+                        backgroundStyle: 'clean_pearl',
+                        showCaduceus: true,
+                        showHexPattern: true,
+                        showPlusPattern: true,
+                        isDefault: false,
+                      },
+                      role
+                    );
+                    notify(`Saved card template "${tplName}"`);
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                >
+                  <h3 className="text-sm font-bold text-slate-900">Card Design Templates ({templates.length})</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      value={tplName}
+                      onChange={(e) => setTplName(e.target.value)}
+                      placeholder="Template Name"
+                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="color"
+                      value={tplAccent}
+                      onChange={(e) => setTplAccent(e.target.value)}
+                      aria-label="Accent Color"
+                      className="h-9 w-full rounded border border-slate-300"
+                    />
+                    <input
+                      type="color"
+                      value={tplSecondary}
+                      onChange={(e) => setTplSecondary(e.target.value)}
+                      aria-label="Secondary Color"
+                      className="h-9 w-full rounded border border-slate-300"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                  >
+                    Create Approved Template
+                  </button>
+
+                  {selectedPatient && (
+                    <div className="pt-3 border-t border-slate-100">
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Assign Template to Selected Patient
+                      </label>
+                      <select
+                        value={selectedPatient.templateId || ''}
+                        onChange={async (e) => {
+                          await upsertPatientProfile(
+                            { ...selectedPatient, templateId: e.target.value },
+                            false,
+                            role,
+                            'Template assigned'
+                          );
+                          notify('Updated patient card template');
+                        }}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
+                      >
+                        {templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* 8. PUBLIC PROFILES */}
+          {activeTab === 'public-profiles' && (
+            <div className="space-y-6">
+              {selectedPatient && (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Public Profile Governance: {selectedPatient.fullName}
+                      </h2>
+                      <p className="text-xs font-mono text-slate-500">
+                        /p/{selectedPatient.publicSlug} · Active: {selectedPatient.publicVisible ? 'YES' : 'NO'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/p/${selectedPatient.publicSlug}`)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open Public Page
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await upsertPatientProfile(
+                            { ...selectedPatient, publicVisible: !selectedPatient.publicVisible },
+                            false,
+                            role,
+                            'Admin toggled public profile access'
+                          );
+                          notify('Updated public profile access.');
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 rounded-lg"
+                      >
+                        {selectedPatient.publicVisible ? 'Deactivate Public Access' : 'Activate Public Access'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 pt-4 border-t border-slate-100">
+                    {(Object.keys(DEFAULT_VISIBILITY_SETTINGS) as (keyof PatientVisibilitySettings)[]).map((fieldKey) => {
+                      const currentPolicy =
+                        selectedPatient.adminForcedVisibility?.[fieldKey] || 'auto';
+                      return (
+                        <div key={fieldKey} className="border border-slate-200 rounded-lg p-3 text-xs">
+                          <p className="font-semibold text-slate-800 mb-1.5">
+                            {VISIBILITY_FIELD_LABELS[fieldKey] || fieldKey.replace('show', '')}
+                          </p>
+                          <select
+                            value={currentPolicy}
+                            onChange={async (e) => {
+                              const nextForced: AdminForcedVisibility = {
+                                ...DEFAULT_FORCED_VISIBILITY,
+                                ...(selectedPatient.adminForcedVisibility || {}),
+                                [fieldKey]: e.target.value as 'auto' | 'force_on' | 'force_off',
+                              };
+                              await upsertPatientProfile(
+                                { ...selectedPatient, adminForcedVisibility: nextForced },
+                                false,
+                                role,
+                                `Forced policy ${fieldKey}=${e.target.value}`
+                              );
+                              await syncPublicProfileProjection({
+                                ...selectedPatient,
+                                adminForcedVisibility: nextForced,
+                              });
+                              notify(`Policy for ${fieldKey} updated.`);
+                            }}
+                            className="w-full border border-slate-300 rounded px-2 py-1 bg-white"
+                          >
+                            <option value="auto">Customer Choice</option>
+                            <option value="force_on">Force ON (Mandatory)</option>
+                            <option value="force_off">Force OFF (Hidden)</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 9. PRODUCTS */}
+          {activeTab === 'products' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await saveProduct(
+                    {
+                      id: makeId('prod'),
+                      name: prodName,
+                      description: 'LIFORA Smart Health ID Card',
+                      price: Number(prodPrice) || 499,
+                      currency: 'INR',
+                      cardType: prodType,
+                      features: ['NFC Tap + QR Code', 'Multilingual Emergency Record'],
+                      active: true,
+                    },
+                    role
+                  );
+                  setProdName('');
+                  notify('Product saved to catalogue.');
+                }}
+                className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+              >
+                <h3 className="text-sm font-bold text-slate-900">Add Product</h3>
+                <input
+                  required
+                  type="text"
+                  value={prodName}
+                  onChange={(e) => setProdName(e.target.value)}
+                  placeholder="Product Name"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  value={prodPrice}
+                  onChange={(e) => setProdPrice(e.target.value)}
+                  placeholder="Price (INR)"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+                <select
+                  value={prodType}
+                  onChange={(e) => setProdType(e.target.value as ProductItem['cardType'])}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="nfc_qr_pvc">PVC NFC + QR</option>
+                  <option value="metal_nfc">Metal NFC</option>
+                  <option value="family_pack">Family Pack</option>
+                  <option value="digital_pass">Digital Pass</option>
+                </select>
+                <button type="submit" className="w-full py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg">
+                  Save Product
+                </button>
+              </form>
+
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6">
+                <h3 className="text-sm font-bold text-slate-900 mb-4">Product Catalogue ({products.length})</h3>
+                <div className="space-y-3">
+                  {products.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
+                      <div>
+                        <p className="font-semibold text-slate-900">{p.name}</p>
+                        <p className="font-mono text-slate-500">{p.currency} {p.price} · {p.cardType}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
+                        className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
+                      >
+                        {p.active ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 10. WEBSITE CONTENT */}
+          {activeTab === 'website-content' && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await saveOperationalSetting('website_content', websiteDraft, role);
+                await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                notify('Website content and form field policies saved.');
+              }}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-4xl"
+            >
+              <h2 className="text-sm font-bold text-slate-900">Website Content, Legal &amp; Form Policies</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Hero Title</label>
+                  <input
+                    value={websiteDraft.heroTitle}
+                    onChange={(e) => setWebsiteDraft({ ...websiteDraft, heroTitle: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Support Email</label>
+                  <input
+                    value={websiteDraft.supportEmail}
+                    onChange={(e) => setWebsiteDraft({ ...websiteDraft, supportEmail: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+              </div>
+              <div className="text-xs">
+                <label className="block font-medium text-slate-700 mb-1">Hero Subtitle</label>
+                <textarea
+                  rows={2}
+                  value={websiteDraft.heroSubtitle}
+                  onChange={(e) => setWebsiteDraft({ ...websiteDraft, heroSubtitle: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Terms &amp; Conditions</label>
+                  <textarea
+                    rows={3}
+                    value={websiteDraft.termsText}
+                    onChange={(e) => setWebsiteDraft({ ...websiteDraft, termsText: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Privacy Policy</label>
+                  <textarea
+                    rows={3}
+                    value={websiteDraft.privacyText}
+                    onChange={(e) => setWebsiteDraft({ ...websiteDraft, privacyText: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 text-xs">
+                <p className="font-semibold text-slate-800 mb-2">Mandatory Patient Form Fields</p>
+                <div className="flex flex-wrap gap-4">
+                  {(Object.keys(formPolicyDraft.mandatoryFields) as (keyof typeof formPolicyDraft.mandatoryFields)[]).map((k) => (
+                    <label key={k} className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={formPolicyDraft.mandatoryFields[k]}
+                        onChange={(e) =>
+                          setFormPolicyDraft({
+                            ...formPolicyDraft,
+                            mandatoryFields: { ...formPolicyDraft.mandatoryFields, [k]: e.target.checked },
+                          })
+                        }
+                      />
+                      {k}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg">
+                Save Website &amp; Form Policies
+              </button>
+            </form>
+          )}
+
+          {/* 11. BRANDING */}
+          {activeTab === 'branding' && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await saveOperationalSetting('branding', brandingDraft, role);
+                notify('LIFORA branding settings updated.');
+              }}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-xl"
+            >
+              <h2 className="text-sm font-bold text-slate-900">LIFORA Brand Identity</h2>
+              <div className="text-xs space-y-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Brand Name</label>
+                  <input
+                    value={brandingDraft.brandName}
+                    onChange={(e) => setBrandingDraft({ ...brandingDraft, brandName: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Tagline</label>
+                  <input
+                    value={brandingDraft.tagline}
+                    onChange={(e) => setBrandingDraft({ ...brandingDraft, tagline: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Logo Path / URL</label>
+                  <input
+                    value={brandingDraft.logoUrl}
+                    onChange={(e) => setBrandingDraft({ ...brandingDraft, logoUrl: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+              </div>
+              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg">
+                Save Branding
+              </button>
+            </form>
+          )}
+
+          {/* 12. LANGUAGE MANAGEMENT */}
+          {activeTab === 'languages' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 max-w-3xl">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900">Multilingual Translation Editor</h2>
+                <select
+                  value={translationLang}
+                  onChange={(e) => setTranslationLang(e.target.value as SupportedLanguage)}
+                  className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white"
+                >
+                  <option value="en">English (en)</option>
+                  <option value="hi">Hindi (hi)</option>
+                  <option value="mr">Marathi (mr)</option>
+                  <option value="es">Spanish (es)</option>
+                  <option value="ar">Arabic (ar)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {Object.keys(translationDraft.en).map((key) => (
+                  <div key={key}>
+                    <label className="block font-mono text-slate-500 mb-1">{key}</label>
+                    <input
+                      value={translationDraft[translationLang]?.[key] || ''}
+                      onChange={(e) =>
+                        setTranslationDraft({
+                          ...translationDraft,
+                          [translationLang]: {
+                            ...translationDraft[translationLang],
+                            [key]: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded-lg px-3 py-1.5"
+                    />
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  saveOperationalSetting('translations', translationDraft, role).then(() =>
+                    notify('Translations updated across public & portal views.')
+                  )
+                }
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+              >
+                Save Translations
+              </button>
+            </div>
+          )}
+
+          {/* 13. REPORTS */}
+          {activeTab === 'reports' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Administrative &amp; Financial Reports</h2>
+                  <p className="text-xs text-slate-500">Export authorized order and card production metrics in CSV or PDF.</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportCsvReport}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportPdfReport}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Download PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                <div className="border border-slate-200 rounded-lg p-4">
+                  <span className="text-slate-500">Monthly Orders</span>
+                  <p className="mt-1 text-xl font-bold font-mono tabular-nums">{orders.length}</p>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-4">
+                  <span className="text-slate-500">Approved Revenue</span>
+                  <p className="mt-1 text-xl font-bold font-mono tabular-nums">INR {stats.totalRevenue}</p>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-4">
+                  <span className="text-slate-500">Cards Dispatched</span>
+                  <p className="mt-1 text-xl font-bold font-mono tabular-nums">{stats.cardsDispatched}</p>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-4">
+                  <span className="text-slate-500">Cards Delivered</span>
+                  <p className="mt-1 text-xl font-bold font-mono tabular-nums">{stats.cardsDelivered}</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 14. SUPPORT */}
+          {activeTab === 'support' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <h2 className="text-sm font-bold text-slate-900">Support &amp; Replacement Requests ({tickets.length})</h2>
+              {tickets.length === 0 ? (
+                <p className="text-xs text-slate-500">No support tickets submitted.</p>
+              ) : (
+                <div className="space-y-3">
+                  {tickets.map((tkt) => (
+                    <div key={tkt.id} className="border border-slate-200 rounded-lg p-4 text-xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900">{tkt.subject} ({tkt.type})</span>
+                        <span className="font-mono capitalize">{tkt.status}</span>
+                      </div>
+                      <p className="text-slate-600">{tkt.message}</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSupportTicket(tkt, 'resolved', 'Resolved by LIFORA Admin', role).then(() =>
+                              notify('Ticket marked resolved')
+                            )
+                          }
+                          className="px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded font-medium"
+                        >
+                          Resolve Ticket
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 15. ACTIVITY LOGS */}
+          {activeTab === 'activity-logs' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-slate-500" />
+                  Operational Activity Logs (Immutable)
+                </h2>
+                <span className="text-xs text-slate-500">{auditLogs.length} entries</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-3">Action</th>
+                      <th className="py-2 pr-3">Actor</th>
+                      <th className="py-2 pr-3">Role</th>
+                      <th className="py-2 pr-3">Resource</th>
+                      <th className="py-2">Detail / Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {auditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-2.5 pr-3 font-mono font-semibold">{log.action}</td>
+                        <td className="py-2.5 pr-3">{log.actorEmail || log.actorId}</td>
+                        <td className="py-2.5 pr-3 font-mono">{log.actorRole}</td>
+                        <td className="py-2.5 pr-3 font-mono">{log.resourceId}</td>
+                        <td className="py-2.5 text-slate-600">
+                          {log.updatedValue || log.reason || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

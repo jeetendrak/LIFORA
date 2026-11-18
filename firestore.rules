@@ -1,0 +1,856 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Security Primitives & RBAC Helpers
+    // -------------------------------------------------------------------------
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapOwner() {
+      return isVerified() && (
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'jeetendrakulkarni05@gmail.com'
+      );
+    }
+
+    function hasRoleDoc(uid) {
+      return exists(/databases/$(database)/documents/role_assignments/$(uid));
+    }
+
+    function roleDoc(uid) {
+      return get(/databases/$(database)/documents/role_assignments/$(uid)).data;
+    }
+
+    function isStaleBootstrapAssignment(uid) {
+      return !isBootstrapOwner() && (
+        (request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'jeetendrakulkarniai@gmail.com') ||
+        ('reason' in roleDoc(uid) && roleDoc(uid).reason == 'Bootstrap Super Admin initialization')
+      );
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapOwner() || (
+        isVerified() &&
+        hasRoleDoc(request.auth.uid) &&
+        !isStaleBootstrapAssignment(request.auth.uid) &&
+        roleDoc(request.auth.uid).role == 'super_admin' &&
+        roleDoc(request.auth.uid).status == 'active'
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isVerified() &&
+        hasRoleDoc(request.auth.uid) &&
+        !isStaleBootstrapAssignment(request.auth.uid) &&
+        (roleDoc(request.auth.uid).role == 'admin' || roleDoc(request.auth.uid).role == 'super_admin') &&
+        roleDoc(request.auth.uid).status == 'active'
+      );
+    }
+
+    function hasPermission(permKey) {
+      return isSuperAdmin() || (
+        isAdmin() &&
+        roleDoc(request.auth.uid).permissions is map &&
+        roleDoc(request.auth.uid).permissions[permKey] == true
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+
+    function isValidUser(data) {
+      return data.uid is string && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['customer', 'admin', 'super_admin']
+        && data.status in ['active', 'inactive', 'suspended', 'deleted']
+        && data.accessType in ['standard', 'complimentary', 'trial']
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('trialEndsAt' in data) || (data.trialEndsAt is string && data.trialEndsAt.size() <= 40))
+        && (!('mfaEnabled' in data) || data.mfaEnabled is bool)
+        && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 10))
+        && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.uid is string && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role in ['customer', 'admin', 'super_admin']
+        && data.status in ['active', 'inactive', 'suspended']
+        && data.permissions is map
+        && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 300))
+        && (!('inviteId' in data) || (data.inviteId is string && isValidId(data.inviteId)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.inviteId is string && isValidId(data.inviteId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['customer', 'admin', 'super_admin']
+        && (!('permissions' in data) || data.permissions is map)
+        && data.status in ['pending', 'claimed', 'revoked']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data) {
+      return data.id is string && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.publicSlug is string && data.publicSlug.size() >= 3 && data.publicSlug.size() <= 64 && data.publicSlug.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.cardSerial is string && data.cardSerial.size() >= 3 && data.cardSerial.size() <= 64
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.bloodGroup is string && data.bloodGroup.size() >= 1 && data.bloodGroup.size() <= 10
+        && data.publicVisible is bool
+        && data.cardStatus in ['pending_payment', 'pending_production', 'printed', 'dispatched', 'delivered', 'active', 'blocked', 'replaced', 'deactivated']
+        && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20))
+        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 30))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000))
+        && (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 1000))
+        && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 1000))
+        && (!('medications' in data) || (data.medications is string && data.medications.size() <= 1000))
+        && (!('medicalNotes' in data) || (data.medicalNotes is string && data.medicalNotes.size() <= 1500))
+        && (!('organDonor' in data) || data.organDonor is bool)
+        && (!('emergencyContacts' in data) || (data.emergencyContacts is list && data.emergencyContacts.size() <= 5 && (data.emergencyContacts.size() == 0 || data.emergencyContacts[0] is map)))
+        && (!('doctorName' in data) || (data.doctorName is string && data.doctorName.size() <= 120))
+        && (!('doctorPhone' in data) || (data.doctorPhone is string && data.doctorPhone.size() <= 30))
+        && (!('hospitalName' in data) || (data.hospitalName is string && data.hospitalName.size() <= 160))
+        && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
+        && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
+        && (!('visibilitySettings' in data) || data.visibilitySettings is map)
+        && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 64 && data.slug.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.patientId is string && isValidId(data.patientId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.isActive is bool
+        && (!('revokedReason' in data) || (data.revokedReason is string && data.revokedReason.size() <= 300))
+        && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120))
+        && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20))
+        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 30))
+        && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 10))
+        && (!('cardSerial' in data) || (data.cardSerial is string && data.cardSerial.size() <= 64))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000))
+        && (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 1000))
+        && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 1000))
+        && (!('medications' in data) || (data.medications is string && data.medications.size() <= 1000))
+        && (!('medicalNotes' in data) || (data.medicalNotes is string && data.medicalNotes.size() <= 1500))
+        && (!('organDonor' in data) || data.organDonor is bool)
+        && (!('emergencyContacts' in data) || (data.emergencyContacts is list && data.emergencyContacts.size() <= 5 && (data.emergencyContacts.size() == 0 || data.emergencyContacts[0] is map)))
+        && (!('doctorName' in data) || (data.doctorName is string && data.doctorName.size() <= 120))
+        && (!('doctorPhone' in data) || (data.doctorPhone is string && data.doctorPhone.size() <= 30))
+        && (!('hospitalName' in data) || (data.hospitalName is string && data.hospitalName.size() <= 160))
+        && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
+        && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.id is string && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120))
+        && data.patientId is string && isValidId(data.patientId)
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 64
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
+        && data.amount is number && data.amount >= 0
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
+        && data.paymentMethod in ['online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
+        && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
+        && data.status in ['pending', 'approved', 'rejected', 'refunded']
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCardRecord(data) {
+      return data.id is string && isValidId(data.id)
+        && data.patientId is string && isValidId(data.patientId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.serialNumber is string && data.serialNumber.size() >= 3 && data.serialNumber.size() <= 64
+        && data.publicSlug is string && data.publicSlug.size() >= 3 && data.publicSlug.size() <= 64
+        && (!('nfcUrl' in data) || (data.nfcUrl is string && data.nfcUrl.size() <= 300))
+        && (!('publicUrl' in data) || (data.publicUrl is string && data.publicUrl.size() <= 300))
+        && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
+        && data.productionStatus in ['pending', 'printed', 'dispatched', 'delivered', 'replaced', 'blocked']
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 100))
+        && (!('replacementReason' in data) || (data.replacementReason is string && data.replacementReason.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.id is string && isValidId(data.id) && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && data.price is number && data.price >= 0
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
+        && data.cardType in ['nfc_qr_pvc', 'metal_nfc', 'family_pack', 'digital_pass']
+        && (!('features' in data) || (data.features is list && data.features.size() <= 10 && (data.features.size() == 0 || data.features[0] is string)))
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCardTemplate(data) {
+      return data.id is string && isValidId(data.id) && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.accentColor is string && data.accentColor.size() >= 3 && data.accentColor.size() <= 20
+        && data.secondaryColor is string && data.secondaryColor.size() >= 3 && data.secondaryColor.size() <= 20
+        && (!('backgroundStyle' in data) || (data.backgroundStyle is string && data.backgroundStyle.size() <= 40))
+        && (!('showCaduceus' in data) || data.showCaduceus is bool)
+        && (!('showHexPattern' in data) || data.showHexPattern is bool)
+        && (!('showPlusPattern' in data) || data.showPlusPattern is bool)
+        && data.isDefault is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSetting(data) {
+      return data.id is string && isValidId(data.id) && data.id.size() <= 64
+        && data.scope in ['operational', 'system']
+        && data.payload is map
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.id is string && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 128))
+        && data.type in ['replacement_card', 'profile_help', 'billing', 'general']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.id is string && isValidId(data.id)
+        && data.actorId is string && isValidId(data.actorId)
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && data.actorRole in ['customer', 'admin', 'super_admin']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+        && (!('category' in data) || (data.category is string && data.category.size() <= 64))
+        && data.resourceId is string && data.resourceId.size() >= 1 && data.resourceId.size() <= 128
+        && (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 2000))
+        && (!('updatedValue' in data) || (data.updatedValue is string && data.updatedValue.size() <= 2000))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 300))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSecurityEvent(data) {
+      return data.id is string && isValidId(data.id)
+        && data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 80
+        && data.severity in ['info', 'warning', 'critical']
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMedicalFolder(data) {
+      return data.id is string && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.patientId is string && isValidId(data.patientId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category in ['prescriptions', 'lab_tests', 'xrays', 'discharge_summaries', 'vaccinations', 'general']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMedicalFile(data) {
+      return data.id is string && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.patientId is string && isValidId(data.patientId)
+        && data.folderId is string && isValidId(data.folderId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.fileSize is number && data.fileSize > 0 && data.fileSize <= 5242880
+        && data.category in ['prescription', 'record', 'lab_test', 'xray', 'vaccination', 'other']
+        && (!('recordDate' in data) || (data.recordDate is string && data.recordDate.size() <= 20))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300
+        && (!('downloadUrl' in data) || (data.downloadUrl is string && data.downloadUrl.size() <= 1000))
+        && data.storageBackend in ['firebase_storage', 'server_vault']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // Users collection (PII protected; role strictly protected against self-escalation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || hasPermission('userManagement'));
+      allow list: if isSignedIn() && (
+        resource.data.uid == request.auth.uid ||
+        hasPermission('userManagement')
+      );
+
+      allow create: if isVerified() && isValidId(userId) && isValidUser(incoming())
+        && incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'accessType', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'role', 'status', 'accessType', 'trialEndsAt', 'mfaEnabled', 'preferredLanguage', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'active' && incoming().accessType == 'standard') ||
+          (isOwner(userId) && hasRoleDoc(userId) && incoming().role == roleDoc(userId).role && incoming().status == 'active') ||
+          (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin') ||
+          (hasPermission('userManagement') && incoming().role == 'customer') ||
+          isSuperAdmin()
+        );
+
+      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'preferredLanguage', 'lastLoginAt', 'mfaEnabled', 'updatedAt'])
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().accessType == existing().accessType
+          ) ||
+          (isOwner(userId)
+            && !isBootstrapOwner()
+            && existing().role != 'customer'
+            && incoming().role == 'customer'
+            && incoming().status == existing().status
+            && incoming().accessType == existing().accessType
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'lastLoginAt', 'mfaEnabled', 'updatedAt'])
+          ) ||
+          (hasPermission('userManagement')
+            && existing().role == 'customer'
+            && incoming().role == 'customer'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'status', 'accessType', 'trialEndsAt', 'preferredLanguage', 'updatedAt'])
+          ) ||
+          isSuperAdmin()
+        );
+
+      allow delete: if isValidId(userId) && (
+        isSuperAdmin() || (hasPermission('userManagement') && existing().role == 'customer')
+      );
+    }
+
+    // Trusted RBAC Role Assignments
+    match /role_assignments/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() && isValidId(userId) && isValidRoleAssignment(incoming())
+        && incoming().keys().hasAll(['uid', 'email', 'role', 'status', 'permissions', 'assignedBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'role', 'status', 'permissions', 'assignedBy', 'reason', 'inviteId', 'createdAt', 'updatedAt'])
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin' && incoming().status == 'active') ||
+          (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'active' && incoming().assignedBy == request.auth.uid) ||
+          (isOwner(userId)
+            && ('inviteId' in incoming())
+            && exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.status == 'pending'
+            && incoming().role == get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.role
+            && incoming().status == 'active'
+          )
+        );
+
+      allow update: if isVerified() && isValidId(userId) && isValidRoleAssignment(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && (
+            existing().email.lower() != 'jeetendrakulkarni05@gmail.com' ||
+            incoming().role == 'super_admin'
+          )) ||
+          (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin') ||
+          (isOwner(userId)
+            && !isBootstrapOwner()
+            && existing().role != 'customer'
+            && incoming().role == 'customer'
+            && incoming().status == 'active'
+            && incoming().email == existing().email
+            && incoming().assignedBy == request.auth.uid
+            && incoming().permissions.userManagement == false
+            && incoming().permissions.adminManagement == false
+            && incoming().permissions.systemSettings == false
+          )
+        );
+
+      allow delete: if isValidId(userId) && isSuperAdmin()
+        && existing().email.lower() != 'jeetendrakulkarni05@gmail.com';
+    }
+
+    // Pre-provisioned User/Admin Invites
+    match /admin_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email));
+      allow list: if isAdmin() || (isVerified() && resource.data.email == request.auth.token.email);
+
+      allow create: if isVerified() && isValidId(inviteId) && isValidAdminInvite(incoming())
+        && incoming().keys().hasAll(['inviteId', 'email', 'displayName', 'role', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['inviteId', 'email', 'displayName', 'role', 'permissions', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && incoming().inviteId == inviteId
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (hasPermission('userManagement') && incoming().role == 'customer')
+        );
+
+      allow update: if isVerified() && isValidId(inviteId) && isValidAdminInvite(incoming())
+        && incoming().inviteId == existing().inviteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (existing().email == request.auth.token.email
+            && existing().status == 'pending'
+            && incoming().status == 'claimed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
+    }
+
+    // Private Patient Medical Profiles
+    match /patients/{patientId} {
+      allow get: if isValidId(patientId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement') ||
+        hasPermission('cardProduction') ||
+        hasPermission('publicProfileManagement')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        hasPermission('patientManagement') ||
+        hasPermission('cardProduction') ||
+        hasPermission('publicProfileManagement')
+      );
+
+      allow create: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
+        && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'createdAt', 'updatedAt'])
+        && incoming().id == patientId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().ownerId == request.auth.uid && incoming().cardStatus == 'pending_payment') ||
+          hasPermission('patientManagement')
+        );
+
+      allow update: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl',
+              'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
+              'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName',
+              'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible',
+              'visibilitySettings', 'templateId', 'updatedAt'
+            ])
+          ) ||
+          hasPermission('patientManagement') ||
+          hasPermission('cardManagement') ||
+          hasPermission('publicProfileManagement')
+        );
+
+      allow delete: if isValidId(patientId) && (isSuperAdmin() || hasPermission('patientManagement'));
+    }
+
+    // PII-Isolated Public Emergency Profiles (QR / NFC landing view)
+    match /public_profiles/{slug} {
+      allow get: if isValidId(slug) && (
+        existing().isActive == true ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (
+        resource.data.isActive == true &&
+        request.query.limit <= 1
+      );
+
+      allow create: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
+        && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'updatedAt'])
+        && incoming().slug == slug
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && (
+          (incoming().ownerId == request.auth.uid && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid) ||
+          hasPermission('patientManagement') ||
+          hasPermission('publicProfileManagement')
+        );
+
+      allow update: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
+        && incoming().slug == existing().slug
+        && incoming().patientId == existing().patientId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          existing().ownerId == request.auth.uid ||
+          hasPermission('patientManagement') ||
+          hasPermission('publicProfileManagement') ||
+          hasPermission('cardManagement')
+        );
+
+      allow delete: if isValidId(slug) && (isSuperAdmin() || hasPermission('patientManagement'));
+    }
+
+    // Orders & Payments
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        hasPermission('paymentManagement') ||
+        hasPermission('reports')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        hasPermission('paymentManagement') ||
+        hasPermission('reports')
+      );
+
+      allow create: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().keys().hasAll(['id', 'userId', 'customerEmail', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'customerEmail', 'customerName', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'transactionRef', 'status', 'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'])
+        && incoming().id == orderId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && (
+          (incoming().userId == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().paymentMethod in ['online', 'offline_upi', 'bank_transfer']
+          ) ||
+          hasPermission('paymentManagement')
+        );
+
+      allow update: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasPermission('paymentManagement');
+
+      allow delete: if isValidId(orderId) && (
+        isSuperAdmin() ||
+        (isVerified() && existing().userId == request.auth.uid && existing().status in ['pending', 'rejected'])
+      );
+    }
+
+    // Card Production & Serials
+    match /cards/{cardId} {
+      allow get: if isValidId(cardId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('cardManagement') ||
+        hasPermission('cardProduction') ||
+        hasPermission('reports')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        hasPermission('cardManagement') ||
+        hasPermission('cardProduction') ||
+        hasPermission('reports')
+      );
+
+      allow create: if isVerified() && isValidId(cardId) && isValidCardRecord(incoming())
+        && incoming().keys().hasAll(['id', 'patientId', 'ownerId', 'serialNumber', 'publicSlug', 'productionStatus', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'patientId', 'ownerId', 'serialNumber', 'publicSlug', 'nfcUrl', 'publicUrl', 'templateId', 'productionStatus', 'trackingNumber', 'replacementReason', 'createdAt', 'updatedAt'])
+        && incoming().id == cardId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && (
+          (incoming().ownerId == request.auth.uid && incoming().productionStatus == 'pending') ||
+          hasPermission('cardManagement') ||
+          hasPermission('cardProduction')
+        );
+
+      allow update: if isVerified() && isValidId(cardId) && isValidCardRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().patientId == existing().patientId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (hasPermission('cardManagement') || hasPermission('cardProduction'));
+
+      allow delete: if isValidId(cardId) && (
+        isSuperAdmin() ||
+        (isVerified() && existing().ownerId == request.auth.uid && existing().productionStatus == 'pending')
+      );
+    }
+
+    // Product Catalogue
+    match /products/{productId} {
+      allow get, list: if true;
+      allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().keys().hasAll(['id', 'name', 'price', 'currency', 'cardType', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'description', 'price', 'currency', 'cardType', 'features', 'active', 'updatedAt'])
+        && incoming().id == productId
+        && incoming().updatedAt == request.time
+        && hasPermission('productManagement');
+      allow update: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && hasPermission('productManagement');
+      allow delete: if isValidId(productId) && hasPermission('productManagement');
+    }
+
+    // Card Templates
+    match /card_templates/{templateId} {
+      allow get, list: if isSignedIn();
+      allow create: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
+        && incoming().keys().hasAll(['id', 'name', 'accentColor', 'secondaryColor', 'isDefault', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'isDefault', 'updatedAt'])
+        && incoming().id == templateId
+        && incoming().updatedAt == request.time
+        && (hasPermission('cardProduction') || hasPermission('brandingManagement'));
+      allow update: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (hasPermission('cardProduction') || hasPermission('brandingManagement'));
+      allow delete: if isValidId(templateId) && isSuperAdmin();
+    }
+
+    // Application Settings (Split operational vs system scope)
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && (
+        settingId in ['card_footer', 'website_content', 'branding', 'translations', 'form_policies', 'global'] ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isVerified() && isValidId(settingId) && isValidAppSetting(incoming())
+        && incoming().keys().hasAll(['id', 'scope', 'payload', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'scope', 'payload', 'updatedBy', 'updatedAt'])
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().scope == 'operational' && (
+            hasPermission('websiteManagement') ||
+            hasPermission('brandingManagement') ||
+            hasPermission('translationManagement') ||
+            hasPermission('cardProduction') ||
+            hasPermission('publicProfileManagement')
+          )) ||
+          (incoming().scope == 'system' && isSuperAdmin())
+        );
+
+      allow update: if isVerified() && isValidId(settingId) && isValidAppSetting(incoming())
+        && incoming().id == existing().id
+        && incoming().scope == existing().scope
+        && incoming().updatedAt == request.time
+        && (
+          (existing().scope == 'operational' && (
+            hasPermission('websiteManagement') ||
+            hasPermission('brandingManagement') ||
+            hasPermission('translationManagement') ||
+            hasPermission('cardProduction') ||
+            hasPermission('publicProfileManagement')
+          )) ||
+          (existing().scope == 'system' && isSuperAdmin())
+        );
+
+      allow delete: if isValidId(settingId) && isSuperAdmin();
+    }
+
+    // Support Tickets & Replacement Card Requests
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        hasPermission('support')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        hasPermission('support')
+      );
+
+      allow create: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming())
+        && incoming().keys().hasAll(['id', 'userId', 'type', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'patientId', 'type', 'subject', 'message', 'status', 'adminNotes', 'createdAt', 'updatedAt'])
+        && incoming().id == ticketId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ((incoming().userId == request.auth.uid && incoming().status == 'open') || hasPermission('support'));
+
+      allow update: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasPermission('support');
+
+      allow delete: if isValidId(ticketId) && isSuperAdmin();
+    }
+
+    // Immutable Audit Logs (append-only, NEVER updatable or deletable even by Super Admin)
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isVerified() && isValidId(logId) && isValidAuditLog(incoming())
+        && incoming().keys().hasAll(['id', 'actorId', 'actorRole', 'action', 'resourceId', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'actorId', 'actorEmail', 'actorRole', 'action', 'category', 'resourceId', 'previousValue', 'updatedValue', 'reason', 'createdAt'])
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (incoming().actorRole == 'super_admin' && isSuperAdmin()) ||
+          (incoming().actorRole == 'admin' && isAdmin()) ||
+          (incoming().actorRole == 'customer')
+        );
+      allow update, delete: if false;
+    }
+
+    // Immutable Security Events (append-only, readable only by Super Admin)
+    match /security_events/{eventId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isSignedIn() && isValidId(eventId) && isValidSecurityEvent(incoming())
+        && incoming().keys().hasAll(['id', 'actorId', 'eventType', 'severity', 'detail', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'actorId', 'actorEmail', 'eventType', 'severity', 'detail', 'createdAt'])
+        && incoming().id == eventId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Medical History Folders
+    match /medical_folders/{folderId} {
+      allow get: if isValidId(folderId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        hasPermission('patientManagement')
+      );
+
+      allow create: if isVerified() && isValidId(folderId) && isValidMedicalFolder(incoming())
+        && incoming().keys().hasAll(['id', 'ownerId', 'patientId', 'name', 'category', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'patientId', 'name', 'category', 'createdAt', 'updatedAt'])
+        && incoming().id == folderId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && (
+          (incoming().ownerId == request.auth.uid && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid) ||
+          hasPermission('patientManagement')
+        );
+
+      allow update: if isVerified() && isValidId(folderId) && isValidMedicalFolder(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().patientId == existing().patientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'updatedAt'])
+        && ((isSignedIn() && existing().ownerId == request.auth.uid) || hasPermission('patientManagement'));
+
+      allow delete: if isValidId(folderId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement')
+      );
+    }
+
+    // Medical History Files (Prescriptions, Tests, X-Rays, Records — max 5 MB)
+    match /medical_files/{fileId} {
+      allow get: if isValidId(fileId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        hasPermission('patientManagement')
+      );
+
+      allow create: if isVerified() && isValidId(fileId) && isValidMedicalFile(incoming())
+        && incoming().keys().hasAll(['id', 'ownerId', 'patientId', 'folderId', 'fileName', 'mimeType', 'fileSize', 'category', 'storagePath', 'storageBackend', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'patientId', 'folderId', 'fileName', 'mimeType', 'fileSize', 'category', 'recordDate', 'notes', 'storagePath', 'downloadUrl', 'storageBackend', 'createdAt', 'updatedAt'])
+        && incoming().id == fileId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && (
+          (incoming().ownerId == request.auth.uid && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid) ||
+          hasPermission('patientManagement')
+        );
+
+      allow update: if isVerified() && isValidId(fileId) && isValidMedicalFile(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().patientId == existing().patientId
+        && incoming().fileSize == existing().fileSize
+        && incoming().storagePath == existing().storagePath
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'fileName', 'category', 'recordDate', 'notes', 'updatedAt'])
+        && ((isSignedIn() && existing().ownerId == request.auth.uid) || hasPermission('patientManagement'));
+
+      allow delete: if isValidId(fileId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement')
+      );
+    }
+  }
+}

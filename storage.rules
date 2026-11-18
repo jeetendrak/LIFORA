@@ -1,0 +1,59 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdminUser() {
+      return isSignedIn() && (
+        request.auth.token.email == 'jeetendrakulkarni05@gmail.com' ||
+        (
+          firestore.exists(/databases/(default)/documents/role_assignments/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/role_assignments/$(request.auth.uid)).data.role in ['admin', 'super_admin'] &&
+          firestore.get(/databases/(default)/documents/role_assignments/$(request.auth.uid)).data.status == 'active'
+        )
+      );
+    }
+
+    // Patient photos: only owner or admin can upload/read; max 5MB image
+    match /patients/{ownerId}/{patientId}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == ownerId || isAdminUser());
+      allow write: if isSignedIn()
+        && request.auth.uid == ownerId
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Patient Medical Vault (Prescriptions, Tests, X-Rays, Medical Records): strictly max 5MB
+    match /medical_vault/{ownerId}/{patientId}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == ownerId || isAdminUser());
+      allow write: if isSignedIn()
+        && (request.auth.uid == ownerId || isAdminUser())
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType == 'text/plain' ||
+          request.resource.contentType.matches('application/.*word.*')
+        );
+      allow delete: if isSignedIn() && (request.auth.uid == ownerId || isAdminUser());
+    }
+
+    // Production card artwork exports: strictly restricted to Admins and Super Admins
+    match /production_assets/{allAssetPaths=**} {
+      allow read, write: if isAdminUser();
+    }
+
+    // Brand assets (logo, public banners): public read, admin write
+    match /branding/{fileName} {
+      allow read: if true;
+      allow write: if isAdminUser();
+    }
+  }
+}
