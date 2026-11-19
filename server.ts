@@ -1438,13 +1438,21 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const distIndex = path.join(distPath, 'index.html');
+    if (!fs.existsSync(distIndex)) {
+      console.error('Missing dist/index.html in production mode. Run "npm run build" before starting the server.');
+    }
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (!fs.existsSync(distIndex)) {
+        res.status(500).send('Application build missing. Run "npm run build" before starting the server.');
+        return;
+      }
+      res.sendFile(distIndex);
     });
   }
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`LIFORA server listening on http://0.0.0.0:${PORT}`);
   });

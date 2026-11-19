@@ -149,7 +149,7 @@ function RouterOutlet() {
     );
   }
 
-  if (pathname === '/') {
+  if (pathname === '/' || pathname === '/index.html') {
     return <LandingPage onNavigate={navigate} />;
   }
 
