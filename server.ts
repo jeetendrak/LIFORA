@@ -1429,7 +1429,12 @@ async function startServer() {
   });
 
   // Vite / Static Frontend Serving
-  const isProd = process.env.NODE_ENV === 'production';
+  const isCompiledServerJs = path.basename(fileURLToPath(import.meta.url)) === 'server.js';
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distPath, 'index.html');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (isCompiledServerJs && fs.existsSync(distIndex));
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1437,8 +1442,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    const distIndex = path.join(distPath, 'index.html');
     if (!fs.existsSync(distIndex)) {
       console.error('Missing dist/index.html in production mode. Run "npm run build" before starting the server.');
     }
