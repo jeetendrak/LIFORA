@@ -85,7 +85,19 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           }
           if (id === 'website_content') setWebsiteContent({ ...DEFAULT_WEBSITE_CONTENT, ...payload });
           if (id === 'form_policies') setFormPolicies({ ...DEFAULT_FORM_POLICIES, ...payload });
-          if (id === 'translations') setTranslations({ ...DEFAULT_TRANSLATIONS, ...payload });
+          if (id === 'translations') {
+            const merged = { ...DEFAULT_TRANSLATIONS };
+            (Object.keys(DEFAULT_TRANSLATIONS) as SupportedLanguage[]).forEach((langKey) => {
+              merged[langKey] = {
+                ...DEFAULT_TRANSLATIONS[langKey],
+                ...(payload[langKey] || {}),
+              };
+            });
+            if (!merged.en.dateOfBirth || merged.en.dateOfBirth === 'Date of Birth') {
+              merged.en.dateOfBirth = 'Date Of Birth';
+            }
+            setTranslations(merged);
+          }
           if (id === 'global') setGlobalConfig({ ...DEFAULT_GLOBAL_CONFIG, ...payload });
         },
         () => {}
@@ -217,7 +229,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const t = (key: string, overrideLang?: SupportedLanguage): string => {
     const lang = overrideLang || language;
-    return translations[lang]?.[key] || translations.en?.[key] || key;
+    return (
+      translations[lang]?.[key] ||
+      DEFAULT_TRANSLATIONS[lang]?.[key] ||
+      translations.en?.[key] ||
+      DEFAULT_TRANSLATIONS.en?.[key] ||
+      key
+    );
   };
 
   return (

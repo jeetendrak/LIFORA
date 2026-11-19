@@ -24,6 +24,13 @@ interface PublicProfileViewProps {
   onNavigate: (path: string) => void;
 }
 
+function formatDobDdmmyyyy(raw?: string): string {
+  const s = String(raw || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
+  return s;
+}
+
 export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileViewProps) {
   const { branding, t, language, setLanguage } = useSettings();
   const [profile, setProfile] = useState<PublicProfileDoc | null>(null);
@@ -269,12 +276,14 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                   </p>
                   <h1 className="mt-1 text-2xl font-bold text-slate-950">{profile.fullName}</h1>
                   <p className="mt-1 text-xs font-mono text-slate-500">
-                    {t('cardSerial')}: {profile.cardSerial} · Slug: {profile.slug}
+                    {t('cardSerial')}: {profile.cardSerial}
                   </p>
                   {(profile.dateOfBirth || profile.gender) && (
                     <p className="mt-1 text-xs text-slate-600">
                       {[
-                        profile.dateOfBirth ? `${t('dateOfBirth')}: ${profile.dateOfBirth}` : '',
+                        profile.dateOfBirth
+                          ? `${t('dateOfBirth')}: ${formatDobDdmmyyyy(profile.dateOfBirth)}`
+                          : '',
                         profile.gender ? `${t('gender')}: ${profile.gender}` : '',
                       ]
                         .filter(Boolean)

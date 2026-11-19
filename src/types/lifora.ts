@@ -807,7 +807,7 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
   en: {
     emergencyRecord: 'Emergency Medical Record',
     bloodGroup: 'Blood Group',
-    dateOfBirth: 'Date of Birth',
+    dateOfBirth: 'Date Of Birth',
     gender: 'Gender',
     address: 'Residential Address',
     allergies: 'Allergies',

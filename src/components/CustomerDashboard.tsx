@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -70,6 +71,22 @@ interface CustomerDashboardProps {
 
 type CustomerTab = 'overview' | 'profile' | 'vault' | 'preview' | 'orders' | 'support';
 
+function splitCsvEntries(raw?: string): string[] {
+  const parts = String(raw || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [''];
+}
+
+function joinCsvEntries(items: string[]): string {
+  return items
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(', ')
+    .slice(0, 1000);
+}
+
 export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const { firebaseUser, userProfile, role, getIdToken, signOut } = useAuth();
   const { branding, products, formPolicies } = useSettings();
@@ -109,6 +126,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     emergencyContacts: [{ name: '', relation: '', phone: '' }] as EmergencyContact[],
     visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
   });
+  const [allergyItems, setAllergyItems] = useState<string[]>(['']);
+  const [conditionItems, setConditionItems] = useState<string[]>(['']);
+  const [medicationItems, setMedicationItems] = useState<string[]>(['']);
 
   // Order form state
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || 'prod_nfc_pvc');
@@ -274,13 +294,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       publicVisible: activePatient.publicVisible !== false,
       emergencyContacts:
         activePatient.emergencyContacts && activePatient.emergencyContacts.length > 0
-          ? activePatient.emergencyContacts.map((c) => ({
+          ? activePatient.emergencyContacts.slice(0, 2).map((c) => ({
               ...c,
               relation: c.relation === 'Emergency Contact' ? '' : c.relation || '',
             }))
           : [{ name: '', relation: '', phone: '' }],
       visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS, ...(activePatient.visibilitySettings || {}) },
     });
+    setAllergyItems(splitCsvEntries(activePatient.allergies));
+    setConditionItems(splitCsvEntries(activePatient.conditions));
+    setMedicationItems(splitCsvEntries(activePatient.medications));
   }, [activePatient?.id, activePatient?.publicVisible]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -442,7 +465,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setBusy(true);
     setStatusMsg(null);
     try {
-      const cleanContacts = formState.emergencyContacts.filter((c) => c.name.trim() || c.phone.trim());
+      const cleanContacts = formState.emergencyContacts
+        .slice(0, 2)
+        .filter((c) => c.name.trim() || c.phone.trim());
+      const mergedAllergies = joinCsvEntries(allergyItems);
+      const mergedConditions = joinCsvEntries(conditionItems);
+      const mergedMedications = joinCsvEntries(medicationItems);
+      setFormState((s) => ({
+        ...s,
+        allergies: mergedAllergies,
+        conditions: mergedConditions,
+        medications: mergedMedications,
+      }));
       if (!activePatient) {
         const newId = makeId('pat');
         const created = await upsertPatientProfile(
@@ -452,6 +486,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             publicSlug: makeSlug(),
             cardSerial: makeCardSerial(),
             ...formState,
+            allergies: mergedAllergies,
+            conditions: mergedConditions,
+            medications: mergedMedications,
             emergencyContacts: cleanContacts,
             cardStatus: 'pending_payment',
             templateId: 'tpl_clinical_emerald',
@@ -468,6 +505,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           activePatient,
           {
             ...formState,
+            allergies: mergedAllergies,
+            conditions: mergedConditions,
+            medications: mergedMedications,
             emergencyContacts: cleanContacts,
           },
           role,
@@ -1200,7 +1240,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Date of Birth {formPolicies.mandatoryFields.dateOfBirth ? '*' : ''}
+                  Date Of Birth {formPolicies.mandatoryFields.dateOfBirth ? '*' : ''}
                 </label>
                 <input
                   required={formPolicies.mandatoryFields.dateOfBirth}
@@ -1238,37 +1278,139 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Allergies {formPolicies.mandatoryFields.allergies ? '*' : ''}
-                </label>
-                <input
-                  required={formPolicies.mandatoryFields.allergies}
-                  type="text"
-                  value={formState.allergies}
-                  onChange={(e) => setFormState((s) => ({ ...s, allergies: e.target.value }))}
-                  placeholder="Penicillin, Peanuts, Latex..."
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
+              {/* Allergies (+ Add multiple) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Allergies {formPolicies.mandatoryFields.allergies ? '*' : ''}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setAllergyItems((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Add
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {allergyItems.map((val, idx) => (
+                    <div key={`allergy-${idx}`} className="flex items-center gap-2">
+                      <input
+                        required={formPolicies.mandatoryFields.allergies && idx === 0}
+                        type="text"
+                        value={val}
+                        onChange={(e) => {
+                          const next = [...allergyItems];
+                          next[idx] = e.target.value;
+                          setAllergyItems(next);
+                        }}
+                        placeholder={idx === 0 ? 'Penicillin, Peanuts, Dust...' : `Additional allergy #${idx + 1}`}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                      {allergyItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAllergyItems((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove allergy"
+                          className="p-2 text-slate-400 hover:text-red-600 rounded-lg border border-slate-200 hover:border-red-200 bg-white shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Medical Conditions</label>
-                <input
-                  type="text"
-                  value={formState.conditions}
-                  onChange={(e) => setFormState((s) => ({ ...s, conditions: e.target.value }))}
-                  placeholder="Type 2 Diabetes, Hypertension..."
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
+
+              {/* Medical Conditions (+ Add multiple) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">Medical Conditions</label>
+                  <button
+                    type="button"
+                    onClick={() => setConditionItems((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Add
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {conditionItems.map((val, idx) => (
+                    <div key={`cond-${idx}`} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={val}
+                        onChange={(e) => {
+                          const next = [...conditionItems];
+                          next[idx] = e.target.value;
+                          setConditionItems(next);
+                        }}
+                        placeholder={idx === 0 ? 'Hypertension, Diabetes...' : `Additional condition #${idx + 1}`}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                      {conditionItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConditionItems((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove medical condition"
+                          className="p-2 text-slate-400 hover:text-red-600 rounded-lg border border-slate-200 hover:border-red-200 bg-white shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Current Medications</label>
-                <input
-                  type="text"
-                  value={formState.medications}
-                  onChange={(e) => setFormState((s) => ({ ...s, medications: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
+
+              {/* Current Medications (+ Add multiple) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">Current Medications</label>
+                  <button
+                    type="button"
+                    onClick={() => setMedicationItems((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Add
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {medicationItems.map((val, idx) => (
+                    <div key={`med-${idx}`} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={val}
+                        onChange={(e) => {
+                          const next = [...medicationItems];
+                          next[idx] = e.target.value;
+                          setMedicationItems(next);
+                        }}
+                        placeholder={idx === 0 ? 'Medication name & dosage...' : `Additional medication #${idx + 1}`}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                      {medicationItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMedicationItems((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove medication"
+                          className="p-2 text-slate-400 hover:text-red-600 rounded-lg border border-slate-200 hover:border-red-200 bg-white shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Patient Photograph (Auto-Fit)</label>
@@ -1423,52 +1565,123 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
-            {/* Emergency Contact */}
-            <div className="border-t border-slate-100 pt-4">
-              <h3 className="text-sm font-semibold text-slate-900 mb-3">Emergency Contact</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Contact Name</label>
-                  <input
-                    type="text"
-                    placeholder="Contact Name"
-                    value={formState.emergencyContacts[0]?.name || ''}
-                    onChange={(e) => {
-                      const next = [...formState.emergencyContacts];
-                      next[0] = { ...(next[0] || { relation: '', phone: '' }), name: e.target.value };
-                      setFormState((s) => ({ ...s, emergencyContacts: next }));
-                    }}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Relation</label>
-                  <input
-                    type="text"
-                    placeholder="Relation"
-                    value={formState.emergencyContacts[0]?.relation || ''}
-                    onChange={(e) => {
-                      const next = [...formState.emergencyContacts];
-                      next[0] = { ...(next[0] || { name: '', phone: '' }), relation: e.target.value };
-                      setFormState((s) => ({ ...s, emergencyContacts: next }));
-                    }}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="Phone Number"
-                    value={formState.emergencyContacts[0]?.phone || ''}
-                    onChange={(e) => {
-                      const next = [...formState.emergencyContacts];
-                      next[0] = { ...(next[0] || { name: '', relation: '' }), phone: e.target.value };
-                      setFormState((s) => ({ ...s, emergencyContacts: next }));
-                    }}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
+            {/* Emergency Contacts (Up to 2) */}
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Emergency Contacts (Up to 2)
+                </h3>
+                {formState.emergencyContacts.length < 2 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormState((s) => ({
+                        ...s,
+                        emergencyContacts: [
+                          ...s.emergencyContacts.slice(0, 1),
+                          { name: '', relation: '', phone: '' },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Emergency Contact
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-slate-500">
+                    2 / 2 contacts added
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                {formState.emergencyContacts.slice(0, 2).map((contact, idx) => (
+                  <div
+                    key={`ec-${idx}`}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                        {idx === 0 ? 'Primary Emergency Contact' : 'Secondary Emergency Contact'}
+                      </span>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormState((s) => ({
+                              ...s,
+                              emergencyContacts: s.emergencyContacts.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Contact Name
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contact Name"
+                          value={contact.name || ''}
+                          onChange={(e) => {
+                            const next = [...formState.emergencyContacts];
+                            next[idx] = {
+                              ...(next[idx] || { name: '', relation: '', phone: '' }),
+                              name: e.target.value,
+                            };
+                            setFormState((s) => ({ ...s, emergencyContacts: next }));
+                          }}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Relation
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Relation"
+                          value={contact.relation || ''}
+                          onChange={(e) => {
+                            const next = [...formState.emergencyContacts];
+                            next[idx] = {
+                              ...(next[idx] || { name: '', relation: '', phone: '' }),
+                              relation: e.target.value,
+                            };
+                            setFormState((s) => ({ ...s, emergencyContacts: next }));
+                          }}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Phone Number
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Phone Number"
+                          value={contact.phone || ''}
+                          onChange={(e) => {
+                            const next = [...formState.emergencyContacts];
+                            next[idx] = {
+                              ...(next[idx] || { name: '', relation: '', phone: '' }),
+                              phone: e.target.value,
+                            };
+                            setFormState((s) => ({ ...s, emergencyContacts: next }));
+                          }}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
