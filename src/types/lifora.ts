@@ -181,6 +181,8 @@ export interface PatientVisibilitySettings {
   showDoctor: boolean;
   showHospital: boolean;
   showAmbulance: boolean;
+  showAadhaar: boolean;
+  showPan: boolean;
 }
 
 export type ForcedFieldPolicy = 'auto' | 'force_on' | 'force_off';
@@ -201,6 +203,8 @@ export const DEFAULT_VISIBILITY_SETTINGS: PatientVisibilitySettings = {
   showDoctor: true,
   showHospital: true,
   showAmbulance: true,
+  showAadhaar: false,
+  showPan: false,
 };
 
 export const DEFAULT_FORCED_VISIBILITY: AdminForcedVisibility = {
@@ -217,11 +221,13 @@ export const DEFAULT_FORCED_VISIBILITY: AdminForcedVisibility = {
   showDoctor: 'auto',
   showHospital: 'auto',
   showAmbulance: 'auto',
+  showAadhaar: 'auto',
+  showPan: 'auto',
 };
 
 export const VISIBILITY_FIELD_LABELS: Record<keyof PatientVisibilitySettings, string> = {
   showPhoto: 'Photo',
-  showDateOfBirth: 'Date of Birth',
+  showDateOfBirth: 'Date Of Birth',
   showGender: 'Gender',
   showAddress: 'Address',
   showAllergies: 'Allergies',
@@ -233,6 +239,8 @@ export const VISIBILITY_FIELD_LABELS: Record<keyof PatientVisibilitySettings, st
   showDoctor: 'Primary Doctor',
   showHospital: 'Preferred Hospital',
   showAmbulance: 'Ambulance Service',
+  showAadhaar: 'Aadhaar Card (Last 4 Digits)',
+  showPan: 'PAN Card (Last 5 Digits)',
 };
 
 export interface PatientProfile {
@@ -257,6 +265,8 @@ export interface PatientProfile {
   hospitalPhone?: string;
   ambulanceNumber?: string;
   address?: string;
+  aadhaarNumber?: string;
+  panNumber?: string;
   publicVisible: boolean;
   cardStatus: CardStatus;
   templateId?: string;
@@ -295,6 +305,8 @@ export interface PublicProfileDoc {
   hospitalPhone?: string;
   ambulanceNumber?: string;
   address?: string;
+  maskedAadhaar?: string;
+  maskedPan?: string;
   expiresAt?: string;
   updatedAt?: unknown;
 }
@@ -824,6 +836,9 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     revokedTitle: 'Credential Inactive or Revoked',
     revokedDesc: 'This LIFORA Health ID card has been deactivated, blocked, or set to private by the owner or administrator.',
     noneReported: 'None reported',
+    governmentIds: 'Government IDs',
+    aadhaarCard: 'Aadhaar Card',
+    panCard: 'PAN Card',
   },
   hi: {
     emergencyRecord: 'आपातकालीन चिकित्सा रिकॉर्ड',
@@ -845,6 +860,9 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     revokedTitle: 'कार्ड निष्क्रिय या रद्द',
     revokedDesc: 'यह LIFORA हेल्थ आईडी कार्ड निष्क्रिय या ब्लॉक कर दिया गया है।',
     noneReported: 'कोई जानकारी नहीं',
+    governmentIds: 'सरकारी पहचान पत्र',
+    aadhaarCard: 'आधार कार्ड',
+    panCard: 'पैन कार्ड',
   },
   mr: {
     emergencyRecord: 'आपत्कालीन वैद्यकीय नोंद',
@@ -866,6 +884,9 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     revokedTitle: 'ओळखपत्र निष्क्रिय किंवा रद्द',
     revokedDesc: 'हे LIFORA हेल्थ आयडी कार्ड तात्पुरते बंद किंवा ब्लॉक केले आहे.',
     noneReported: 'कोणतीही नोंद नाही',
+    governmentIds: 'शासकीय ओळखपत्रे',
+    aadhaarCard: 'आधार कार्ड',
+    panCard: 'पॅन कार्ड',
   },
   es: {
     emergencyRecord: 'Registro Médico de Emergencia',
@@ -887,6 +908,9 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     revokedTitle: 'Credencial Inactiva o Revocada',
     revokedDesc: 'Esta tarjeta LIFORA Health ID ha sido desactivada o bloqueada.',
     noneReported: 'Ninguno reportado',
+    governmentIds: 'Documentos Oficiales',
+    aadhaarCard: 'Tarjeta Aadhaar',
+    panCard: 'Tarjeta PAN',
   },
   ar: {
     emergencyRecord: 'السجل الطبي الطارئ',
@@ -908,5 +932,8 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     revokedTitle: 'البطاقة غير نشطة أو ملغاة',
     revokedDesc: 'تم تعطيل أو حظر بطاقة LIFORA الصحية هذه.',
     noneReported: 'لا يوجد',
+    governmentIds: 'الهويات الحكومية',
+    aadhaarCard: 'بطاقة أدهار',
+    panCard: 'بطاقة بان',
   },
 };

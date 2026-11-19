@@ -38,6 +38,8 @@ import {
   makeCardSerial,
   makeId,
   makeSlug,
+  maskAadhaarNumber,
+  maskPanNumber,
   replyToSupportTicket,
   toggleCustomerCardDisabled,
   updateCustomerPatientFields,
@@ -122,6 +124,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     hospitalPhone: '',
     ambulanceNumber: '108',
     address: '',
+    aadhaarNumber: '',
+    panNumber: '',
     publicVisible: true,
     emergencyContacts: [{ name: '', relation: '', phone: '' }] as EmergencyContact[],
     visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
@@ -291,6 +295,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       hospitalPhone: activePatient.hospitalPhone || '',
       ambulanceNumber: activePatient.ambulanceNumber || '108',
       address: activePatient.address || '',
+      aadhaarNumber: activePatient.aadhaarNumber || '',
+      panNumber: activePatient.panNumber || '',
       publicVisible: activePatient.publicVisible !== false,
       emergencyContacts:
         activePatient.emergencyContacts && activePatient.emergencyContacts.length > 0
@@ -440,6 +446,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           hospitalPhone: '',
           ambulanceNumber: '108',
           address: '',
+          aadhaarNumber: '',
+          panNumber: '',
           publicVisible: true,
           cardStatus: 'pending_payment',
           templateId: 'tpl_clinical_emerald',
@@ -471,11 +479,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       const mergedAllergies = joinCsvEntries(allergyItems);
       const mergedConditions = joinCsvEntries(conditionItems);
       const mergedMedications = joinCsvEntries(medicationItems);
+      const cleanAadhaar = formState.aadhaarNumber.replace(/[\s-]+/g, '').trim().slice(0, 20);
+      const cleanPan = formState.panNumber.replace(/\s+/g, '').toUpperCase().trim().slice(0, 20);
       setFormState((s) => ({
         ...s,
         allergies: mergedAllergies,
         conditions: mergedConditions,
         medications: mergedMedications,
+        aadhaarNumber: cleanAadhaar,
+        panNumber: cleanPan,
       }));
       if (!activePatient) {
         const newId = makeId('pat');
@@ -489,6 +501,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             allergies: mergedAllergies,
             conditions: mergedConditions,
             medications: mergedMedications,
+            aadhaarNumber: cleanAadhaar,
+            panNumber: cleanPan,
             emergencyContacts: cleanContacts,
             cardStatus: 'pending_payment',
             templateId: 'tpl_clinical_emerald',
@@ -508,6 +522,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             allergies: mergedAllergies,
             conditions: mergedConditions,
             medications: mergedMedications,
+            aadhaarNumber: cleanAadhaar,
+            panNumber: cleanPan,
             emergencyContacts: cleanContacts,
           },
           role,
@@ -1685,7 +1701,181 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
-            {/* Public Field Visibility Controls (Default ON, Mandatory Fields Locked) */}
+            {/* Government IDs (Optional, Opt-In Masked Public Display) */}
+            <div className="border-t border-slate-100 pt-4">
+              <div className="mb-3">
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-blue-700" />
+                  Government IDs (Optional)
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Both IDs are hidden from your Public Profile by default. If you choose to show them publicly, only the last 4 digits of Aadhaar and last 5 characters of PAN are visible; all preceding digits remain masked.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(() => {
+                  const aadhaarPolicy = forcedPolicies.showAadhaar || 'auto';
+                  const aadhaarLocked = aadhaarPolicy !== 'auto';
+                  const aadhaarVisible =
+                    aadhaarPolicy === 'force_on'
+                      ? true
+                      : aadhaarPolicy === 'force_off'
+                        ? false
+                        : formState.visibilitySettings.showAadhaar === true;
+                  const aadhaarPreview = maskAadhaarNumber(formState.aadhaarNumber);
+
+                  const panPolicy = forcedPolicies.showPan || 'auto';
+                  const panLocked = panPolicy !== 'auto';
+                  const panVisible =
+                    panPolicy === 'force_on'
+                      ? true
+                      : panPolicy === 'force_off'
+                        ? false
+                        : formState.visibilitySettings.showPan === true;
+                  const panPreview = maskPanNumber(formState.panNumber);
+
+                  return (
+                    <>
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Aadhaar Card Number
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={14}
+                            placeholder="12-digit Aadhaar (e.g. 1234 5678 9012)"
+                            value={formState.aadhaarNumber}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                aadhaarNumber: e.target.value.replace(/[^\d\s-]/g, '').slice(0, 14),
+                              }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                          />
+                        </div>
+                        <label
+                          className={`flex items-center gap-2 text-xs ${
+                            aadhaarLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={aadhaarLocked}
+                            checked={aadhaarVisible}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                visibilitySettings: {
+                                  ...s.visibilitySettings,
+                                  showAadhaar: e.target.checked,
+                                },
+                              }))
+                            }
+                          />
+                          <span>
+                            Show on Public Profile (only last 4 digits visible)
+                            {aadhaarPolicy === 'force_off'
+                              ? ' (Hidden by Policy)'
+                              : aadhaarPolicy === 'force_on'
+                                ? ' (Mandatory)'
+                                : ''}
+                          </span>
+                        </label>
+                        <p className="text-[11px] text-slate-600">
+                          {aadhaarVisible ? (
+                            aadhaarPreview ? (
+                              <>
+                                Public display:{' '}
+                                <span className="font-mono font-semibold text-slate-900">
+                                  {aadhaarPreview}
+                                </span>
+                              </>
+                            ) : (
+                              'Enter your Aadhaar number above to preview masked display (XXXX-XXXX-1234).'
+                            )
+                          ) : (
+                            'Hidden from public profile (saved privately only).'
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            PAN Card Number
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={10}
+                            placeholder="10-character PAN (e.g. ABCDE1234F)"
+                            value={formState.panNumber}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                panNumber: e.target.value
+                                  .replace(/[^a-zA-Z0-9]/g, '')
+                                  .toUpperCase()
+                                  .slice(0, 10),
+                              }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono uppercase bg-white"
+                          />
+                        </div>
+                        <label
+                          className={`flex items-center gap-2 text-xs ${
+                            panLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={panLocked}
+                            checked={panVisible}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                visibilitySettings: {
+                                  ...s.visibilitySettings,
+                                  showPan: e.target.checked,
+                                },
+                              }))
+                            }
+                          />
+                          <span>
+                            Show on Public Profile (only last 5 digits visible)
+                            {panPolicy === 'force_off'
+                              ? ' (Hidden by Policy)'
+                              : panPolicy === 'force_on'
+                                ? ' (Mandatory)'
+                                : ''}
+                          </span>
+                        </label>
+                        <p className="text-[11px] text-slate-600">
+                          {panVisible ? (
+                            panPreview ? (
+                              <>
+                                Public display:{' '}
+                                <span className="font-mono font-semibold text-slate-900">
+                                  {panPreview}
+                                </span>
+                              </>
+                            ) : (
+                              'Enter your PAN number above to preview masked display (XXXXX1234F).'
+                            )
+                          ) : (
+                            'Hidden from public profile (saved privately only).'
+                          )}
+                        </p>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Public Field Visibility Controls (Mandatory Fields Locked, Government IDs Opt-In) */}
             <div className="border-t border-slate-100 pt-4">
               <div className="mb-3">
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -1693,7 +1883,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   Public Field Visibility Controls
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  All user details are shown on your public page by default. Mandatory identifiers (Full Name, Card Serial, Blood Group, and policy-required fields) stay locked ON; toggle any optional field below.
+                  Choose which optional fields appear on your public emergency page. Mandatory identifiers stay locked ON, while Government IDs stay hidden unless enabled above.
                 </p>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">

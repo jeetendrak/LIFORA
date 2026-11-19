@@ -138,6 +138,25 @@ function resolveFieldVisible(
   return vis[key] !== false;
 }
 
+export function maskAadhaarNumber(raw?: string): string {
+  const clean = String(raw || '').replace(/[\s-]+/g, '').trim();
+  if (!clean) return '';
+  const last4 = clean.slice(-4);
+  if (clean.length === 12) {
+    return `XXXX-XXXX-${last4}`;
+  }
+  const maskCount = Math.max(4, clean.length - 4);
+  return `${'X'.repeat(maskCount)}${last4}`;
+}
+
+export function maskPanNumber(raw?: string): string {
+  const clean = String(raw || '').replace(/\s+/g, '').toUpperCase().trim();
+  if (!clean) return '';
+  const last5 = clean.slice(-5);
+  const maskCount = Math.max(5, clean.length - 5);
+  return `${'X'.repeat(maskCount)}${last5}`;
+}
+
 export async function syncPublicProfileProjection(
   patient: PatientProfile,
   publicMandatoryFields: FormPoliciesConfig['publicMandatoryFields'] = DEFAULT_FORM_POLICIES.publicMandatoryFields
@@ -221,6 +240,12 @@ export async function syncPublicProfileProjection(
         address: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields)
           ? patient.address || ''
           : '',
+        maskedAadhaar: resolveFieldVisible('showAadhaar', vis, forced, publicMandatoryFields)
+          ? maskAadhaarNumber(patient.aadhaarNumber)
+          : '',
+        maskedPan: resolveFieldVisible('showPan', vis, forced, publicMandatoryFields)
+          ? maskPanNumber(patient.panNumber)
+          : '',
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       }
@@ -248,6 +273,8 @@ export async function syncPublicProfileProjection(
         hospitalPhone: '',
         ambulanceNumber: '',
         address: '',
+        maskedAadhaar: '',
+        maskedPan: '',
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       };
@@ -321,6 +348,8 @@ export async function updateCustomerPatientFields(
     hospitalPhone: updates.hospitalPhone ?? patient.hospitalPhone ?? '',
     ambulanceNumber: updates.ambulanceNumber ?? patient.ambulanceNumber ?? '',
     address: updates.address ?? patient.address ?? '',
+    aadhaarNumber: (updates.aadhaarNumber ?? patient.aadhaarNumber ?? '').trim().slice(0, 20),
+    panNumber: (updates.panNumber ?? patient.panNumber ?? '').trim().toUpperCase().slice(0, 20),
     publicVisible: updates.publicVisible ?? patient.publicVisible,
     visibilitySettings: updates.visibilitySettings ?? patient.visibilitySettings ?? DEFAULT_VISIBILITY_SETTINGS,
     templateId: updates.templateId ?? patient.templateId ?? 'tpl_clinical_emerald',

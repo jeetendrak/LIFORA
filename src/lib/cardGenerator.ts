@@ -43,6 +43,49 @@ function buildBackDobLine(patient: PatientProfile): string {
   return 'DOB: Prefer not to say';
 }
 
+function wrapCardText(raw: string, maxCharsPerLine: number, maxLines: number): string[] {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (!current) {
+      if (word.length <= maxCharsPerLine) {
+        current = word;
+      } else {
+        current = word.slice(0, Math.max(1, maxCharsPerLine - 1)) + '…';
+      }
+      continue;
+    }
+
+    if (current.length + 1 + word.length <= maxCharsPerLine) {
+      current = `${current} ${word}`;
+    } else {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        const lastIdx = lines.length - 1;
+        lines[lastIdx] =
+          lines[lastIdx].length >= maxCharsPerLine
+            ? `${lines[lastIdx].slice(0, maxCharsPerLine - 1)}…`
+            : `${lines[lastIdx]}…`;
+        return lines;
+      }
+      current =
+        word.length <= maxCharsPerLine
+          ? word
+          : `${word.slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
 function buildTapOrScanBadgeSvg(params: {
   centerX: number;
   y: number;
@@ -53,7 +96,7 @@ function buildTapOrScanBadgeSvg(params: {
   if (!showNfcIcon && !showTapOrScanText) return '';
 
   const nfcWaveSvg = (offsetX: number, offsetY: number) => `
-    <g transform="translate(${offsetX}, ${offsetY})" stroke="#11126B" stroke-width="2.5" fill="none" stroke-linecap="round">
+    <g transform="translate(${offsetX}, ${offsetY}) scale(1.15)" stroke="#11126B" stroke-width="2.6" fill="none" stroke-linecap="round">
       <circle cx="2" cy="11" r="1.8" fill="#11126B" stroke="none" />
       <path d="M7 6.5 a7 7 0 0 1 0 9" />
       <path d="M12 3.5 a11 11 0 0 1 0 15" />
@@ -62,34 +105,34 @@ function buildTapOrScanBadgeSvg(params: {
   `;
 
   if (showNfcIcon && showTapOrScanText) {
-    const w = 224;
+    const w = 262;
     const x = centerX - w / 2;
     return `
       <g>
-        <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.4" />
-        ${nfcWaveSvg(x + 24, y + 9)}
-        <text x="${x + 56}" y="${y + 26}" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+        <rect x="${x}" y="${y}" width="${w}" height="46" rx="23" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.6" />
+        ${nfcWaveSvg(x + 24, y + 10.5)}
+        <text x="${x + 60}" y="${y + 30}" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="19.5" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
       </g>
     `;
   }
 
   if (showNfcIcon) {
-    const w = 78;
+    const w = 88;
     const x = centerX - w / 2;
     return `
       <g>
-        <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.4" />
-        ${nfcWaveSvg(centerX - 11, y + 9)}
+        <rect x="${x}" y="${y}" width="${w}" height="46" rx="23" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.6" />
+        ${nfcWaveSvg(centerX - 13, y + 10.5)}
       </g>
     `;
   }
 
-  const w = 182;
+  const w = 216;
   const x = centerX - w / 2;
   return `
     <g>
-      <rect x="${x}" y="${y}" width="${w}" height="40" rx="20" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.4" />
-      <text x="${centerX}" y="${y + 26}" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+      <rect x="${x}" y="${y}" width="${w}" height="46" rx="23" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.6" />
+      <text x="${centerX}" y="${y + 30}" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="19.5" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
     </g>
   `;
 }
@@ -148,10 +191,11 @@ export async function generateCardFrontSvg(params: {
   const showNfcIcon = footer.showNfcIcon !== false;
   const showTapOrScanText = footer.showTapOrScanText !== false;
 
+  const qrRenderSize = isSignatureTemplate ? 196 : 226;
   const qrRaw = await QRCode.toString(publicUrl, {
     type: 'svg',
     margin: 1,
-    width: isSignatureTemplate ? 210 : 230,
+    width: qrRenderSize,
     color: { dark: isSignatureTemplate ? '#050505' : '#11126B', light: '#FFFFFF' },
     errorCorrectionLevel: 'H',
   });
@@ -162,7 +206,6 @@ export async function generateCardFrontSvg(params: {
 
   const qrViewBoxMatch = qrRaw.match(/viewBox="0 0 (\d+) (\d+)"/);
   const qrSize = qrViewBoxMatch ? Number(qrViewBoxMatch[1]) : 33;
-  const qrRenderSize = isSignatureTemplate ? 210 : 230;
   const qrScale = qrRenderSize / qrSize;
 
   const watermarkOverlay = watermarked
@@ -183,7 +226,6 @@ export async function generateCardFrontSvg(params: {
       footerItems.push(escapeXml(footer.contactNumber));
     }
   }
-  const footerContactLine = footerItems.join('   ·   ');
   const rawPromo =
     footer.footerVisible && footer.promoMessage
       ? footer.promoMessage
@@ -201,9 +243,16 @@ export async function generateCardFrontSvg(params: {
     : 'Primary Emergency Contact';
 
   if (isSignatureTemplate) {
-    const sigNameFontSize = fullName.length > 22 ? 24 : fullName.length > 16 ? 28 : 34;
-    const emergencyPhoneSize = emergencyPhone.length > 16 ? 21 : 26;
-    const allergyDisplay = (patient.allergies || 'None reported').trim().slice(0, 24);
+    const sigNameFontSize = fullName.length > 22 ? 27 : fullName.length > 16 ? 32 : 36;
+    const emergencyPhoneSize = emergencyPhone.length > 14 ? 26 : 30;
+    const rawAllergy = (patient.allergies || 'None reported').trim();
+    const allergyDisplay = rawAllergy.length > 24 ? `${rawAllergy.slice(0, 23).trim()}…` : rawAllergy;
+    const allergyFontSize = allergyDisplay.length > 19 ? 17.5 : allergyDisplay.length > 14 ? 19 : 21;
+    const allergyPillWidth = Math.min(
+      264,
+      Math.max(126, Math.round(allergyDisplay.length * (allergyFontSize * 0.58) + 36))
+    );
+    const sigSerialFontSize = patient.organDonor ? 16.5 : 19.5;
     const sigWebsite = footer.websiteVisible && footer.websiteUrl ? escapeXml(footer.websiteUrl.replace(/^https?:\/\//, '')) : '';
     const sigPhone = footer.contactVisible && footer.contactNumber ? escapeXml(footer.contactNumber) : '';
 
@@ -242,7 +291,7 @@ export async function generateCardFrontSvg(params: {
       <rect x="0" y="0" width="1011" height="638" rx="34" />
     </clipPath>
     <clipPath id="sigCirclePhotoClip">
-      <circle cx="158" cy="272" r="85" />
+      <circle cx="138" cy="256" r="78" />
     </clipPath>
   </defs>
 
@@ -250,104 +299,102 @@ export async function generateCardFrontSvg(params: {
     <rect width="1011" height="638" fill="url(#sigBg)" />
 
     <!-- Top-Right Navy & Cyan Diagonal Sash -->
-    <polygon points="552,0 606,0 526,136 472,136" fill="url(#cyanVioletGrad)" opacity="0.88" />
-    <polygon points="606,0 1011,0 1011,136 526,136" fill="url(#sigNavy)" />
-    <polygon points="1011,48 1011,98 948,136 910,136" fill="#38BDF8" opacity="0.35" />
+    <polygon points="552,0 606,0 526,134 472,134" fill="url(#cyanVioletGrad)" opacity="0.88" />
+    <polygon points="606,0 1011,0 1011,134 526,134" fill="url(#sigNavy)" />
+    <polygon points="1011,48 1011,98 948,134 910,134" fill="#38BDF8" opacity="0.35" />
 
     <!-- Shield with Cross Icon in Sash -->
-    <g transform="translate(642, 34)">
+    <g transform="translate(642, 33)">
       <path d="M24 2 L44 10 V27 C44 41 35 51 24 56 C13 51 4 41 4 27 V10 Z" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linejoin="round" />
       <path d="M21 16 h6 v9 h9 v6 h-9 v9 h-6 v-9 h-9 v-6 h9 z" fill="#FFFFFF" />
     </g>
-    <text x="704" y="61" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
-    <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="27" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
+    <text x="704" y="60" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
+    <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
 
     <!-- Top-Left LIFORA Logo & Tagline -->
-    <g transform="translate(52, 26)">
+    <g transform="translate(50, 24)">
       <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#sigNavy)" />
       <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M58 10 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.4" fill="none" stroke-linecap="round" />
       <path d="M58 2 a24 24 0 0 1 24 24" stroke="#56DFFF" stroke-width="3" fill="none" stroke-linecap="round" />
       <text x="92" y="50" font-family="Plus Jakarta Sans, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
-      <text x="266" y="25" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="800">TM</text>
-      <line x1="92" y1="68" x2="112" y2="68" stroke="#8B3FF2" stroke-width="1.8" />
-      <text x="118" y="72" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="12.5" font-weight="600">Tap to Access Medical Information</text>
-      <line x1="334" y1="68" x2="354" y2="68" stroke="#8B3FF2" stroke-width="1.8" />
+      <text x="266" y="25" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800">TM</text>
+      <text x="92" y="76" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="15.5" font-weight="700">Tap to Access Medical Information</text>
     </g>
 
     <!-- Circular Blue-Ringed Patient Photo (Auto-Fitted) -->
-    <circle cx="158" cy="272" r="91" fill="#FFFFFF" stroke="url(#sigPhotoRing)" stroke-width="6" />
-    <circle cx="158" cy="272" r="85" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
+    <circle cx="138" cy="256" r="84" fill="#FFFFFF" stroke="url(#sigPhotoRing)" stroke-width="6" />
+    <circle cx="138" cy="256" r="78" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
     ${hasPhoto ? `
-    <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="73" y="187" width="170" height="170" preserveAspectRatio="xMidYMid meet" clip-path="url(#sigCirclePhotoClip)" />
+    <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="60" y="178" width="156" height="156" preserveAspectRatio="xMidYMid meet" clip-path="url(#sigCirclePhotoClip)" />
     ` : `
-    <text x="158" y="286" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
+    <text x="138" y="272" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
     `}
 
     <!-- Patient Name, Blood Group & Allergy Badges -->
-    <text x="274" y="218" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigNameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
-    <rect x="274" y="230" width="275" height="3.5" rx="1.75" fill="url(#sigAccentLine)" />
+    <text x="244" y="192" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigNameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
+    <rect x="244" y="205" width="320" height="3.5" rx="1.75" fill="url(#sigAccentLine)" />
 
     <!-- Blood Group Row -->
-    <g transform="translate(274, 250)">
-      <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.4" />
-      <text x="32" y="22" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="700">Blood Group:</text>
-      <rect x="156" y="1" width="64" height="29" rx="14" fill="#EDE9FE" />
-      <text x="188" y="21" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    <g transform="translate(244, 222)">
+      <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.6" />
+      <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22.5" font-weight="800">Blood Group:</text>
+      <rect x="178" y="0" width="80" height="34" rx="17" fill="#EDE9FE" />
+      <text x="218" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
     </g>
 
     <!-- Allergy Row -->
-    <g transform="translate(274, 298)">
-      <circle cx="12" cy="14" r="10" fill="none" stroke="#DC2626" stroke-width="2.2" />
-      <line x1="5" y1="7" x2="19" y2="21" stroke="#DC2626" stroke-width="2.2" />
-      <text x="32" y="20" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="700">Allergy:</text>
-      <rect x="108" y="0" width="${Math.min(244, Math.max(118, allergyDisplay.length * 10.5 + 32))}" height="29" rx="14" fill="#FFE4E6" />
-      <text x="122" y="20" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">${escapeXml(allergyDisplay)}</text>
+    <g transform="translate(244, 270)">
+      <circle cx="12" cy="17" r="10.5" fill="none" stroke="#DC2626" stroke-width="2.4" />
+      <line x1="5" y1="10" x2="19" y2="24" stroke="#DC2626" stroke-width="2.4" />
+      <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22" font-weight="800">Allergy:</text>
+      <rect x="124" y="0" width="${allergyPillWidth}" height="35" rx="17.5" fill="#FFE4E6" />
+      <text x="${124 + allergyPillWidth / 2}" y="24" text-anchor="middle" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="${allergyFontSize}" font-weight="800">${escapeXml(allergyDisplay)}</text>
     </g>
 
-    <!-- Compact Serial & Organ Donor Tag -->
-    <text x="274" y="356" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? '  ·  ORGAN DONOR' : ''}</text>
+    <!-- Serial & Organ Donor Tag -->
+    <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? ' · ORGAN DONOR' : ''}</text>
 
     <!-- Prominent Emergency Contact Gradient Pill Bar -->
-    <rect x="48" y="394" width="574" height="68" rx="34" fill="url(#sigEmergencyBar)" />
-    <g transform="translate(76, 412)">
+    <rect x="42" y="382" width="584" height="82" rx="41" fill="url(#sigEmergencyBar)" />
+    <g transform="translate(66, 407)">
       <path d="M5 4 h6 l3 7 l-3.5 3 a19 19 0 0 0 8.5 8.5 l3 -3.5 l7 3 v6 a2 2 0 0 1 -2 2 C12.5 28 3 18.5 3 6 a2 2 0 0 1 2 -2 Z" fill="#FFFFFF" />
-      <path d="M18 4 a9 9 0 0 1 9 9" stroke="#56DFFF" stroke-width="2.2" fill="none" stroke-linecap="round" />
+      <path d="M18 4 a9 9 0 0 1 9 9" stroke="#56DFFF" stroke-width="2.4" fill="none" stroke-linecap="round" />
     </g>
-    <text x="122" y="423" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="800" letter-spacing="0.8">EMERGENCY</text>
-    <text x="122" y="443" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="800" letter-spacing="0.8">CONTACT</text>
-    <line x1="238" y1="410" x2="238" y2="446" stroke="#FFFFFF" stroke-width="2" opacity="0.65" />
-    <text x="256" y="432" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800" letter-spacing="0.4">${escapeXml(emergencyPhone)}</text>
-    <text x="256" y="451" fill="#E0E7FF" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">${escapeXml(emergencyLabel.slice(0, 42))}</text>
+    <text x="112" y="418" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">EMERGENCY</text>
+    <text x="112" y="440" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">CONTACT</text>
+    <line x1="234" y1="400" x2="234" y2="448" stroke="#FFFFFF" stroke-width="2.2" opacity="0.68" />
+    <text x="252" y="424" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800" letter-spacing="0.4">${escapeXml(emergencyPhone)}</text>
+    <text x="252" y="451" fill="#E0E7FF" font-family="DM Sans, sans-serif" font-size="17" font-weight="700">${escapeXml(emergencyLabel.slice(0, 32))}</text>
 
     <!-- Vertical Divider -->
-    <line x1="650" y1="176" x2="650" y2="494" stroke="#CBD5E1" stroke-width="1.6" />
+    <line x1="640" y1="158" x2="640" y2="492" stroke="#CBD5E1" stroke-width="1.8" />
 
     <!-- Right-Side Plus Patterns -->
     ${template.showPlusPattern !== false ? `
     <g stroke="#38BDF8" stroke-width="2" fill="none" opacity="0.7">
-      <path d="M936 164 h10 v-10 h10 v10 h10 v10 h-10 v10 h-10 v-10 h-10 z" />
-      <path d="M908 212 h8 v-8 h8 v8 h8 v8 h-8 v8 h-8 v-8 h-8 z" />
-      <path d="M938 242 h11 v-11 h11 v11 h11 v11 h-11 v11 h-11 v-11 h-11 z" />
+      <path d="M944 162 h10 v-10 h10 v10 h10 v10 h-10 v10 h-10 v-10 h-10 z" />
+      <path d="M926 210 h8 v-8 h8 v8 h8 v8 h-8 v8 h-8 v-8 h-8 z" />
+      <path d="M946 244 h11 v-11 h11 v11 h11 v11 h-11 v11 h-11 v-11 h-11 z" />
     </g>` : ''}
 
     <!-- QR Module with Rounded Gradient Corner Brackets -->
-    <rect x="695" y="176" width="210" height="210" rx="14" fill="#FFFFFF" />
-    <g transform="translate(695, 176) scale(${qrScale.toFixed(4)})">
+    <rect x="718" y="156" width="196" height="196" rx="14" fill="#FFFFFF" />
+    <g transform="translate(718, 156) scale(${qrScale.toFixed(4)})">
       ${qrInner}
     </g>
-    <path d="M684 218 v-32 a22 22 0 0 1 22 -22 h32" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M862 164 h32 a22 22 0 0 1 22 22 v32" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M684 352 v32 a22 22 0 0 0 22 22 h32" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M862 406 h32 a22 22 0 0 0 22 -22 v-32" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M706 196 v-30 a22 22 0 0 1 22 -22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M874 144 h30 a22 22 0 0 1 22 22 v30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M706 318 v30 a22 22 0 0 0 22 22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+    <path d="M874 370 h30 a22 22 0 0 0 22 -22 v-30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
 
-    <text x="800" y="426" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" letter-spacing="0.5">SCAN FOR</text>
-    <text x="800" y="445" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" letter-spacing="0.5">MEDICAL INFORMATION</text>
+    <text x="816" y="402" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">SCAN FOR</text>
+    <text x="816" y="426" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">MEDICAL INFORMATION</text>
 
     <!-- Selective NFC Icon + TAP OR SCAN Badge -->
     ${buildTapOrScanBadgeSvg({
-      centerX: 800,
-      y: 458,
+      centerX: 816,
+      y: 444,
       showNfcIcon,
       showTapOrScanText,
     })}
@@ -355,48 +402,48 @@ export async function generateCardFrontSvg(params: {
     <!-- Bottom-Left Hex Mesh -->
     ${template.showHexPattern !== false ? `
     <g stroke="#38BDF8" stroke-width="1.6" fill="none" opacity="0.65">
-      <polygon points="36,488 54,477 72,488 72,509 54,520 36,509" />
-      <polygon points="72,488 90,477 108,488 108,509 90,520 72,509" />
-      <polygon points="108,488 126,477 144,488 144,509 126,520 108,509" />
-      <polygon points="54,520 72,509 90,520 90,541 72,552 54,541" />
-      <polygon points="90,520 108,509 126,520 126,541 108,552 90,541" />
-      <polygon points="126,520 144,509 162,520 162,541 144,552 126,541" />
-      <polygon points="162,520 180,509 198,520 198,541 180,552 162,541" />
+      <polygon points="36,486 54,475 72,486 72,507 54,518 36,507" />
+      <polygon points="72,486 90,475 108,486 108,507 90,518 72,507" />
+      <polygon points="108,486 126,475 144,486 144,507 126,518 108,507" />
+      <polygon points="54,518 72,507 90,518 90,539 72,550 54,539" />
+      <polygon points="90,518 108,507 126,518 126,539 108,550 90,539" />
+      <polygon points="126,518 144,507 162,518 162,539 144,550 126,539" />
+      <polygon points="162,518 180,507 198,518 198,539 180,550 162,539" />
     </g>` : ''}
 
     <!-- Bottom-Center ECG Heartbeat Line -->
     <g stroke="#60A5FA" stroke-width="2" fill="none" opacity="0.85">
-      <line x1="250" y1="530" x2="395" y2="530" opacity="0.55" />
-      <path d="M395 530 h14 l7 -22 l8 40 l8 -26 l5 8 h14" stroke-linecap="round" stroke-linejoin="round" />
-      <path d="M460 518 c-6 -12 -22 -4 -14 10 c5 8 14 14 14 14 s9 -6 14 -14 c8 -14 -8 -22 -14 -10 z" fill="none" stroke-width="2" />
-      <path d="M474 530 h22 l6 -18 l8 36 l7 -24 l5 6 h18" stroke-linecap="round" stroke-linejoin="round" />
-      <line x1="540" y1="530" x2="685" y2="530" opacity="0.55" />
+      <line x1="250" y1="526" x2="395" y2="526" opacity="0.55" />
+      <path d="M395 526 h14 l7 -22 l8 40 l8 -26 l5 8 h14" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M460 514 c-6 -12 -22 -4 -14 10 c5 8 14 14 14 14 s9 -6 14 -14 c8 -14 -8 -22 -14 -10 z" fill="none" stroke-width="2" />
+      <path d="M474 526 h22 l6 -18 l8 36 l7 -24 l5 6 h18" stroke-linecap="round" stroke-linejoin="round" />
+      <line x1="540" y1="526" x2="685" y2="526" opacity="0.55" />
     </g>
 
     <!-- Bottom-Right Caduceus -->
     ${template.showCaduceus !== false ? `
-    <g transform="translate(920, 496)" stroke="#3B82F6" stroke-width="2.2" fill="none" opacity="0.82">
-      <line x1="22" y1="2" x2="22" y2="56" />
+    <g transform="translate(926, 496)" stroke="#3B82F6" stroke-width="2.2" fill="none" opacity="0.82">
+      <line x1="22" y1="2" x2="22" y2="54" />
       <circle cx="22" cy="4" r="3.5" fill="#3B82F6" />
       <path d="M3 13 Q22 24 41 13" />
-      <path d="M10 22 Q22 29 34 22 Q11 35 32 43 Q15 50 22 54" />
+      <path d="M10 22 Q22 29 34 22 Q11 35 32 43 Q15 50 22 52" />
     </g>` : ''}
 
     <!-- Navy Bottom Footer Bar -->
     ${footer.footerVisible ? (() => {
       const displaySite = sigWebsite || 'lifora.health';
       const footerPlainText = `Need a LIFORA Card? Get yours at: ${displaySite}${sigPhone ? `  |  ☎ ${sigPhone}` : ''}`;
-      const sigFooterFontSize = footerPlainText.length > 80 ? 18.5 : footerPlainText.length > 72 ? 20.5 : 22;
+      const sigFooterFontSize = footerPlainText.length > 80 ? 19 : footerPlainText.length > 72 ? 21 : 22.5;
       return `
-    <rect x="0" y="570" width="1011" height="68" fill="#0C236B" />
-    <polygon points="0,570 42,570 18,638 0,638" fill="#38BDF8" opacity="0.72" />
-    <polygon points="972,570 1011,570 1011,638 944,638" fill="#38BDF8" opacity="0.78" />
-    <g transform="translate(54, 591)" stroke="#56DFFF" stroke-width="2" fill="none">
+    <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
+    <polygon points="0,564 42,564 18,638 0,638" fill="#38BDF8" opacity="0.72" />
+    <polygon points="972,564 1011,564 1011,638 944,638" fill="#38BDF8" opacity="0.78" />
+    <g transform="translate(54, 588)" stroke="#56DFFF" stroke-width="2.2" fill="none">
       <circle cx="13" cy="13" r="12" />
       <ellipse cx="13" cy="13" rx="5.5" ry="12" />
       <line x1="1" y1="13" x2="25" y2="13" />
     </g>
-    <text x="92" y="612" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigFooterFontSize}" font-weight="700" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${displaySite}</tspan>${sigPhone ? `<tspan fill="#93C5FD" font-weight="700">&#160;&#160;|&#160;&#160;</tspan><tspan fill="#FFFFFF" font-weight="800">☎ ${sigPhone}</tspan>` : ''}</text>
+    <text x="92" y="610" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigFooterFontSize}" font-weight="700" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${displaySite}</tspan>${sigPhone ? `<tspan fill="#93C5FD" font-weight="700">&#160;&#160;|&#160;&#160;</tspan><tspan fill="#FFFFFF" font-weight="800">☎ ${sigPhone}</tspan>` : ''}</text>
     `;
     })() : ''}
 
@@ -409,11 +456,11 @@ export async function generateCardFrontSvg(params: {
   // Classic Brand Layout (clean_pearl / clinical_white) with Prominent Front Emergency Contact & Selective NFC/TapOrScan
   const nameFontSize = hasPhoto
     ? fullName.length > 20
-      ? 23
-      : 27
-    : fullName.length > 26
       ? 25
-      : 31;
+      : 30
+    : fullName.length > 26
+      ? 28
+      : 34;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="1011" height="638">
   <defs>
@@ -466,29 +513,29 @@ export async function generateCardFrontSvg(params: {
     <!-- Signature Brand Diagonal Sash (Top-Right) -->
     <polygon points="485,0 515,0 450,144 420,144" fill="url(#cyanVioletGrad)" />
     <polygon points="515,0 1011,0 1011,144 450,144" fill="url(#sashGrad)" />
-    <text x="955" y="66" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="27" font-weight="800" letter-spacing="1.5">EMERGENCY HEALTH ID</text>
-    <text x="955" y="98" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" letter-spacing="1.8">ENCRYPTED NFC · QR CREDENTIAL</text>
+    <text x="955" y="64" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.5">EMERGENCY HEALTH ID</text>
+    <text x="955" y="100" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700" letter-spacing="1.4">ENCRYPTED NFC · QR CREDENTIAL</text>
 
     <!-- Pure-White Top-Left Brand Mark & Full LIFORA Wordmark -->
-    <g transform="translate(54, 34)">
+    <g transform="translate(54, 32)">
       <path d="M20 8 a6 6 0 0 1 6 -6 h12 a6 6 0 0 1 6 6 v12 h12 a6 6 0 0 1 6 6 v12 a6 6 0 0 1 -6 6 h-12 v12 a6 6 0 0 1 -6 6 h-12 a6 6 0 0 1 -6 -6 v-12 h-12 a6 6 0 0 1 -6 -6 v-12 a6 6 0 0 1 6 -6 h12 z" fill="url(#sashGrad)" />
       <path d="M8 32 h12 l4 -11 l6 22 l5 -16 l3 5 h14" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M54 8 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.2" fill="none" stroke-linecap="round" />
       <path d="M54 1 a23 23 0 0 1 23 23" stroke="#56DFFF" stroke-width="2.8" fill="none" stroke-linecap="round" />
       <text x="86" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="42" font-weight="800" letter-spacing="1"><tspan fill="#11126B">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#11126B">RA</tspan></text>
-      <text x="252" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="700">TM</text>
-      <text x="86" y="72" fill="#3E56DF" font-family="DM Sans, sans-serif" font-size="13" font-weight="600">Tap to Access Medical Information</text>
+      <text x="252" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">TM</text>
+      <text x="86" y="74" fill="#3E56DF" font-family="DM Sans, sans-serif" font-size="15.5" font-weight="700">Tap to Access Medical Information</text>
     </g>
 
     <!-- Cardholder Identity Block -->
-    <text x="56" y="182" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">CARDHOLDER</text>
-    <text x="56" y="224" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="${nameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, hasPhoto ? 24 : 32))}</text>
+    <text x="56" y="180" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" letter-spacing="1.4">CARDHOLDER</text>
+    <text x="56" y="222" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="${nameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, hasPhoto ? 24 : 32))}</text>
 
-    <rect x="56" y="244" width="166" height="36" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5" />
-    <text x="139" y="268" text-anchor="middle" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="15.5" font-weight="700">BLOOD: ${escapeXml(patient.bloodGroup || 'O+')}</text>
+    <rect x="56" y="242" width="194" height="40" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.6" />
+    <text x="153" y="269" text-anchor="middle" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">BLOOD: ${escapeXml(patient.bloodGroup || 'O+')}</text>
 
-    <rect x="234" y="244" width="188" height="36" rx="8" fill="#EEF2FF" stroke="#9CAAF6" stroke-width="1.5" />
-    <text x="328" y="268" text-anchor="middle" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="700">${patient.organDonor ? 'ORGAN DONOR: YES' : 'VERIFIED HEALTH ID'}</text>
+    <rect x="262" y="242" width="214" height="40" rx="10" fill="#EEF2FF" stroke="#9CAAF6" stroke-width="1.6" />
+    <text x="369" y="269" text-anchor="middle" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="16" font-weight="800">${patient.organDonor ? 'ORGAN DONOR: YES' : 'VERIFIED HEALTH ID'}</text>
 
     ${hasPhoto ? `
     <!-- Auto-Fitted Patient Photograph -->
@@ -497,43 +544,43 @@ export async function generateCardFrontSvg(params: {
     ` : ''}
 
     <!-- Serial Ribbon with Cyan Glow Highlight -->
-    <rect x="0" y="312" width="582" height="4" fill="url(#cyanVioletGrad)" />
-    <polygon points="0,316 574,316 604,344 574,372 0,372" fill="url(#ribbonGrad)" />
-    <text x="56" y="351" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="700" letter-spacing="1.1">LIFORA ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}</text>
+    <rect x="0" y="308" width="582" height="4" fill="url(#cyanVioletGrad)" />
+    <polygon points="0,312 574,312 604,342 574,372 0,372" fill="url(#ribbonGrad)" />
+    <text x="56" y="350" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800" letter-spacing="1">LIFORA ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}</text>
 
     <!-- Prominent Emergency Contact Bar on Card Front -->
-    <rect x="54" y="394" width="554" height="68" rx="16" fill="url(#sashGrad)" />
-    <g transform="translate(74, 412)">
+    <rect x="52" y="390" width="564" height="74" rx="16" fill="url(#sashGrad)" />
+    <g transform="translate(72, 412)">
       <path d="M5 4 h6 l3 7 l-3.5 3 a19 19 0 0 0 8.5 8.5 l3 -3.5 l7 3 v6 a2 2 0 0 1 -2 2 C12.5 28 3 18.5 3 6 a2 2 0 0 1 2 -2 Z" fill="#FFFFFF" />
       <path d="M18 4 a9 9 0 0 1 9 9" stroke="#56DFFF" stroke-width="2.2" fill="none" stroke-linecap="round" />
     </g>
-    <text x="116" y="423" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">EMERGENCY CONTACT</text>
-    <text x="116" y="446" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="19" font-weight="800">${escapeXml(emergencyPhone)} · ${escapeXml(emergencyLabel.slice(0, 26))}</text>
+    <text x="114" y="418" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="800" letter-spacing="1.1">EMERGENCY CONTACT</text>
+    <text x="114" y="446" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(emergencyPhone)} · ${escapeXml(emergencyLabel.slice(0, 26))}</text>
 
     <!-- Scan / NFC Instruction -->
-    <text x="56" y="492" fill="#050505" font-family="DM Sans, sans-serif" font-size="${cleanPromo.length > 62 ? '11.5' : '12.5'}" font-weight="700">${promoText}</text>
-    <text x="56" y="516" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600">NFC TAP + QR VERIFIED · ${escapeXml(patient.publicSlug)}</text>
+    <text x="56" y="494" fill="#050505" font-family="DM Sans, sans-serif" font-size="${cleanPromo.length > 52 ? '14.5' : '16'}" font-weight="700">${promoText}</text>
+    <text x="56" y="522" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">NFC TAP + QR VERIFIED · ${escapeXml(patient.publicSlug)}</text>
 
     <!-- High-Contrast QR Code Module -->
-    <rect x="646" y="168" width="308" height="292" rx="22" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
-    <path d="M646 202 v-14 a20 20 0 0 1 20 -20 h14" stroke="#354BFF" stroke-width="4" fill="none" stroke-linecap="round" />
-    <path d="M920 168 h14 a20 20 0 0 1 20 20 v14" stroke="#8B3FF2" stroke-width="4" fill="none" stroke-linecap="round" />
-    <g transform="translate(685, 182) scale(${qrScale.toFixed(4)})">
+    <rect x="646" y="160" width="308" height="298" rx="22" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
+    <path d="M646 194 v-14 a20 20 0 0 1 20 -20 h14" stroke="#354BFF" stroke-width="4" fill="none" stroke-linecap="round" />
+    <path d="M920 160 h14 a20 20 0 0 1 20 20 v14" stroke="#8B3FF2" stroke-width="4" fill="none" stroke-linecap="round" />
+    <g transform="translate(687, 174) scale(${qrScale.toFixed(4)})">
       ${qrInner}
     </g>
-    <text x="800" y="442" text-anchor="middle" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">SCAN QR FOR MEDICAL RECORD</text>
+    <text x="800" y="438" text-anchor="middle" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">SCAN QR FOR MEDICAL RECORD</text>
 
     <!-- Selective NFC Icon + TAP OR SCAN Badge below QR -->
     ${buildTapOrScanBadgeSvg({
       centerX: 800,
-      y: 472,
+      y: 468,
       showNfcIcon,
       showTapOrScanText,
     })}
 
     <!-- Caduceus Emblem -->
     ${template.showCaduceus !== false ? `
-    <g transform="translate(926, 504)" stroke="#3E56DF" stroke-width="2.2" fill="none" opacity="0.88">
+    <g transform="translate(926, 500)" stroke="#3E56DF" stroke-width="2.2" fill="none" opacity="0.88">
       <line x1="18" y1="0" x2="18" y2="50" />
       <circle cx="18" cy="4" r="3.6" fill="#3E56DF" />
       <path d="M4 12 Q18 20 32 12" />
@@ -542,10 +589,10 @@ export async function generateCardFrontSvg(params: {
 
     <!-- Configurable Card Footer Strip -->
     ${footer.footerVisible ? `
-    <rect x="0" y="574" width="1011" height="64" fill="#11126B" />
-    <rect x="0" y="574" width="1011" height="4" fill="url(#cyanVioletGrad)" />
-    <text x="56" y="613" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="18" font-weight="700">${footerContactLine || 'https://lifora.health'}</text>
-    <text x="955" y="613" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800">EMERGENCY MEDICAL PASS</text>
+    <rect x="0" y="568" width="1011" height="70" fill="#11126B" />
+    <rect x="0" y="568" width="1011" height="4" fill="url(#cyanVioletGrad)" />
+    <text x="54" y="612" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="700">${footerItems.join(' · ') || 'https://lifora.health'}</text>
+    <text x="957" y="612" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="17.5" font-weight="800">EMERGENCY MEDICAL PASS</text>
     ` : ''}
 
     ${watermarkOverlay}
@@ -582,8 +629,48 @@ export async function generateCardBackSvg(params: {
     if (footer.websiteVisible && footer.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
     if (footer.contactVisible && footer.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
+  const backFooterLeft = footerItems.join(' · ') || 'https://lifora.health';
+
+  const primaryContactText = primaryContact
+    ? `${primaryContact.name || 'Emergency Contact'}${
+        primaryContact.relation?.trim() && primaryContact.relation.trim() !== 'Emergency Contact'
+          ? ` (${primaryContact.relation.trim()})`
+          : ''
+      } — ${primaryContact.phone || 'No phone'}`
+    : 'Not specified — update in Medical Profile';
+
+  const clinicalSummaryText =
+    [
+      patient.doctorName ? `Dr. ${patient.doctorName}` : '',
+      patient.doctorPhone,
+      patient.hospitalName,
+      patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Tap NFC or scan QR for live clinical & hospital details';
+
+  const notesOrAddressText = (patient.medicalNotes || patient.address || '').trim();
 
   if (isSignatureTemplate) {
+    const allergyLines = wrapCardText(patient.allergies || 'None reported', 28, 2);
+    const condRaw = (patient.conditions || 'No chronic conditions').trim();
+    const condLines = wrapCardText(condRaw, 29, 2);
+    const medsRaw = `Meds: ${(patient.medications || 'None listed').trim()}`;
+    const medsDisplay = medsRaw.length > 36 ? `${medsRaw.slice(0, 35).trim()}…` : medsRaw;
+
+    const sigBackNameSize = patient.fullName.length > 26 ? 24 : 28;
+    const sigContactSize = secondaryContact?.phone
+      ? primaryContactText.length > 36
+        ? 19.5
+        : 22.5
+      : primaryContactText.length > 46
+        ? 21
+        : 24.5;
+
+    const clinicalLines = notesOrAddressText
+      ? wrapCardText(clinicalSummaryText, 76, 1)
+      : wrapCardText(clinicalSummaryText, 60, 2);
+
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="1011" height="638">
   <defs>
     <linearGradient id="sigBackBg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -607,50 +694,65 @@ export async function generateCardBackSvg(params: {
   </defs>
   <g clip-path="url(#backClip)">
     <rect width="1011" height="638" fill="url(#sigBackBg)" />
-    <rect x="0" y="0" width="1011" height="92" fill="#0C236B" />
-    <rect x="0" y="88" width="1011" height="5" fill="url(#sigBackStripe)" />
-    <text x="56" y="55" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="24" font-weight="800" letter-spacing="1">LIFORA™ SIGNATURE MEDICAL SUMMARY</text>
-    <text x="955" y="55" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">${escapeXml(patient.cardSerial)}</text>
+    <rect x="0" y="0" width="1011" height="84" fill="#0C236B" />
+    <rect x="0" y="80" width="1011" height="5" fill="url(#sigBackStripe)" />
+    <text x="46" y="52" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">LIFORA™ SIGNATURE MEDICAL SUMMARY</text>
+    <text x="965" y="52" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
 
     <!-- Top Identity Band -->
-    <rect x="48" y="114" width="915" height="96" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5" />
-    <text x="72" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">CARDHOLDER FULL NAME</text>
-    <text x="72" y="182" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
+    <rect x="42" y="96" width="927" height="94" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.6" />
+    <text x="66" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">CARDHOLDER FULL NAME</text>
+    <text x="66" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigBackNameSize}" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
 
-    <text x="640" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">BLOOD GROUP</text>
-    <rect x="640" y="156" width="92" height="36" rx="18" fill="#EDE9FE" />
-    <text x="686" y="181" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="22" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">BLOOD GROUP</text>
+    <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
+    <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
 
-    <text x="800" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">ORGAN DONOR</text>
-    <text x="800" y="182" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
+    <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">ORGAN DONOR</text>
+    <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
 
     <!-- Critical Clinical Details -->
-    <rect x="48" y="226" width="445" height="122" rx="16" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.5" />
-    <text x="72" y="254" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">CRITICAL ALLERGIES</text>
-    <text x="72" y="286" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18" font-weight="700">${escapeXml((patient.allergies || 'None reported').slice(0, 36))}</text>
-    <text x="72" y="324" fill="#475569" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="600">${escapeXml(buildBackDobLine(patient))}</text>
+    <rect x="42" y="202" width="452" height="146" rx="16" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.6" />
+    <text x="66" y="232" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">CRITICAL ALLERGIES</text>
+    ${
+      allergyLines.length <= 1
+        ? `<text x="66" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(allergyLines[0] || 'None reported')}</text>`
+        : `<text x="66" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[0])}</text>
+           <text x="66" y="290" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[1])}</text>`
+    }
+    <text x="66" y="330" fill="#334155" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
 
-    <rect x="512" y="226" width="451" height="122" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5" />
-    <text x="536" y="254" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">CONDITIONS &amp; MEDICATIONS</text>
-    <text x="536" y="286" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="16" font-weight="700">${escapeXml((patient.conditions || 'No chronic conditions').slice(0, 38))}</text>
-    <text x="536" y="320" fill="#334155" font-family="DM Sans, sans-serif" font-size="14.5" font-weight="600">Meds: ${escapeXml((patient.medications || 'None listed').slice(0, 38))}</text>
+    <rect x="510" y="202" width="459" height="146" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.6" />
+    <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">CONDITIONS &amp; MEDICATIONS</text>
+    ${
+      condLines.length <= 1
+        ? `<text x="534" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(condLines[0] || 'No chronic conditions')}</text>`
+        : `<text x="534" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[0])}</text>
+           <text x="534" y="289" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[1])}</text>`
+    }
+    <text x="534" y="330" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="${medsDisplay.length > 32 ? 17 : 19}" font-weight="700">${escapeXml(medsDisplay)}</text>
 
     <!-- Highlighted Emergency Contact Strip -->
-    <rect x="48" y="366" width="915" height="74" rx="22" fill="url(#sigBackBar)" />
-    <text x="74" y="394" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1.2">PRIMARY EMERGENCY CONTACT</text>
-    <text x="74" y="423" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="21" font-weight="800">${primaryContact ? escapeXml(`${primaryContact.name || 'Emergency Contact'}${primaryContact.relation?.trim() && primaryContact.relation.trim() !== 'Emergency Contact' ? ` (${primaryContact.relation.trim()})` : ''} — ${primaryContact.phone || 'No phone'}`) : 'Not specified — update in Medical Profile'}</text>
-    ${secondaryContact?.phone ? `<text x="940" y="423" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="14" font-weight="700">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
+    <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#sigBackBar)" />
+    <text x="68" y="391" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1">PRIMARY EMERGENCY CONTACT</text>
+    <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(secondaryContact?.phone ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
+    ${secondaryContact?.phone ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
 
     <!-- Physician & Hospital -->
-    <text x="56" y="476" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" letter-spacing="1">PHYSICIAN / HOSPITAL / AMBULANCE</text>
-    <text x="56" y="504" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="16.5" font-weight="600">${escapeXml([patient.doctorName ? `Dr. ${patient.doctorName}` : '', patient.doctorPhone, patient.hospitalName, patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : ''].filter(Boolean).join('  ·  ') || 'Tap NFC or scan QR for live clinical & hospital details')}</text>
-    <text x="56" y="534" fill="#475569" font-family="DM Sans, sans-serif" font-size="13.5">${escapeXml((patient.medicalNotes || patient.address || '').slice(0, 92))}</text>
+    <text x="48" y="476" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">PHYSICIAN / HOSPITAL / AMBULANCE</text>
+    ${
+      clinicalLines.length <= 1
+        ? `<text x="48" y="508" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="${clinicalSummaryText.length > 62 ? 19.5 : 21.5}" font-weight="700">${escapeXml(clinicalLines[0] || clinicalSummaryText)}</text>`
+        : `<text x="48" y="506" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[0])}</text>
+           <text x="48" y="536" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[1])}</text>`
+    }
+    ${notesOrAddressText ? `<text x="48" y="538" fill="#334155" font-family="DM Sans, sans-serif" font-size="17.5" font-weight="600">${escapeXml(notesOrAddressText.slice(0, 80))}</text>` : ''}
 
     ${footer.footerVisible ? `
-    <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
-    <rect x="0" y="572" width="1011" height="4" fill="url(#sigBackStripe)" />
-    <text x="56" y="611" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600">${footerItems.join('   ·   ') || 'https://lifora.health'}</text>
-    <text x="955" y="611" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
+    <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
+    <rect x="0" y="564" width="1011" height="4" fill="url(#sigBackStripe)" />
+    <text x="46" y="610" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="19" font-weight="700">${backFooterLeft}</text>
+    <text x="965" y="610" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="17.5" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
     ` : ''}
 
     ${watermarkOverlay}
@@ -672,42 +774,42 @@ export async function generateCardBackSvg(params: {
   </defs>
   <g clip-path="url(#backClip)">
     <rect width="1011" height="638" fill="#FFFFFF" />
-    <rect x="0" y="0" width="1011" height="92" fill="#11126B" />
-    <rect x="0" y="88" width="1011" height="4" fill="url(#backStripe)" />
-    <text x="56" y="57" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="24" font-weight="700" letter-spacing="1">LIFORA EMERGENCY MEDICAL SUMMARY</text>
-    <text x="955" y="57" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">${escapeXml(patient.cardSerial)}</text>
+    <rect x="0" y="0" width="1011" height="86" fill="#11126B" />
+    <rect x="0" y="82" width="1011" height="4" fill="url(#backStripe)" />
+    <text x="48" y="54" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">LIFORA EMERGENCY MEDICAL SUMMARY</text>
+    <text x="963" y="54" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
 
     <!-- Medical Summary Grid -->
-    <text x="56" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">PATIENT</text>
-    <text x="56" y="174" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="24" font-weight="700">${escapeXml(patient.fullName)}</text>
-    <text x="56" y="198" fill="#475569" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="600">${escapeXml(buildBackDobLine(patient))}</text>
+    <text x="48" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">PATIENT</text>
+    <text x="48" y="164" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="27" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
+    <text x="48" y="194" fill="#334155" font-family="DM Sans, sans-serif" font-size="18" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
 
-    <text x="640" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">BLOOD GROUP</text>
-    <text x="640" y="178" fill="#DC2626" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700">${escapeXml(patient.bloodGroup)}</text>
+    <text x="630" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">BLOOD GROUP</text>
+    <text x="630" y="168" fill="#DC2626" font-family="JetBrains Mono, monospace" font-size="30" font-weight="800">${escapeXml(patient.bloodGroup)}</text>
 
-    <text x="820" y="144" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">ORGAN DONOR</text>
-    <text x="820" y="176" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="700">${patient.organDonor ? 'YES' : 'NO'}</text>
+    <text x="815" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">ORGAN DONOR</text>
+    <text x="815" y="166" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="24" font-weight="800">${patient.organDonor ? 'YES' : 'NO'}</text>
 
-    <line x1="56" y1="214" x2="955" y2="214" stroke="#9CAAF6" stroke-width="1.5" />
+    <line x1="48" y1="210" x2="963" y2="210" stroke="#9CAAF6" stroke-width="1.6" />
 
-    <text x="56" y="252" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">CRITICAL ALLERGIES</text>
-    <text x="56" y="282" fill="#050505" font-family="DM Sans, sans-serif" font-size="18" font-weight="600">${escapeXml((patient.allergies || 'None reported').slice(0, 75))}</text>
+    <text x="48" y="246" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">CRITICAL ALLERGIES</text>
+    <text x="48" y="280" fill="#050505" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="700">${escapeXml((patient.allergies || 'None reported').slice(0, 62))}</text>
 
-    <text x="56" y="335" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">CHRONIC CONDITIONS &amp; MEDICATIONS</text>
-    <text x="56" y="365" fill="#050505" font-family="DM Sans, sans-serif" font-size="17" font-weight="500">${escapeXml(((patient.conditions || 'None') + ' · ' + (patient.medications || 'None')).slice(0, 80))}</text>
+    <text x="48" y="328" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">CHRONIC CONDITIONS &amp; MEDICATIONS</text>
+    <text x="48" y="362" fill="#050505" font-family="DM Sans, sans-serif" font-size="20" font-weight="700">${escapeXml(((patient.conditions || 'None') + ' · ' + (patient.medications || 'None')).slice(0, 68))}</text>
 
-    <line x1="56" y1="398" x2="955" y2="398" stroke="#9CAAF6" stroke-width="1.5" />
+    <line x1="48" y1="388" x2="963" y2="388" stroke="#9CAAF6" stroke-width="1.6" />
 
-    <text x="56" y="438" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">EMERGENCY CONTACT</text>
-    <text x="56" y="468" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="700">${primaryContact ? escapeXml(`${primaryContact.name || 'Emergency Contact'}${primaryContact.relation?.trim() && primaryContact.relation.trim() !== 'Emergency Contact' ? ` (${primaryContact.relation.trim()})` : ''} — ${primaryContact.phone || 'No phone'}`) : 'Not specified'}</text>
+    <text x="48" y="424" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">EMERGENCY CONTACT</text>
+    <text x="48" y="458" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(primaryContact ? primaryContactText.slice(0, 56) : 'Not specified')}</text>
 
-    <text x="56" y="514" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">PHYSICIAN / HOSPITAL</text>
-    <text x="56" y="544" fill="#050505" font-family="DM Sans, sans-serif" font-size="17" font-weight="500">${escapeXml([patient.doctorName, patient.hospitalName, patient.ambulanceNumber].filter(Boolean).join(' · ') || 'Tap NFC or scan QR for live clinical contacts')}</text>
+    <text x="48" y="502" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">PHYSICIAN / HOSPITAL / AMBULANCE</text>
+    <text x="48" y="534" fill="#050505" font-family="DM Sans, sans-serif" font-size="20" font-weight="700">${escapeXml(clinicalSummaryText.slice(0, 74))}</text>
 
     ${footer.footerVisible ? `
-    <rect x="0" y="578" width="1011" height="60" fill="#EEF2FF" />
-    <text x="56" y="614" fill="#11126B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">${footerItems.join('   ·   ') || 'https://lifora.health'}</text>
-    <text x="955" y="614" text-anchor="end" fill="${escapeXml(accent)}" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
+    <rect x="0" y="568" width="1011" height="70" fill="#EEF2FF" />
+    <text x="48" y="611" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="700">${backFooterLeft}</text>
+    <text x="963" y="611" text-anchor="end" fill="${escapeXml(accent)}" font-family="Plus Jakarta Sans, sans-serif" font-size="17" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
     ` : ''}
 
     ${watermarkOverlay}

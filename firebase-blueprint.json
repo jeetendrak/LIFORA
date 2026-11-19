@@ -81,6 +81,8 @@
         "hospitalPhone": { "type": "string", "maxLength": 30 },
         "ambulanceNumber": { "type": "string", "maxLength": 30 },
         "address": { "type": "string", "maxLength": 300 },
+        "aadhaarNumber": { "type": "string", "maxLength": 20 },
+        "panNumber": { "type": "string", "maxLength": 20 },
         "publicVisible": { "type": "boolean" },
         "cardStatus": { "type": "string", "enum": ["pending_payment", "pending_production", "printed", "dispatched", "delivered", "active", "blocked", "replaced", "deactivated"] },
         "templateId": { "type": "string", "maxLength": 64 },
@@ -124,6 +126,8 @@
         "hospitalPhone": { "type": "string", "maxLength": 30 },
         "ambulanceNumber": { "type": "string", "maxLength": 30 },
         "address": { "type": "string", "maxLength": 300 },
+        "maskedAadhaar": { "type": "string", "maxLength": 24 },
+        "maskedPan": { "type": "string", "maxLength": 20 },
         "expiresAt": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { fetchPublicProfileBySerial } from '../lib/firestoreApi';
+import {
+  fetchPublicProfileBySerial,
+  maskAadhaarNumber,
+  maskPanNumber,
+} from '../lib/firestoreApi';
 import { useSettings } from '../context/SettingsContext';
 import { parseExpiryMs, type PublicProfileDoc, type SupportedLanguage } from '../types/lifora';
 
@@ -429,6 +433,33 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                 </div>
               </div>
             </div>
+
+            {(profile.maskedAadhaar || profile.maskedPan) && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-blue-700" />
+                  {t('governmentIds')}
+                </h2>
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {profile.maskedAadhaar && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-slate-500">{t('aadhaarCard')}</span>
+                      <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
+                        {maskAadhaarNumber(profile.maskedAadhaar)}
+                      </span>
+                    </div>
+                  )}
+                  {profile.maskedPan && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-slate-500">{t('panCard')}</span>
+                      <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
+                        {maskPanNumber(profile.maskedPan)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <hr className="border-t border-slate-300" />
             <footer className="pb-2 text-center text-xs sm:text-sm font-medium text-slate-600">

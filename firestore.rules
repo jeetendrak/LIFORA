@@ -156,6 +156,8 @@ service cloud.firestore {
         && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
         && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20))
+        && (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 20))
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
         && (!('visibilitySettings' in data) || data.visibilitySettings is map)
         && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
@@ -192,6 +194,8 @@ service cloud.firestore {
         && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
         && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('maskedAadhaar' in data) || (data.maskedAadhaar is string && data.maskedAadhaar.size() <= 24))
+        && (!('maskedPan' in data) || (data.maskedPan is string && data.maskedPan.size() <= 20))
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
         && data.updatedAt is timestamp;
     }
@@ -515,7 +519,7 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -535,8 +539,8 @@ service cloud.firestore {
               'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl',
               'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
               'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName',
-              'hospitalPhone', 'ambulanceNumber', 'address', 'publicVisible',
-              'visibilitySettings', 'templateId', 'userCardApproved',
+              'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber',
+              'publicVisible', 'visibilitySettings', 'templateId', 'userCardApproved',
               'userCardApprovedAt', 'userCardApprovedTemplateId', 'updatedAt'
             ])
           ) ||
@@ -567,7 +571,7 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'expiresAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'expiresAt', 'updatedAt'])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
