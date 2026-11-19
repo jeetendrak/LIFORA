@@ -359,8 +359,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Your browser blocked the Google Sign-In popup. Please allow popups for this site and try again.');
       } else if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname;
         setAuthError(
-          `This domain (${window.location.hostname}) is not listed under Authorized Domains in Firebase Authentication Settings.`
+          `This domain (${host}) is not listed under Authorized Domains in Firebase Authentication Settings for project "${firebaseConfig.projectId}". Open Firebase Console → Authentication → Settings → Authorized domains, click "Add domain", and enter: ${host}`
         );
       } else {
         setAuthError(err instanceof Error ? err.message : 'Sign-in failed');
