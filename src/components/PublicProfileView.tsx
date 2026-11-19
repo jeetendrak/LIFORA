@@ -420,6 +420,26 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                 </div>
               </div>
             </div>
+
+            <hr className="border-t border-slate-300" />
+            <footer className="pb-2 text-center text-xs sm:text-sm font-medium text-slate-600">
+              Need a LIFORA Card? Get yours at:{' '}
+              <a
+                href="https://lifora.health"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-[#11126B] hover:text-[#354BFF] underline underline-offset-2"
+              >
+                lifora.health
+              </a>
+              <span className="mx-2 text-slate-400">|</span>
+              <a
+                href="tel:+9118005436721"
+                className="font-semibold text-slate-800 hover:text-[#354BFF]"
+              >
+                ☎ +91 1800-543-6721
+              </a>
+            </footer>
           </div>
         ) : null}
       </main>

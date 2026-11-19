@@ -383,17 +383,22 @@ export async function generateCardFrontSvg(params: {
     </g>` : ''}
 
     <!-- Navy Bottom Footer Bar -->
-    ${footer.footerVisible ? `
-    <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
-    <polygon points="0,572 48,572 22,638 0,638" fill="#38BDF8" opacity="0.7" />
-    <polygon points="962,572 1011,572 1011,638 928,638" fill="#38BDF8" opacity="0.75" />
-    <g transform="translate(74, 594)" stroke="#56DFFF" stroke-width="1.8" fill="none">
-      <circle cx="11" cy="11" r="10" />
-      <ellipse cx="11" cy="11" rx="4.5" ry="10" />
-      <line x1="1" y1="11" x2="21" y2="11" />
+    ${footer.footerVisible ? (() => {
+      const displaySite = sigWebsite || 'lifora.health';
+      const footerPlainText = `Need a LIFORA Card? Get yours at: ${displaySite}${sigPhone ? `  |  ☎ ${sigPhone}` : ''}`;
+      const sigFooterFontSize = footerPlainText.length > 80 ? 18.5 : footerPlainText.length > 72 ? 20.5 : 22;
+      return `
+    <rect x="0" y="570" width="1011" height="68" fill="#0C236B" />
+    <polygon points="0,570 42,570 18,638 0,638" fill="#38BDF8" opacity="0.72" />
+    <polygon points="972,570 1011,570 1011,638 944,638" fill="#38BDF8" opacity="0.78" />
+    <g transform="translate(54, 591)" stroke="#56DFFF" stroke-width="2" fill="none">
+      <circle cx="13" cy="13" r="12" />
+      <ellipse cx="13" cy="13" rx="5.5" ry="12" />
+      <line x1="1" y1="13" x2="25" y2="13" />
     </g>
-    <text x="108" y="611" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="600" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${sigWebsite || 'lifora.health'}</tspan>${sigPhone ? `   |   ☎ ${sigPhone}` : ''}</text>
-    ` : ''}
+    <text x="92" y="612" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigFooterFontSize}" font-weight="700" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${displaySite}</tspan>${sigPhone ? `<tspan fill="#93C5FD" font-weight="700">&#160;&#160;|&#160;&#160;</tspan><tspan fill="#FFFFFF" font-weight="800">☎ ${sigPhone}</tspan>` : ''}</text>
+    `;
+    })() : ''}
 
     ${watermarkOverlay}
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
@@ -539,8 +544,8 @@ export async function generateCardFrontSvg(params: {
     ${footer.footerVisible ? `
     <rect x="0" y="574" width="1011" height="64" fill="#11126B" />
     <rect x="0" y="574" width="1011" height="4" fill="url(#cyanVioletGrad)" />
-    <text x="56" y="612" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="14" font-weight="500">${footerContactLine || 'https://lifora.health'}</text>
-    <text x="955" y="612" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">EMERGENCY MEDICAL PASS</text>
+    <text x="56" y="613" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="18" font-weight="700">${footerContactLine || 'https://lifora.health'}</text>
+    <text x="955" y="613" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800">EMERGENCY MEDICAL PASS</text>
     ` : ''}
 
     ${watermarkOverlay}
