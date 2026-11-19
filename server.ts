@@ -6,7 +6,6 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { importX509, jwtVerify } from 'jose';
 import QRCode from 'qrcode';
-import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
@@ -1436,6 +1435,7 @@ async function startServer() {
     process.env.NODE_ENV === 'production' ||
     (isCompiledServerJs && fs.existsSync(distIndex));
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
