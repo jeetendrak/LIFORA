@@ -7,6 +7,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
+import { LegalPolicyPage } from './components/LegalPolicyPage';
 import { PublicProfileView } from './components/PublicProfileView';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
 
@@ -154,6 +155,26 @@ function RouterOutlet() {
       window.history.replaceState({}, '', homeTarget);
     }
   }, [loading, firebaseUser, publicRoute.isPublicRoute, forcePublicSite, pathname, homeTarget]);
+
+  const rawRoutePath = hash.startsWith('#/') ? hash.slice(1) : pathname;
+  const cleanRoutePath = rawRoutePath.replace(/\/+$/, '').toLowerCase() || '/';
+
+  if (
+    cleanRoutePath === '/privacy-policy' ||
+    cleanRoutePath === '/policies/privacy-policy' ||
+    cleanRoutePath === '/privacy'
+  ) {
+    return <LegalPolicyPage policyType="privacy" onNavigate={navigate} />;
+  }
+
+  if (
+    cleanRoutePath === '/terms-of-service' ||
+    cleanRoutePath === '/policies/terms-of-service' ||
+    cleanRoutePath === '/terms' ||
+    cleanRoutePath === '/terms-and-conditions'
+  ) {
+    return <LegalPolicyPage policyType="terms" onNavigate={navigate} />;
+  }
 
   if (publicRoute.isPublicRoute) {
     return (

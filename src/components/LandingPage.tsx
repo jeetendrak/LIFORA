@@ -87,11 +87,25 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
             <a href="#products" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
               Health ID Cards
             </a>
-            <a href="#faq" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              FAQ
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/privacy-policy');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              Privacy Policy
             </a>
-            <a href="#legal" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Privacy
+            <a
+              href="/terms-of-service"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/terms-of-service');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              Terms of Service
             </a>
           </nav>
 
@@ -308,19 +322,79 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
       <footer id="legal" className="bg-slate-950 text-slate-300 py-10 px-6">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8 text-xs">
           <div>
-            <p className="text-sm font-bold text-white">{branding.brandName}</p>
+            <p className="text-sm font-bold text-white">{branding.brandName} · lifora-care.in</p>
             <p className="mt-2 text-slate-400">{branding.tagline}</p>
             <p className="mt-3 text-slate-400">
-              Support: {websiteContent.supportEmail} · {websiteContent.supportPhone}
+              Contact:{' '}
+              <a
+                href="mailto:contact@lifora-care.in"
+                className="text-slate-200 hover:text-white underline underline-offset-2"
+              >
+                contact@lifora-care.in
+              </a>{' '}
+              · {websiteContent.supportPhone}
             </p>
           </div>
           <div>
             <p className="font-semibold text-white">Terms of Service</p>
             <p className="mt-2 text-slate-400 leading-relaxed">{websiteContent.termsText}</p>
+            <a
+              href="/terms-of-service"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/terms-of-service');
+              }}
+              className="mt-3 inline-flex items-center gap-1 font-semibold text-blue-400 hover:text-blue-300 transition-colors"
+            >
+              Read Terms of Service
+              <ArrowRight className="w-3.5 h-3.5" />
+            </a>
           </div>
           <div>
-            <p className="font-semibold text-white">Privacy &amp; Security</p>
+            <p className="font-semibold text-white">Privacy Policy</p>
             <p className="mt-2 text-slate-400 leading-relaxed">{websiteContent.privacyText}</p>
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/privacy-policy');
+              }}
+              className="mt-3 inline-flex items-center gap-1 font-semibold text-blue-400 hover:text-blue-300 transition-colors"
+            >
+              Read Privacy Policy
+              <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+        <div className="max-w-7xl mx-auto mt-8 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
+          <span>© {new Date().getFullYear()} LIFORA (lifora-care.in). All rights reserved.</span>
+          <div className="flex flex-wrap items-center gap-5">
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/privacy-policy');
+              }}
+              className="hover:text-white transition-colors"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms-of-service"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/terms-of-service');
+              }}
+              className="hover:text-white transition-colors"
+            >
+              Terms of Service
+            </a>
+            <a
+              href="mailto:contact@lifora-care.in"
+              className="hover:text-white transition-colors"
+            >
+              contact@lifora-care.in
+            </a>
           </div>
         </div>
       </footer>
