@@ -23,7 +23,6 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { writeAuditLog, writeSecurityEvent } from '../lib/firestoreApi';
 import {
@@ -389,19 +388,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return r;
     } catch (err: any) {
       const code = err?.code || '';
+      console.warn('Google sign-in failed:', code || err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError(
-          `Google Sign-In popup was closed before completing login. If Google showed "Error 403: org_internal", update the OAuth Consent Screen in GCP project "${firebaseConfig.projectId}" from Internal to External and add your domain under Firebase Authorized Domains.`
+          'Google Sign-In was cancelled or could not be completed. Please try again, or sign in with your Username / Email ID and Password.'
         );
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('Your browser blocked the Google Sign-In popup. Please allow popups for this site and try again.');
-      } else if (code === 'auth/unauthorized-domain') {
-        const host = window.location.hostname;
         setAuthError(
-          `This domain (${host}) is not listed under Authorized Domains in Firebase Authentication Settings for project "${firebaseConfig.projectId}". Open Firebase Console → Authentication → Settings → Authorized domains, click "Add domain", and enter: ${host}`
+          'Your browser blocked the sign-in window. Please allow pop-ups for this site and try again, or use Username / Email ID and Password.'
         );
+      } else if (code === 'auth/unauthorized-domain' || code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Google Sign-In is currently unavailable here. Please sign in using your Username / Email ID and Password, or contact contact@lifora-care.in.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Network error while connecting to Google. Please check your connection and try again.');
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        setAuthError('An account with this email already exists. Please sign in using your Username / Email ID and Password.');
+      } else if (err instanceof Error && err.message.includes('disabled by an administrator')) {
+        setAuthError(err.message);
       } else {
-        setAuthError(err instanceof Error ? err.message : 'Sign-in failed');
+        setAuthError(
+          'Unable to complete Google Sign-In right now. Please try again or use your Username / Email ID and Password.'
+        );
       }
       return null;
     }
@@ -417,11 +426,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const formatPasswordAuthError = (err: any): string => {
     const code = err?.code || '';
+    console.warn('Password auth error:', code || err);
     if (code === 'auth/operation-not-allowed') {
-      return `Email/Password Sign-In is not enabled yet in Firebase Authentication for project "${firebaseConfig.projectId}". Open Firebase Console → Authentication → Sign-in method → Enable Email/Password.`;
+      return 'Email sign-in is temporarily unavailable. Please try Continue with Google or contact contact@lifora-care.in.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Invalid username/email or password. Please verify your credentials and try again.';
+      return 'Invalid username/email or password. Please check your details and try again.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Please enter a valid email address or username.';
+    }
+    if (code === 'auth/user-disabled') {
+      return 'This account has been disabled. Please contact contact@lifora-care.in for assistance.';
     }
     if (code === 'auth/too-many-requests') {
       return 'Too many failed login attempts. Please wait a few minutes and try again.';
@@ -432,7 +448,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (code === 'auth/weak-password') {
       return 'Password must be at least 6 characters long.';
     }
-    return err instanceof Error ? err.message : 'Authentication failed';
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while signing in. Please check your internet connection and try again.';
+    }
+    if (err instanceof Error && err.message.includes('disabled by an administrator')) {
+      return err.message;
+    }
+    return 'Unable to sign in right now. Please verify your details and try again.';
   };
 
   const signInWithPassword = async (
@@ -530,14 +552,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const sendResetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email);
-    await writeAuditLog({
-      actorRole: effectiveRole,
-      action: 'PASSWORD_RESET_EMAIL_SENT',
-      category: 'userManagement',
-      resourceId: email,
-      reason: 'Secure Firebase password reset workflow triggered',
-    });
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      await writeAuditLog({
+        actorRole: effectiveRole,
+        action: 'PASSWORD_RESET_EMAIL_SENT',
+        category: 'userManagement',
+        resourceId: email,
+        reason: 'Secure Firebase password reset workflow triggered',
+      });
+    } catch (err: any) {
+      throw new Error(formatPasswordAuthError(err));
+    }
   };
 
   const getIdToken = async () => {

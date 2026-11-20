@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, LogIn, Mail, ShieldCheck, UserPlus, X } from 'lucide-react';
+import { Lock, LogIn, Mail, UserPlus, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { UserRole } from '../types/lifora';
 
@@ -260,9 +260,26 @@ export function AuthPanel({ onSuccess, onClose, isModal = false }: AuthPanelProp
         type="button"
         disabled={submitting}
         onClick={handleGoogle}
-        className="w-full py-2.5 px-4 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center justify-center gap-2 disabled:opacity-60"
+        className="w-full py-2.5 px-4 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center justify-center gap-2.5 disabled:opacity-60"
       >
-        <ShieldCheck className="w-4 h-4 text-blue-700" />
+        <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="#4285F4"
+            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+          />
+          <path
+            fill="#34A853"
+            d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.04 21.14 7.23 24 12 24Z"
+          />
+          <path
+            fill="#FBBC05"
+            d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.03C.37 7.56 0 9.04 0 11.7s.37 4.14 1.03 5.45l4-3.14Z"
+          />
+          <path
+            fill="#EA4335"
+            d="M12 4.85c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.23 0 3.04 2.86 1.03 6.85l4 3.14C6.01 7.04 8.76 4.85 12 4.85Z"
+          />
+        </svg>
         Continue with Google
       </button>
     </div>
