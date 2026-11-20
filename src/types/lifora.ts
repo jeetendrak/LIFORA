@@ -112,6 +112,7 @@ export const SUPER_ADMIN_PERMISSIONS: PermissionMap = {
 export interface UserProfile {
   uid: string;
   email: string;
+  username?: string;
   displayName: string;
   phone?: string;
   role: UserRole;
@@ -120,6 +121,7 @@ export interface UserProfile {
   trialEndsAt?: string;
   mfaEnabled?: boolean;
   preferredLanguage?: string;
+  isTestUser?: boolean;
   lastLoginAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -167,10 +169,57 @@ export type CardStatus =
   | 'replaced'
   | 'deactivated';
 
+export interface IdentityDocMeta {
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  storagePath: string;
+  downloadUrl?: string;
+  storageBackend: 'firebase_storage' | 'server_vault';
+  uploadedAt: string;
+}
+
+export interface HealthInsurancePolicy {
+  id: string;
+  insuranceCompany: string;
+  memberId?: string;
+  policyNumber: string;
+  expiryDate: string;
+  agentContactNumber?: string;
+  renewalReminderEnabled?: boolean;
+  reminderDaysBefore?: number;
+  showOnPublicProfile?: boolean;
+}
+
+export interface PublicVaultFolderSummary {
+  id: string;
+  name: string;
+  category: MedicalFolderCategory;
+}
+
+export interface PublicVaultFileSummary {
+  id: string;
+  folderId: string;
+  fileName: string;
+  mimeType: string;
+  category: MedicalFileCategory;
+  recordDate?: string;
+}
+
+export interface PublicIdentityDocSummary {
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  downloadUrl?: string;
+  storageBackend: 'firebase_storage' | 'server_vault';
+}
+
 export interface PatientVisibilitySettings {
   showPhoto: boolean;
   showDateOfBirth: boolean;
   showGender: boolean;
+  showBloodGroup: boolean;
   showAddress: boolean;
   showAllergies: boolean;
   showConditions: boolean;
@@ -182,7 +231,10 @@ export interface PatientVisibilitySettings {
   showHospital: boolean;
   showAmbulance: boolean;
   showAadhaar: boolean;
+  showAadhaarDoc: boolean;
   showPan: boolean;
+  showPanDoc: boolean;
+  showHealthInsurance: boolean;
 }
 
 export type ForcedFieldPolicy = 'auto' | 'force_on' | 'force_off';
@@ -193,6 +245,7 @@ export const DEFAULT_VISIBILITY_SETTINGS: PatientVisibilitySettings = {
   showPhoto: true,
   showDateOfBirth: true,
   showGender: true,
+  showBloodGroup: true,
   showAddress: true,
   showAllergies: true,
   showConditions: true,
@@ -204,13 +257,17 @@ export const DEFAULT_VISIBILITY_SETTINGS: PatientVisibilitySettings = {
   showHospital: true,
   showAmbulance: true,
   showAadhaar: false,
+  showAadhaarDoc: false,
   showPan: false,
+  showPanDoc: false,
+  showHealthInsurance: true,
 };
 
 export const DEFAULT_FORCED_VISIBILITY: AdminForcedVisibility = {
   showPhoto: 'auto',
   showDateOfBirth: 'auto',
   showGender: 'auto',
+  showBloodGroup: 'auto',
   showAddress: 'auto',
   showAllergies: 'auto',
   showConditions: 'auto',
@@ -222,13 +279,17 @@ export const DEFAULT_FORCED_VISIBILITY: AdminForcedVisibility = {
   showHospital: 'auto',
   showAmbulance: 'auto',
   showAadhaar: 'auto',
+  showAadhaarDoc: 'auto',
   showPan: 'auto',
+  showPanDoc: 'auto',
+  showHealthInsurance: 'auto',
 };
 
 export const VISIBILITY_FIELD_LABELS: Record<keyof PatientVisibilitySettings, string> = {
   showPhoto: 'Photo',
   showDateOfBirth: 'Date Of Birth',
   showGender: 'Gender',
+  showBloodGroup: 'Blood Group',
   showAddress: 'Address',
   showAllergies: 'Allergies',
   showConditions: 'Medical Conditions',
@@ -239,8 +300,11 @@ export const VISIBILITY_FIELD_LABELS: Record<keyof PatientVisibilitySettings, st
   showDoctor: 'Primary Doctor',
   showHospital: 'Preferred Hospital',
   showAmbulance: 'Ambulance Service',
-  showAadhaar: 'Aadhaar Card (Last 4 Digits)',
-  showPan: 'PAN Card (Last 5 Digits)',
+  showAadhaar: 'Aadhaar Number (Last 4 Digits)',
+  showAadhaarDoc: 'Uploaded Aadhaar Card Image',
+  showPan: 'PAN Number (Last 5 Digits)',
+  showPanDoc: 'Uploaded PAN Card Image',
+  showHealthInsurance: 'Health / Medical Insurance Policies',
 };
 
 export interface PatientProfile {
@@ -267,6 +331,12 @@ export interface PatientProfile {
   address?: string;
   aadhaarNumber?: string;
   panNumber?: string;
+  aadhaarDoc?: IdentityDocMeta | null;
+  panDoc?: IdentityDocMeta | null;
+  hasHealthInsurance?: boolean;
+  healthInsurances?: HealthInsurancePolicy[];
+  publicVaultEnabled?: boolean;
+  publicVaultFolderIds?: string[];
   publicVisible: boolean;
   cardStatus: CardStatus;
   templateId?: string;
@@ -274,6 +344,9 @@ export interface PatientProfile {
   adminForcedVisibility?: AdminForcedVisibility;
   planType?: 'paid' | 'trial' | 'complimentary';
   planExpiresAt?: string;
+  approvalRequested?: boolean;
+  approvalRequestedAt?: string;
+  adminApprovedActive?: boolean;
   userCardApproved?: boolean;
   userCardApprovedAt?: string;
   userCardApprovedTemplateId?: string;
@@ -307,8 +380,29 @@ export interface PublicProfileDoc {
   address?: string;
   maskedAadhaar?: string;
   maskedPan?: string;
+  publicAadhaarDoc?: PublicIdentityDocSummary | null;
+  publicPanDoc?: PublicIdentityDocSummary | null;
+  healthInsurances?: HealthInsurancePolicy[];
+  publicVaultEnabled?: boolean;
+  publicVaultFolders?: PublicVaultFolderSummary[];
+  publicVaultFiles?: PublicVaultFileSummary[];
   expiresAt?: string;
   updatedAt?: unknown;
+}
+
+export const PAID_ORDER_STATUSES = ['approved', 'completed', 'done', 'verified'] as const;
+
+export type OrderStatus =
+  | 'pending'
+  | 'approved'
+  | 'completed'
+  | 'done'
+  | 'verified'
+  | 'rejected'
+  | 'refunded';
+
+export function isPaidOrderStatus(status?: string | null): boolean {
+  return status === 'approved' || status === 'completed' || status === 'done' || status === 'verified';
 }
 
 export interface OrderRecord {
@@ -333,7 +427,7 @@ export interface OrderRecord {
   upiId?: string;
   upiRequestStatus?: 'requested' | 'verified' | 'expired';
   transactionRef?: string;
-  status: 'pending' | 'approved' | 'rejected' | 'refunded';
+  status: OrderStatus;
   reviewedBy?: string;
   reviewReason?: string;
   createdAt?: unknown;
@@ -363,6 +457,7 @@ export interface ProductItem {
   price: number;
   currency: string;
   cardType: 'nfc_qr_pvc' | 'metal_nfc' | 'family_pack' | 'digital_pass';
+  fulfillmentType?: 'self_print' | 'dispatched';
   features?: string[];
   active: boolean;
   updatedAt?: unknown;
@@ -377,6 +472,7 @@ export interface CardTemplate {
   showCaduceus?: boolean;
   showHexPattern?: boolean;
   showPlusPattern?: boolean;
+  enabled?: boolean;
   isDefault: boolean;
   updatedAt?: unknown;
 }
@@ -385,6 +481,7 @@ export interface CardFooterConfig {
   websiteUrl: string;
   contactNumber: string;
   promoMessage: string;
+  publicProfileFooterText?: string;
   footerVisible: boolean;
   websiteVisible: boolean;
   contactVisible: boolean;
@@ -412,14 +509,53 @@ export interface BrandingConfig {
   accentColor: string;
 }
 
+export interface MandatoryFieldFlags {
+  fullName: boolean;
+  dateOfBirth: boolean;
+  gender: boolean;
+  bloodGroup: boolean;
+  photoUrl: boolean;
+  allergies: boolean;
+  conditions: boolean;
+  medications: boolean;
+  medicalNotes: boolean;
+  organDonor: boolean;
+  emergencyContacts: boolean;
+  doctorDetails: boolean;
+  hospitalDetails: boolean;
+  ambulanceNumber: boolean;
+  address: boolean;
+  aadhaarNumber: boolean;
+  panNumber: boolean;
+  healthInsurance: boolean;
+}
+
+export const FORM_MANDATORY_FIELD_LABELS: {
+  key: keyof MandatoryFieldFlags;
+  label: string;
+}[] = [
+  { key: 'fullName', label: 'Patient Full Name' },
+  { key: 'bloodGroup', label: 'Blood Group' },
+  { key: 'dateOfBirth', label: 'Date of Birth' },
+  { key: 'gender', label: 'Gender' },
+  { key: 'photoUrl', label: 'Patient Photo' },
+  { key: 'allergies', label: 'Allergies' },
+  { key: 'conditions', label: 'Medical Conditions' },
+  { key: 'medications', label: 'Current Medications' },
+  { key: 'medicalNotes', label: 'Clinical / Medical Notes' },
+  { key: 'organDonor', label: 'Organ Donor Status' },
+  { key: 'emergencyContacts', label: 'Emergency Contacts (Name & Phone)' },
+  { key: 'doctorDetails', label: 'Primary Doctor Details' },
+  { key: 'hospitalDetails', label: 'Preferred Hospital Details' },
+  { key: 'ambulanceNumber', label: 'Preferred Ambulance Helpline' },
+  { key: 'address', label: 'Residential / Dispatch Address' },
+  { key: 'aadhaarNumber', label: 'Aadhaar Number / Card' },
+  { key: 'panNumber', label: 'PAN Number / Card' },
+  { key: 'healthInsurance', label: 'Health / Medical Insurance Details' },
+];
+
 export interface FormPoliciesConfig {
-  mandatoryFields: {
-    dateOfBirth: boolean;
-    allergies: boolean;
-    emergencyContacts: boolean;
-    doctorDetails: boolean;
-    hospitalDetails: boolean;
-  };
+  mandatoryFields: MandatoryFieldFlags;
   publicMandatoryFields: {
     bloodGroup: boolean;
     allergies: boolean;
@@ -513,6 +649,7 @@ export type MedicalFolderCategory =
   | 'xrays'
   | 'discharge_summaries'
   | 'vaccinations'
+  | 'health_insurance'
   | 'general';
 
 export type MedicalFileCategory =
@@ -521,6 +658,7 @@ export type MedicalFileCategory =
   | 'lab_test'
   | 'xray'
   | 'vaccination'
+  | 'health_insurance'
   | 'other';
 
 export const MEDICAL_FOLDER_CATEGORIES: { value: MedicalFolderCategory; label: string }[] = [
@@ -529,6 +667,7 @@ export const MEDICAL_FOLDER_CATEGORIES: { value: MedicalFolderCategory; label: s
   { value: 'xrays', label: 'X-Rays, CT & MRI Scans' },
   { value: 'discharge_summaries', label: 'Hospital Records & Discharge' },
   { value: 'vaccinations', label: 'Vaccination Certificates' },
+  { value: 'health_insurance', label: 'Health Insurance' },
   { value: 'general', label: 'General Medical History' },
 ];
 
@@ -538,6 +677,7 @@ export const MEDICAL_FILE_CATEGORIES: { value: MedicalFileCategory; label: strin
   { value: 'lab_test', label: 'Lab Test / Report' },
   { value: 'xray', label: 'X-Ray / Imaging' },
   { value: 'vaccination', label: 'Vaccination' },
+  { value: 'health_insurance', label: 'Health Insurance Policy' },
   { value: 'other', label: 'Other Document' },
 ];
 
@@ -571,11 +711,12 @@ export interface MedicalFile {
 
 export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
   websiteUrl: 'https://lifora-care.in',
-  contactNumber: '+91 84850 88836',
+  contactNumber: '',
   promoMessage: 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD',
+  publicProfileFooterText: 'Need a LIFORA Card? Get yours at:',
   footerVisible: true,
   websiteVisible: true,
-  contactVisible: true,
+  contactVisible: false,
   showNfcIcon: true,
   showTapOrScanText: true,
 };
@@ -591,8 +732,8 @@ export const DEFAULT_BRANDING: BrandingConfig = {
 export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
   heroTitle: 'Instant emergency medical identity, one tap away.',
   heroSubtitle: 'LIFORA equips patients with encrypted NFC and QR Health ID cards so paramedics, doctors, and hospitals can access critical medical records in seconds.',
-  supportEmail: 'support@lifora-care.in',
-  supportPhone: '+91 84850 88836',
+  supportEmail: 'contact@lifora-care.in',
+  supportPhone: '',
   faqs: [
     { q: 'How do first responders open a LIFORA Health ID?', a: 'Any smartphone can tap the NFC card or scan the printed QR code to view authorized emergency medical details immediately without installing an app.' },
     { q: 'Who can edit my medical information?', a: 'Only the verified account owner and authorized LIFORA patient support administrators can update medical records.' },
@@ -606,11 +747,24 @@ export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
 
 export const DEFAULT_FORM_POLICIES: FormPoliciesConfig = {
   mandatoryFields: {
+    fullName: true,
     dateOfBirth: true,
+    gender: false,
+    bloodGroup: true,
+    photoUrl: false,
     allergies: true,
+    conditions: false,
+    medications: false,
+    medicalNotes: false,
+    organDonor: false,
     emergencyContacts: true,
     doctorDetails: false,
     hospitalDetails: false,
+    ambulanceNumber: false,
+    address: false,
+    aadhaarNumber: false,
+    panNumber: false,
+    healthInsurance: false,
   },
   publicMandatoryFields: {
     bloodGroup: true,
@@ -653,37 +807,52 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     price: 0,
     currency: 'INR',
     cardType: 'digital_pass',
+    fulfillmentType: 'self_print',
     features: ['3-Day Full Public Profile', 'QR Card Preview', 'Auto-Expires After 3 Days'],
     active: true,
   },
   {
-    id: 'prod_nfc_pvc',
-    name: 'LIFORA Smart Health ID (PVC + NFC + QR)',
-    description: 'Waterproof CR80 medical card with dual NFC chip and high-contrast production QR code.',
+    id: 'prod_self_print_499',
+    name: 'LIFORA Self-Print Health ID (Print At Your Own)',
+    description: 'Download high-resolution CR80 card artwork & print at home or any local print shop. Instant public profile & vault activation.',
     price: 499,
     currency: 'INR',
+    cardType: 'digital_pass',
+    fulfillmentType: 'self_print',
+    features: ['Self-Print CR80 PDF & PNG', 'Active Public Emergency QR Link', 'Unlimited Profile Updates'],
+    active: true,
+  },
+  {
+    id: 'prod_nfc_pvc',
+    name: 'LIFORA Smart Health ID (Printed & Dispatched PVC + NFC + QR)',
+    description: 'Waterproof CR80 medical card with dual NFC chip and high-contrast QR code, professionally printed & dispatched to your registered address.',
+    price: 799,
+    currency: 'INR',
     cardType: 'nfc_qr_pvc',
-    features: ['Dual NFC + QR Access', 'Multilingual Emergency Page', 'Free Profile Updates'],
+    fulfillmentType: 'dispatched',
+    features: ['Dual NFC + QR Access', 'Printed & Dispatched to Registered Address', 'Free Profile Updates'],
     active: true,
   },
   {
     id: 'prod_metal_nfc',
-    name: 'LIFORA Executive Metal Health ID',
-    description: 'Laser-etched brushed steel NFC & QR medical credential built for extreme durability.',
+    name: 'LIFORA Executive Metal Health ID (Printed & Dispatched)',
+    description: 'Laser-etched brushed steel NFC & QR medical credential built for extreme durability and dispatched to your registered address.',
     price: 1299,
     currency: 'INR',
     cardType: 'metal_nfc',
-    features: ['Anodized Steel Core', 'Priority Production Dispatch', '24/7 Credential Revocation'],
+    fulfillmentType: 'dispatched',
+    features: ['Anodized Steel Core', 'Priority Printing & Dispatch', '24/7 Credential Revocation'],
     active: true,
   },
   {
     id: 'prod_family_pack',
-    name: 'LIFORA Family Care Pack (4 Cards)',
-    description: 'Four linked smart Health ID cards for parents, children, and senior dependents.',
+    name: 'LIFORA Family Care Pack (4 Printed & Dispatched Cards)',
+    description: 'Four linked smart Health ID cards for parents, children, and senior dependents, printed and dispatched to your registered address.',
     price: 1699,
     currency: 'INR',
     cardType: 'family_pack',
-    features: ['4 Independent Patient Profiles', 'Shared Account Dashboard', 'Priority Support'],
+    fulfillmentType: 'dispatched',
+    features: ['4 Independent Patient Profiles', 'Printed & Dispatched to Registered Address', 'Priority Support'],
     active: true,
   },
 ];
@@ -748,7 +917,7 @@ export function getEffectivePlanExpiry(
 ): string | null {
   if (!patient) return null;
   const approvedPaid = ordersForPatient.some(
-    (o) => o.status === 'approved' && !isTrialProductOrOrder(o.productName, o.productId, o.paymentMethod)
+    (o) => isPaidOrderStatus(o.status) && !isTrialProductOrOrder(o.productName, o.productId, o.paymentMethod)
   );
   if (patient.planType === 'paid' || patient.planType === 'complimentary' || approvedPaid) {
     return null;
@@ -781,13 +950,13 @@ export function isPatientPlanActive(
   if (patient.cardStatus === 'blocked' || patient.cardStatus === 'deactivated' || patient.cardStatus === 'replaced') {
     return false;
   }
-  if (userProfile?.accessType === 'complimentary') {
+  if (userProfile?.accessType === 'complimentary' || patient.adminApprovedActive) {
     return true;
   }
   if (isPatientTrialExpired(patient, ordersForPatient, userProfile)) {
     return false;
   }
-  if (ordersForPatient.some((o) => o.status === 'approved')) {
+  if (ordersForPatient.some((o) => isPaidOrderStatus(o.status))) {
     return true;
   }
   if (patient.cardStatus !== 'pending_payment') {
@@ -822,6 +991,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showCaduceus: true,
     showHexPattern: true,
     showPlusPattern: true,
+    enabled: true,
     isDefault: true,
   },
   {
@@ -833,6 +1003,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showCaduceus: true,
     showHexPattern: true,
     showPlusPattern: true,
+    enabled: true,
     isDefault: false,
   },
   {
@@ -844,6 +1015,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showCaduceus: true,
     showHexPattern: false,
     showPlusPattern: true,
+    enabled: true,
     isDefault: false,
   },
   {
@@ -855,6 +1027,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showCaduceus: true,
     showHexPattern: true,
     showPlusPattern: true,
+    enabled: true,
     isDefault: false,
   },
   {
@@ -866,6 +1039,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showCaduceus: true,
     showHexPattern: true,
     showPlusPattern: false,
+    enabled: true,
     isDefault: false,
   },
 ];
@@ -896,6 +1070,14 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     governmentIds: 'Government IDs',
     aadhaarCard: 'Aadhaar Card',
     panCard: 'PAN Card',
+    healthInsurance: 'Health / Medical Insurance',
+    sharedDocuments: 'Shared Medical Vault Documents',
+    insuranceCompany: 'Insurance Company',
+    memberId: 'Customer / Member ID',
+    policyNumber: 'Policy Number',
+    expiryDate: 'Expiry Date',
+    agentContact: 'Agent Contact',
+    openDocument: 'View Document',
   },
   hi: {
     emergencyRecord: 'आपातकालीन चिकित्सा रिकॉर्ड',
@@ -920,6 +1102,14 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     governmentIds: 'सरकारी पहचान पत्र',
     aadhaarCard: 'आधार कार्ड',
     panCard: 'पैन कार्ड',
+    healthInsurance: 'स्वास्थ्य / चिकित्सा बीमा',
+    sharedDocuments: 'साझा मेडिकल वॉल्ट दस्तावेज़',
+    insuranceCompany: 'बीमा कंपनी',
+    memberId: 'ग्राहक / सदस्य आईडी',
+    policyNumber: 'पॉलिसी नंबर',
+    expiryDate: 'समाप्ति तिथि',
+    agentContact: 'एजेंट संपर्क',
+    openDocument: 'दस्तावेज़ देखें',
   },
   mr: {
     emergencyRecord: 'आपत्कालीन वैद्यकीय नोंद',
@@ -944,6 +1134,14 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     governmentIds: 'शासकीय ओळखपत्रे',
     aadhaarCard: 'आधार कार्ड',
     panCard: 'पॅन कार्ड',
+    healthInsurance: 'आरोग्य / वैद्यकीय विमा',
+    sharedDocuments: 'सामायिक वैद्यकीय कागदपत्रे',
+    insuranceCompany: 'विमा कंपनी',
+    memberId: 'ग्राहक / सदस्य आयडी',
+    policyNumber: 'पॉलिसी क्रमांक',
+    expiryDate: 'मुदत समाप्ती तारीख',
+    agentContact: 'एजंट संपर्क',
+    openDocument: 'दस्तऐवज पहा',
   },
   es: {
     emergencyRecord: 'Registro Médico de Emergencia',
@@ -968,6 +1166,14 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     governmentIds: 'Documentos Oficiales',
     aadhaarCard: 'Tarjeta Aadhaar',
     panCard: 'Tarjeta PAN',
+    healthInsurance: 'Seguro Médico',
+    sharedDocuments: 'Documentos Médicos Compartidos',
+    insuranceCompany: 'Aseguradora',
+    memberId: 'ID de Miembro',
+    policyNumber: 'Número de Póliza',
+    expiryDate: 'Fecha de Vencimiento',
+    agentContact: 'Contacto del Agente',
+    openDocument: 'Ver Documento',
   },
   ar: {
     emergencyRecord: 'السجل الطبي الطارئ',
@@ -992,5 +1198,13 @@ export const DEFAULT_TRANSLATIONS: Record<SupportedLanguage, Record<string, stri
     governmentIds: 'الهويات الحكومية',
     aadhaarCard: 'بطاقة أدهار',
     panCard: 'بطاقة بان',
+    healthInsurance: 'التأمين الصحي / الطبي',
+    sharedDocuments: 'المستندات الطبية المشتركة',
+    insuranceCompany: 'شركة التأمين',
+    memberId: 'رقم العضوية',
+    policyNumber: 'رقم البوليصة',
+    expiryDate: 'تاريخ الانتهاء',
+    agentContact: 'جهة اتصال الوكيل',
+    openDocument: 'عرض المستند',
   },
 };

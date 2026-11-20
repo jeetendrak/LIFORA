@@ -639,9 +639,15 @@ export async function generateCardBackSvg(params: {
       } — ${primaryContact.phone || 'No phone'}`
     : 'Not specified — update in Medical Profile';
 
+  const normalizedDoctorLabel = patient.doctorName?.trim()
+    ? /^dr\.?\s/i.test(patient.doctorName.trim())
+      ? patient.doctorName.trim()
+      : `Dr. ${patient.doctorName.trim()}`
+    : '';
+
   const clinicalSummaryText =
     [
-      patient.doctorName ? `Dr. ${patient.doctorName}` : '',
+      normalizedDoctorLabel,
       patient.doctorPhone,
       patient.hospitalName,
       patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',

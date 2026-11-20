@@ -20,11 +20,18 @@
   }
 }
 
+.lifora-unpaid-protected {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
 @media print {
   @page {
     margin: 8mm;
   }
-  .no-print {
+  .no-print,
+  .lifora-unpaid-protected {
     display: none !important;
   }
   .print-only-sheet {

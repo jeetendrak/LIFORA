@@ -14,7 +14,7 @@ import {
 import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { multiFactor } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType, testConnection } from '../lib/firebase';
-import { makeId, saveSystemSetting, writeAuditLog } from '../lib/firestoreApi';
+import { makeId, saveOperationalSetting, saveSystemSetting, writeAuditLog } from '../lib/firestoreApi';
 import { triggerFileDownload } from '../lib/cardGenerator';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
@@ -22,9 +22,11 @@ import {
   isBootstrapSuperAdminEmail,
   CUSTOMER_PERMISSIONS,
   DEFAULT_ADMIN_PERMISSIONS,
+  FORM_MANDATORY_FIELD_LABELS,
   PERMISSION_METADATA,
   SUPER_ADMIN_PERMISSIONS,
   type AdminInvite,
+  type FormPoliciesConfig,
   type GlobalSystemConfig,
   type PermissionKey,
   type PermissionMap,
@@ -54,11 +56,12 @@ const SUPER_ADMIN_TABS: ExtraTabItem[] = [
 
 export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAdminPanelProps) {
   const { firebaseUser, role, getIdToken, sendResetPassword, mfaEnrolledCount } = useAuth();
-  const { globalConfig } = useSettings();
+  const { globalConfig, formPolicies } = useSettings();
   const [roleAssignments, setRoleAssignments] = useState<RoleAssignment[]>([]);
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEventEntry[]>([]);
   const [globalDraft, setGlobalDraft] = useState<GlobalSystemConfig>(globalConfig);
+  const [formPolicyDraft, setFormPolicyDraft] = useState<FormPoliciesConfig>(formPolicies);
   const [selectedAdminUid, setSelectedAdminUid] = useState<string>('');
   const [healthStatus, setHealthStatus] = useState<{ firestore: boolean; backend: string }>({
     firestore: true,
@@ -85,6 +88,10 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   useEffect(() => {
     setGlobalDraft(globalConfig);
   }, [globalConfig]);
+
+  useEffect(() => {
+    setFormPolicyDraft(formPolicies);
+  }, [formPolicies]);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -632,112 +639,302 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
         )}
 
         {(tabId === 'global-settings' || tabId === 'maintenance-mode') && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await saveSystemSetting('global', globalDraft, role);
-              flash('Global system configuration saved.');
-            }}
-            className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-3xl"
-          >
-            <h2 className="text-sm font-bold text-slate-900">
-              {tabId === 'maintenance-mode' ? 'Application Maintenance Mode' : 'Global System Configuration'}
-            </h2>
+          <div className="space-y-6 max-w-4xl">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await saveSystemSetting('global', globalDraft, role);
+                flash('Global system configuration saved.');
+              }}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+            >
+              <h2 className="text-sm font-bold text-slate-900">
+                {tabId === 'maintenance-mode' ? 'Application Maintenance Mode' : 'Global System Configuration'}
+              </h2>
 
-            <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
-              <input
-                type="checkbox"
-                checked={globalDraft.maintenanceMode}
-                onChange={(e) => setGlobalDraft({ ...globalDraft, maintenanceMode: e.target.checked })}
-              />
-              Enable Application Maintenance Mode Banner
-            </label>
+              <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={globalDraft.maintenanceMode}
+                  onChange={(e) => setGlobalDraft({ ...globalDraft, maintenanceMode: e.target.checked })}
+                />
+                Enable Application Maintenance Mode Banner
+              </label>
 
-            <div className="text-xs">
-              <label className="block font-medium text-slate-700 mb-1">Maintenance Notice Message</label>
-              <input
-                type="text"
-                value={globalDraft.maintenanceMessage}
-                onChange={(e) => setGlobalDraft({ ...globalDraft, maintenanceMessage: e.target.value })}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2"
-              />
-            </div>
+              <div className="text-xs">
+                <label className="block font-medium text-slate-700 mb-1">Maintenance Notice Message</label>
+                <input
+                  type="text"
+                  value={globalDraft.maintenanceMessage}
+                  onChange={(e) => setGlobalDraft({ ...globalDraft, maintenanceMessage: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                />
+              </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.allowNewRegistrations}
-                  onChange={(e) => setGlobalDraft({ ...globalDraft, allowNewRegistrations: e.target.checked })}
-                />
-                Allow New Customer Registrations
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.offlinePaymentsEnabled}
-                  onChange={(e) => setGlobalDraft({ ...globalDraft, offlinePaymentsEnabled: e.target.checked })}
-                />
-                Enable UPI ID / Direct Payment Verification
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.enabledModules.nfcTap}
-                  onChange={(e) =>
-                    setGlobalDraft({
-                      ...globalDraft,
-                      enabledModules: { ...globalDraft.enabledModules, nfcTap: e.target.checked },
-                    })
-                  }
-                />
-                Module: NFC Tap Profiles
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.enabledModules.multilingualPublic}
-                  onChange={(e) =>
-                    setGlobalDraft({
-                      ...globalDraft,
-                      enabledModules: { ...globalDraft.enabledModules, multilingualPublic: e.target.checked },
-                    })
-                  }
-                />
-                Module: Multilingual Public View
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.enabledModules.cardProductionStudio}
-                  onChange={(e) =>
-                    setGlobalDraft({
-                      ...globalDraft,
-                      enabledModules: { ...globalDraft.enabledModules, cardProductionStudio: e.target.checked },
-                    })
-                  }
-                />
-                Module: Card Production Studio
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={globalDraft.enabledModules.replacementRequests}
-                  onChange={(e) =>
-                    setGlobalDraft({
-                      ...globalDraft,
-                      enabledModules: { ...globalDraft.enabledModules, replacementRequests: e.target.checked },
-                    })
-                  }
-                />
-                Module: Replacement Card Requests
-              </label>
-            </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.allowNewRegistrations}
+                    onChange={(e) => setGlobalDraft({ ...globalDraft, allowNewRegistrations: e.target.checked })}
+                  />
+                  Allow New Customer Registrations
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.offlinePaymentsEnabled}
+                    onChange={(e) => setGlobalDraft({ ...globalDraft, offlinePaymentsEnabled: e.target.checked })}
+                  />
+                  Enable UPI ID / Direct Payment Verification
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.enabledModules.nfcTap}
+                    onChange={(e) =>
+                      setGlobalDraft({
+                        ...globalDraft,
+                        enabledModules: { ...globalDraft.enabledModules, nfcTap: e.target.checked },
+                      })
+                    }
+                  />
+                  Module: NFC Tap Profiles
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.enabledModules.multilingualPublic}
+                    onChange={(e) =>
+                      setGlobalDraft({
+                        ...globalDraft,
+                        enabledModules: { ...globalDraft.enabledModules, multilingualPublic: e.target.checked },
+                      })
+                    }
+                  />
+                  Module: Multilingual Public View
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.enabledModules.cardProductionStudio}
+                    onChange={(e) =>
+                      setGlobalDraft({
+                        ...globalDraft,
+                        enabledModules: { ...globalDraft.enabledModules, cardProductionStudio: e.target.checked },
+                      })
+                    }
+                  />
+                  Module: Card Production Studio
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={globalDraft.enabledModules.replacementRequests}
+                    onChange={(e) =>
+                      setGlobalDraft({
+                        ...globalDraft,
+                        enabledModules: { ...globalDraft.enabledModules, replacementRequests: e.target.checked },
+                      })
+                    }
+                  />
+                  Module: Replacement Card Requests
+                </label>
+              </div>
 
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg">
-              Save Global Configuration
-            </button>
-          </form>
+              <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg">
+                Save Global Configuration
+              </button>
+            </form>
+
+            {tabId === 'global-settings' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                  flash('Mandatory & non-mandatory patient field rules updated globally.');
+                }}
+                className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Mandatory vs Non-Mandatory Patient Profile Fields
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Select or unselect any fields customers must complete when creating or saving a patient profile. All fields remain visible in the profile form.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allSelected = FORM_MANDATORY_FIELD_LABELS.reduce(
+                          (acc, item) => ({ ...acc, [item.key]: true }),
+                          { ...formPolicyDraft.mandatoryFields }
+                        );
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          mandatoryFields: allSelected,
+                        }));
+                      }}
+                      className="px-2.5 py-1 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allUnselected = FORM_MANDATORY_FIELD_LABELS.reduce(
+                          (acc, item) => ({ ...acc, [item.key]: false }),
+                          { ...formPolicyDraft.mandatoryFields }
+                        );
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          mandatoryFields: allUnselected,
+                        }));
+                      }}
+                      className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md"
+                    >
+                      Unselect All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  {FORM_MANDATORY_FIELD_LABELS.map((item) => {
+                    const checked = Boolean(formPolicyDraft.mandatoryFields[item.key]);
+                    return (
+                      <label
+                        key={item.key}
+                        className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer ${
+                          checked
+                            ? 'bg-indigo-50/40 border-[#354BFF]/40 text-slate-900 font-medium'
+                            : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setFormPolicyDraft((prev) => ({
+                              ...prev,
+                              mandatoryFields: {
+                                ...prev.mandatoryFields,
+                                [item.key]: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="accent-[#354BFF]"
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t border-slate-100 pt-4 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-800">
+                      Public Emergency Card Mandatory Locks (Cannot be hidden by customer)
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            publicMandatoryFields: {
+                              bloodGroup: true,
+                              allergies: true,
+                              emergencyContacts: true,
+                            },
+                          }))
+                        }
+                        className="text-[11px] font-semibold text-[#354BFF] hover:underline"
+                      >
+                        Select All Locks
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            publicMandatoryFields: {
+                              bloodGroup: false,
+                              allergies: false,
+                              emergencyContacts: false,
+                            },
+                          }))
+                        }
+                        className="text-[11px] font-semibold text-slate-600 hover:underline"
+                      >
+                        Unselect All Locks
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formPolicyDraft.publicMandatoryFields.bloodGroup)}
+                        onChange={(e) =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            publicMandatoryFields: {
+                              ...prev.publicMandatoryFields,
+                              bloodGroup: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      Lock Blood Group Visible on Public Profile
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={formPolicyDraft.publicMandatoryFields.allergies}
+                        onChange={(e) =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            publicMandatoryFields: {
+                              ...prev.publicMandatoryFields,
+                              allergies: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      Lock Allergies Visible on Public Profile
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={formPolicyDraft.publicMandatoryFields.emergencyContacts}
+                        onChange={(e) =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            publicMandatoryFields: {
+                              ...prev.publicMandatoryFields,
+                              emergencyContacts: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      Lock Emergency Contacts Visible on Public Profile
+                    </label>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] rounded-lg"
+                >
+                  Save Mandatory Field Policies
+                </button>
+              </form>
+            )}
+          </div>
         )}
 
         {tabId === 'security-management' && (

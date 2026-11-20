@@ -59,7 +59,25 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       collection(db, 'products'),
       (snap) => {
         if (!snap.empty) {
-          setProducts(snap.docs.map((d) => d.data() as ProductItem));
+          const mapped: ProductItem[] = snap.docs.map((d) => {
+            const p = d.data() as ProductItem;
+            return {
+              ...p,
+              fulfillmentType: (
+                p.fulfillmentType ||
+                (p.id === 'prod_self_print_499' || p.id === 'prod_trial_3day'
+                  ? 'self_print'
+                  : 'dispatched')
+              ) as 'self_print' | 'dispatched',
+            };
+          });
+          const seen = new Set(mapped.map((m) => m.id));
+          for (const defProd of DEFAULT_PRODUCTS) {
+            if (!seen.has(defProd.id)) {
+              mapped.push(defProd);
+            }
+          }
+          setProducts(mapped);
         }
       },
       () => {}
@@ -74,6 +92,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       'translations',
       'global',
     ];
+    const isLegacyPersonalPhone = (val?: unknown) => {
+      const clean = String(val || '').replace(/[\s-]+/g, '').trim();
+      return clean === '+9118005436721' || clean === '+918485088836' || clean === '8485088836';
+    };
+
     const unsubs = settingIds.map((id) =>
       onSnapshot(
         doc(db, 'app_settings', id),
@@ -86,15 +109,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               !payload.websiteUrl || /^https?:\/\/(www\.)?lifora\.health\/?$/i.test(String(payload.websiteUrl).trim())
                 ? DEFAULT_CARD_FOOTER.websiteUrl
                 : payload.websiteUrl;
-            const normalizedPhone =
-              !payload.contactNumber || String(payload.contactNumber).trim() === '+91 1800-543-6721'
-                ? DEFAULT_CARD_FOOTER.contactNumber
-                : payload.contactNumber;
+            const hasLegacyPhone = isLegacyPersonalPhone(payload.contactNumber);
+            const normalizedPhone = hasLegacyPhone ? '' : String(payload.contactNumber || '');
             setCardFooter({
               ...DEFAULT_CARD_FOOTER,
               ...payload,
               websiteUrl: normalizedUrl,
               contactNumber: normalizedPhone,
+              contactVisible: hasLegacyPhone ? false : Boolean(payload.contactVisible && normalizedPhone.trim()),
             });
           }
           if (id === 'branding') {
@@ -113,14 +135,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             });
           }
           if (id === 'website_content') {
+            const emailStr = String(payload.supportEmail || '').trim().toLowerCase();
             const normalizedEmail =
-              !payload.supportEmail || String(payload.supportEmail).trim().toLowerCase() === 'support@lifora.health'
+              !emailStr || emailStr === 'support@lifora.health' || emailStr === 'support@lifora-care.in'
                 ? DEFAULT_WEBSITE_CONTENT.supportEmail
                 : payload.supportEmail;
-            const normalizedPhone =
-              !payload.supportPhone || String(payload.supportPhone).trim() === '+91 1800-543-6721'
-                ? DEFAULT_WEBSITE_CONTENT.supportPhone
-                : payload.supportPhone;
+            const normalizedPhone = isLegacyPersonalPhone(payload.supportPhone)
+              ? ''
+              : String(payload.supportPhone || '');
             setWebsiteContent({
               ...DEFAULT_WEBSITE_CONTENT,
               ...payload,
@@ -128,7 +150,18 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               supportPhone: normalizedPhone,
             });
           }
-          if (id === 'form_policies') setFormPolicies({ ...DEFAULT_FORM_POLICIES, ...payload });
+          if (id === 'form_policies') {
+            setFormPolicies({
+              mandatoryFields: {
+                ...DEFAULT_FORM_POLICIES.mandatoryFields,
+                ...(payload.mandatoryFields || {}),
+              },
+              publicMandatoryFields: {
+                ...DEFAULT_FORM_POLICIES.publicMandatoryFields,
+                ...(payload.publicMandatoryFields || {}),
+              },
+            });
+          }
           if (id === 'payment_config') setPaymentConfig({ ...DEFAULT_PAYMENT_CONFIG, ...payload });
           if (id === 'translations') {
             const merged = { ...DEFAULT_TRANSLATIONS };
@@ -161,16 +194,18 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       collection(db, 'card_templates'),
       (snap) => {
         if (!snap.empty) {
-          const mapped = snap.docs.map((d) => {
+          const mapped: CardTemplate[] = snap.docs.map((d) => {
             const tpl = d.data() as CardTemplate;
-            if (
+            const base =
               tpl.id === 'tpl_clinical_emerald' &&
               tpl.accentColor === '#0EA5E9' &&
               tpl.secondaryColor === '#10B981'
-            ) {
-              return { ...tpl, ...DEFAULT_CARD_TEMPLATES[0] };
-            }
-            return tpl;
+                ? { ...tpl, ...DEFAULT_CARD_TEMPLATES[0] }
+                : tpl;
+            return {
+              ...base,
+              enabled: base.enabled !== false,
+            };
           });
           const seenIds = new Set(mapped.map((m) => m.id));
           for (const defTpl of DEFAULT_CARD_TEMPLATES) {
@@ -198,6 +233,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               setDoc(doc(db, 'products', p.id), { ...p, updatedAt: serverTimestamp() })
             )
           );
+        } else {
+          const existingProdMap = new Map(prodSnap.docs.map((d) => [d.id, d.data() as ProductItem]));
+          for (const defProd of DEFAULT_PRODUCTS) {
+            if (!existingProdMap.has(defProd.id)) {
+              await setDoc(doc(db, 'products', defProd.id), {
+                ...defProd,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
         }
         const tplSnap = await getDocs(collection(db, 'card_templates'));
         if (tplSnap.empty) {
@@ -277,12 +322,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
+        const isLegacyPhoneVal = (val?: unknown) => {
+          const clean = String(val || '').replace(/[\s-]+/g, '').trim();
+          return clean === '+9118005436721' || clean === '+918485088836' || clean === '8485088836';
+        };
         const existingFooter = existingDocs.get('card_footer')?.payload as CardFooterConfig | undefined;
         if (
           existingFooter &&
           (/^https?:\/\/(www\.)?lifora\.health\/?$/i.test(String(existingFooter.websiteUrl || '').trim()) ||
-            existingFooter.contactNumber === '+91 1800-543-6721')
+            isLegacyPhoneVal(existingFooter.contactNumber))
         ) {
+          const wasLegacyPhone = isLegacyPhoneVal(existingFooter.contactNumber);
           await setDoc(doc(db, 'app_settings', 'card_footer'), {
             id: 'card_footer',
             scope: 'operational',
@@ -293,10 +343,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               )
                 ? DEFAULT_CARD_FOOTER.websiteUrl
                 : existingFooter.websiteUrl,
-              contactNumber:
-                existingFooter.contactNumber === '+91 1800-543-6721'
-                  ? DEFAULT_CARD_FOOTER.contactNumber
-                  : existingFooter.contactNumber,
+              contactNumber: wasLegacyPhone ? '' : existingFooter.contactNumber,
+              contactVisible: wasLegacyPhone ? false : Boolean(existingFooter.contactVisible),
             },
             updatedBy: firebaseUser.uid,
             updatedAt: serverTimestamp(),
@@ -309,7 +357,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         if (
           existingWebsite &&
           (existingWebsite.supportEmail === 'support@lifora.health' ||
-            existingWebsite.supportPhone === '+91 1800-543-6721')
+            existingWebsite.supportEmail === 'support@lifora-care.in' ||
+            isLegacyPhoneVal(existingWebsite.supportPhone))
         ) {
           await setDoc(doc(db, 'app_settings', 'website_content'), {
             id: 'website_content',
@@ -317,13 +366,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             payload: {
               ...existingWebsite,
               supportEmail:
-                existingWebsite.supportEmail === 'support@lifora.health'
+                existingWebsite.supportEmail === 'support@lifora.health' ||
+                existingWebsite.supportEmail === 'support@lifora-care.in'
                   ? DEFAULT_WEBSITE_CONTENT.supportEmail
                   : existingWebsite.supportEmail,
-              supportPhone:
-                existingWebsite.supportPhone === '+91 1800-543-6721'
-                  ? DEFAULT_WEBSITE_CONTENT.supportPhone
-                  : existingWebsite.supportPhone,
+              supportPhone: isLegacyPhoneVal(existingWebsite.supportPhone)
+                ? ''
+                : existingWebsite.supportPhone,
             },
             updatedBy: firebaseUser.uid,
             updatedAt: serverTimestamp(),

@@ -27,10 +27,11 @@ import {
   triggerFileDownload,
 } from '../lib/cardGenerator';
 import { writeAuditLog } from '../lib/firestoreApi';
-import type { PatientProfile } from '../types/lifora';
+import type { PatientProfile, UserProfile } from '../types/lifora';
 
 interface ApprovedCardsPanelProps {
   patients: PatientProfile[];
+  users?: UserProfile[];
   onOpenInStudio: (patientId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -44,6 +45,7 @@ interface RenderedApprovedCard {
 
 export function ApprovedCardsPanel({
   patients,
+  users = [],
   onOpenInStudio,
   onNotify,
 }: ApprovedCardsPanelProps) {
@@ -61,6 +63,12 @@ export function ApprovedCardsPanel({
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora-care.in';
 
+  const ownerMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of users) map.set(u.uid, u);
+    return map;
+  }, [users]);
+
   const approvedPatients = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return patients
@@ -74,15 +82,18 @@ export function ApprovedCardsPanel({
           return false;
         }
         if (!q) return true;
+        const owner = ownerMap.get(p.ownerId);
         return (
           p.fullName.toLowerCase().includes(q) ||
           p.cardSerial.toLowerCase().includes(q) ||
           p.publicSlug.toLowerCase().includes(q) ||
-          (p.bloodGroup || '').toLowerCase().includes(q)
+          (p.bloodGroup || '').toLowerCase().includes(q) ||
+          (owner?.displayName || '').toLowerCase().includes(q) ||
+          (owner?.email || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => (b.userCardApprovedAt || '').localeCompare(a.userCardApprovedAt || ''));
-  }, [patients, searchTerm, templateFilter, bloodFilter]);
+  }, [patients, ownerMap, searchTerm, templateFilter, bloodFilter]);
 
   useEffect(() => {
     let active = true;
@@ -723,6 +734,9 @@ export function ApprovedCardsPanel({
         >
           {renderedCards.map((item) => {
             const isSelected = selectedIds.has(item.patient.id);
+            const owner = ownerMap.get(item.patient.ownerId);
+            const isAwaitingPayment =
+              item.patient.cardStatus === 'pending_payment' && !item.patient.adminApprovedActive;
             const approvedAtText = item.patient.userCardApprovedAt
               ? new Date(item.patient.userCardApprovedAt).toLocaleString()
               : 'Approved';
@@ -746,15 +760,33 @@ export function ApprovedCardsPanel({
                         className="mt-1 h-4 w-4 rounded border-slate-300 text-[#354BFF] focus:ring-[#354BFF] cursor-pointer shrink-0"
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">{item.patient.fullName}</p>
+                        <p className="text-sm font-bold text-slate-900 truncate">
+                          Patient: {item.patient.fullName}
+                        </p>
+                        {owner && (
+                          <p className="text-[11px] font-medium text-indigo-700 truncate">
+                            Account Owner: {owner.displayName || owner.email} ({owner.email})
+                          </p>
+                        )}
                         <p className="text-[11px] font-mono text-slate-500 truncate">
                           {item.patient.cardSerial} · {item.templateName}
                         </p>
                       </div>
                     </label>
-                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
-                      {side === 'both' ? 'FRONT + BACK' : side === 'front' ? 'FRONT' : 'BACK'}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                        {side === 'both' ? 'FRONT + BACK' : side === 'front' ? 'FRONT' : 'BACK'}
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                          isAwaitingPayment
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-blue-50 text-blue-800 border-blue-200'
+                        }`}
+                      >
+                        {isAwaitingPayment ? 'Pre-Payment Approval Req' : 'Active / Paid'}
+                      </span>
+                    </div>
                   </div>
 
                   {side === 'both' ? (

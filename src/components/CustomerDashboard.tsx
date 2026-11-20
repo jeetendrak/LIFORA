@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
   Crop,
+  Download,
   ExternalLink,
   Eye,
+  FileText,
+  Folder,
   HeartPulse,
   LifeBuoy,
   Lock,
@@ -28,7 +32,8 @@ import {
   X,
 } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
 import {
   createOrderAndCard,
   createSupportTicket,
@@ -53,14 +58,19 @@ import { useSettings } from '../context/SettingsContext';
 import {
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
+  MAX_MEDICAL_FILE_BYTES,
   VISIBILITY_FIELD_LABELS,
   formatPaymentMethodLabel,
   getTrialRemainingLabel,
+  isPaidOrderStatus,
   isPatientPlanActive,
   isPatientTrialExpired,
   isValidUpiId,
   type CardRecord,
   type EmergencyContact,
+  type HealthInsurancePolicy,
+  type IdentityDocMeta,
+  type MedicalFolder,
   type OrderRecord,
   type PatientProfile,
   type PatientVisibilitySettings,
@@ -94,6 +104,25 @@ function joinCsvEntries(items: string[]): string {
     .slice(0, 1000);
 }
 
+function withDoctorPrefix(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /^dr\.?$/i.test(trimmed)) return 'Dr. ';
+  if (/^dr\.\s+/i.test(trimmed)) return trimmed;
+  if (/^dr\./i.test(trimmed)) return `Dr. ${trimmed.slice(3).trim()}`;
+  if (/^dr\s+/i.test(trimmed)) return `Dr. ${trimmed.slice(2).trim()}`;
+  return `Dr. ${trimmed}`;
+}
+
+function sanitizeDoctorNameForSave(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /^dr\.?$/i.test(trimmed)) return '';
+  if (/^dr\.?\s*/i.test(trimmed)) {
+    const rest = trimmed.replace(/^dr\.?\s*/i, '').trim();
+    return rest ? `Dr. ${rest}` : '';
+  }
+  return `Dr. ${trimmed}`;
+}
+
 function loadRazorpayCheckoutScript(): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if ((window as unknown as { Razorpay?: unknown }).Razorpay) return Promise.resolve(true);
@@ -113,6 +142,59 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
   });
 }
 
+function isAllowedIdentityFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.startsWith('image/') || mime === 'application/pdf') return true;
+  return /\.(png|jpe?g|webp|gif|pdf)$/i.test(file.name || '');
+}
+
+function inferIdentityMimeType(file: File): string {
+  if (file.type) return file.type;
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+function readIdentityFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Unable to read selected document file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatDocBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function computePolicyDaysRemaining(expiryDate?: string): number | null {
+  if (!expiryDate) return null;
+  const parsed = new Date(`${expiryDate}T23:59:59`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const diffMs = parsed.getTime() - Date.now();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function createEmptyInsurancePolicy(): HealthInsurancePolicy {
+  return {
+    id: makeId('ins'),
+    insuranceCompany: '',
+    memberId: '',
+    policyNumber: '',
+    expiryDate: '',
+    agentContactNumber: '',
+    renewalReminderEnabled: true,
+    reminderDaysBefore: 30,
+    showOnPublicProfile: true,
+  };
+}
+
 export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const { firebaseUser, userProfile, role, getIdToken, signOut } = useAuth();
   const { branding, products, formPolicies, paymentConfig } = useSettings();
@@ -121,15 +203,26 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [cards, setCards] = useState<CardRecord[]>([]);
+  const [folders, setFolders] = useState<MedicalFolder[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [identityDocBusy, setIdentityDocBusy] = useState<'aadhaar' | 'pan' | null>(null);
+  const [identityPreviewDoc, setIdentityPreviewDoc] = useState<{
+    label: string;
+    url: string;
+    mimeType: string;
+    fileName: string;
+  } | null>(null);
   const [showDeleteAccountBox, setShowDeleteAccountBox] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [profilePendingDelete, setProfilePendingDelete] = useState<PatientProfile | null>(null);
   const [showProfilePhotoEditor, setShowProfilePhotoEditor] = useState(false);
   const [rawUploadedPhotoUrl, setRawUploadedPhotoUrl] = useState<string>('');
   const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const aadhaarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const panFileInputRef = useRef<HTMLInputElement | null>(null);
   const autoDisabledPatientsRef = useRef<Set<string>>(new Set());
 
   // Patient form state
@@ -144,7 +237,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     medications: '',
     medicalNotes: '',
     organDonor: false,
-    doctorName: '',
+    doctorName: 'Dr. ',
     doctorPhone: '',
     hospitalName: '',
     hospitalPhone: '',
@@ -152,6 +245,12 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     address: '',
     aadhaarNumber: '',
     panNumber: '',
+    aadhaarDoc: null as IdentityDocMeta | null,
+    panDoc: null as IdentityDocMeta | null,
+    hasHealthInsurance: false,
+    healthInsurances: [] as HealthInsurancePolicy[],
+    publicVaultEnabled: false,
+    publicVaultFolderIds: [] as string[],
     publicVisible: true,
     emergencyContacts: [{ name: '', relation: '', phone: '' }] as EmergencyContact[],
     visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
@@ -241,6 +340,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'cards')
     );
 
+    const qFolders = query(collection(db, 'medical_folders'), where('ownerId', '==', firebaseUser.uid));
+    const unsubF = onSnapshot(
+      qFolders,
+      (snap) => setFolders(snap.docs.map((d) => d.data() as MedicalFolder)),
+      (err) => handleFirestoreError(err, OperationType.LIST, 'medical_folders')
+    );
+
     const qTickets = query(collection(db, 'support_tickets'), where('userId', '==', firebaseUser.uid));
     const unsubT = onSnapshot(
       qTickets,
@@ -252,6 +358,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       unsubP();
       unsubO();
       unsubC();
+      unsubF();
       unsubT();
     };
   }, [firebaseUser]);
@@ -263,7 +370,22 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const activePatientCards = activePatient
     ? cards.filter((c) => c.patientId === activePatient.id)
     : [];
-  const approvedOrdersForPatient = activePatientOrders.filter((o) => o.status === 'approved');
+  const activePatientFolders = useMemo(
+    () => (activePatient ? folders.filter((f) => f.patientId === activePatient.id) : []),
+    [folders, activePatient?.id]
+  );
+  const expiringInsuranceAlerts = useMemo(() => {
+    if (!activePatient?.hasHealthInsurance || !activePatient.healthInsurances?.length) return [];
+    return activePatient.healthInsurances
+      .filter((pol) => pol.renewalReminderEnabled !== false && Boolean(pol.expiryDate))
+      .map((pol) => {
+        const days = computePolicyDaysRemaining(pol.expiryDate);
+        const threshold = Math.max(1, Number(pol.reminderDaysBefore ?? 30));
+        return { policy: pol, daysRemaining: days, threshold };
+      })
+      .filter((item) => item.daysRemaining !== null && item.daysRemaining <= item.threshold);
+  }, [activePatient?.hasHealthInsurance, activePatient?.healthInsurances]);
+  const approvedOrdersForPatient = activePatientOrders.filter((o) => isPaidOrderStatus(o.status));
   const hasActivePlan = isPatientPlanActive(activePatient, activePatientOrders, userProfile);
   const trialExpired = isPatientTrialExpired(activePatient, activePatientOrders, userProfile);
   const trialRemainingLabel = getTrialRemainingLabel(activePatient, activePatientOrders, userProfile);
@@ -333,6 +455,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   useEffect(() => {
     if (!activePatient) return;
+    setProfileError(null);
     setFormState({
       fullName: activePatient.fullName || '',
       dateOfBirth: activePatient.dateOfBirth || '',
@@ -344,7 +467,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       medications: activePatient.medications || '',
       medicalNotes: activePatient.medicalNotes || '',
       organDonor: Boolean(activePatient.organDonor),
-      doctorName: activePatient.doctorName || '',
+      doctorName: withDoctorPrefix(activePatient.doctorName),
       doctorPhone: activePatient.doctorPhone || '',
       hospitalName: activePatient.hospitalName || '',
       hospitalPhone: activePatient.hospitalPhone || '',
@@ -352,6 +475,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       address: activePatient.address || '',
       aadhaarNumber: activePatient.aadhaarNumber || '',
       panNumber: activePatient.panNumber || '',
+      aadhaarDoc: activePatient.aadhaarDoc ?? null,
+      panDoc: activePatient.panDoc ?? null,
+      hasHealthInsurance: Boolean(
+        activePatient.hasHealthInsurance ??
+          (activePatient.healthInsurances && activePatient.healthInsurances.length > 0)
+      ),
+      healthInsurances: (activePatient.healthInsurances || []).map((pol) => ({
+        ...pol,
+        renewalReminderEnabled: pol.renewalReminderEnabled !== false,
+        reminderDaysBefore: pol.reminderDaysBefore ?? 30,
+        showOnPublicProfile: pol.showOnPublicProfile !== false,
+      })),
+      publicVaultEnabled: Boolean(activePatient.publicVaultEnabled),
+      publicVaultFolderIds: activePatient.publicVaultFolderIds || [],
       publicVisible: activePatient.publicVisible !== false,
       emergencyContacts:
         activePatient.emergencyContacts && activePatient.emergencyContacts.length > 0
@@ -507,10 +644,253 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   };
 
+  const ensureActivePatientForDocUpload = async (): Promise<PatientProfile | null> => {
+    if (!firebaseUser) return null;
+    if (activePatient) return activePatient;
+    const newId = makeId('pat');
+    const created = await upsertPatientProfile(
+      {
+        id: newId,
+        ownerId: firebaseUser.uid,
+        publicSlug: makeSlug(),
+        cardSerial: makeCardSerial(),
+        fullName: formState.fullName.trim() || userProfile?.displayName || 'New Patient',
+        dateOfBirth: formState.dateOfBirth || '',
+        gender: formState.gender || 'Prefer not to say',
+        bloodGroup: formState.bloodGroup || 'O+',
+        photoUrl: formState.photoUrl || '',
+        allergies: joinCsvEntries(allergyItems),
+        conditions: joinCsvEntries(conditionItems),
+        medications: joinCsvEntries(medicationItems),
+        medicalNotes: formState.medicalNotes || '',
+        organDonor: formState.organDonor,
+        emergencyContacts: formState.emergencyContacts.filter((c) => c.name.trim() || c.phone.trim()),
+        doctorName: sanitizeDoctorNameForSave(formState.doctorName),
+        doctorPhone: formState.doctorPhone || '',
+        hospitalName: formState.hospitalName || '',
+        hospitalPhone: formState.hospitalPhone || '',
+        ambulanceNumber: formState.ambulanceNumber || '108',
+        address: formState.address || '',
+        aadhaarNumber: formState.aadhaarNumber || '',
+        panNumber: formState.panNumber || '',
+        aadhaarDoc: formState.aadhaarDoc ?? null,
+        panDoc: formState.panDoc ?? null,
+        hasHealthInsurance: formState.hasHealthInsurance,
+        healthInsurances: formState.healthInsurances,
+        publicVaultEnabled: formState.publicVaultEnabled,
+        publicVaultFolderIds: formState.publicVaultFolderIds,
+        publicVisible: formState.publicVisible,
+        cardStatus: 'pending_payment',
+        templateId: 'tpl_clinical_emerald',
+        approvalRequested: false,
+        visibilitySettings: formState.visibilitySettings,
+        adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
+      },
+      true,
+      role,
+      'Auto-created patient profile during document upload',
+      formPolicies.publicMandatoryFields
+    );
+    setSelectedPatientId(created.id);
+    return created;
+  };
+
+  const handleIdentityDocUpload = async (
+    docType: 'aadhaar' | 'pan',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !firebaseUser) return;
+    setProfileError(null);
+    setStatusMsg(null);
+    if (!isAllowedIdentityFile(file)) {
+      setProfileError('Please upload a PNG, JPG, WEBP, or PDF file for Aadhaar / PAN card.');
+      return;
+    }
+    if (file.size > MAX_MEDICAL_FILE_BYTES) {
+      setProfileError('Identity document exceeds the 5 MB file size limit.');
+      return;
+    }
+
+    setIdentityDocBusy(docType);
+    try {
+      const targetPatient = await ensureActivePatientForDocUpload();
+      if (!targetPatient) throw new Error('Unable to locate or create patient profile.');
+
+      const fileId = makeId(docType === 'aadhaar' ? 'aadh' : 'pan');
+      const mimeType = inferIdentityMimeType(file);
+      const safeName = (file.name || `${docType}-card`).trim().slice(0, 160);
+
+      let storagePath = '';
+      let downloadUrl = '';
+      let storageBackend: 'firebase_storage' | 'server_vault' = 'server_vault';
+
+      try {
+        storagePath = `identity_docs/${targetPatient.ownerId}/${targetPatient.id}/${docType}/${fileId}_${safeName.replace(/[^a-zA-Z0-9._\-]/g, '_')}`;
+        const storageRef = ref(storage, storagePath);
+        await Promise.race([
+          uploadBytes(storageRef, file, { contentType: mimeType }),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Firebase Storage upload timed out')), 7000)
+          ),
+        ]);
+        downloadUrl = await getDownloadURL(storageRef);
+        storageBackend = 'firebase_storage';
+      } catch {
+        const token = await getIdToken();
+        if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
+        const base64Data = await readIdentityFileBase64(file);
+        const resp = await fetch('/api/vault/upload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fileId,
+            patientId: targetPatient.id,
+            fileName: safeName,
+            mimeType,
+            base64Data,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          error?: string;
+          storagePath?: string;
+        };
+        if (!resp.ok || !data.storagePath) {
+          throw new Error(data.error || 'Document upload failed.');
+        }
+        storagePath = data.storagePath;
+        downloadUrl = '';
+        storageBackend = 'server_vault';
+      }
+
+      const docMeta: IdentityDocMeta = {
+        fileId,
+        fileName: safeName,
+        mimeType,
+        fileSize: file.size,
+        storagePath,
+        downloadUrl,
+        storageBackend,
+        uploadedAt: new Date().toISOString(),
+      };
+
+      setFormState((prev) => ({
+        ...prev,
+        ...(docType === 'aadhaar' ? { aadhaarDoc: docMeta } : { panDoc: docMeta }),
+      }));
+
+      await updateCustomerPatientFields(
+        targetPatient,
+        docType === 'aadhaar' ? { aadhaarDoc: docMeta } : { panDoc: docMeta },
+        role,
+        formPolicies.publicMandatoryFields
+      );
+
+      setStatusMsg(
+        `${docType === 'aadhaar' ? 'Aadhaar Card' : 'PAN Card'} "${safeName}" uploaded securely.`
+      );
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : `Failed to upload ${docType.toUpperCase()} document.`
+      );
+    } finally {
+      setIdentityDocBusy(null);
+    }
+  };
+
+  const handleIdentityDocAccess = async (
+    docType: 'aadhaar' | 'pan',
+    disposition: 'inline' | 'attachment'
+  ) => {
+    const docMeta = docType === 'aadhaar' ? formState.aadhaarDoc : formState.panDoc;
+    if (!docMeta || !activePatient) return;
+    setProfileError(null);
+    try {
+      let url = '';
+      if (docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl) {
+        url = docMeta.downloadUrl;
+      } else {
+        const token = await getIdToken();
+        if (!token) throw new Error('Authentication required to read identity document.');
+        const resp = await fetch('/api/vault/sign-read', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fileId: docMeta.fileId,
+            patientId: activePatient.id,
+            docType,
+            disposition,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!resp.ok || !data.url) {
+          throw new Error(data.error || 'Could not authorize document access.');
+        }
+        url = data.url;
+      }
+
+      if (disposition === 'inline') {
+        setIdentityPreviewDoc({
+          label: docType === 'aadhaar' ? 'Aadhaar Card Document' : 'PAN Card Document',
+          url,
+          mimeType: docMeta.mimeType,
+          fileName: docMeta.fileName,
+        });
+      } else {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = docMeta.fileName;
+        anchor.rel = 'noopener noreferrer';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Unable to open uploaded document.');
+    }
+  };
+
+  const handleIdentityDocRemove = async (docType: 'aadhaar' | 'pan') => {
+    const docMeta = docType === 'aadhaar' ? formState.aadhaarDoc : formState.panDoc;
+    if (!docMeta) return;
+    setIdentityDocBusy(docType);
+    setProfileError(null);
+    try {
+      if (docMeta.storageBackend === 'firebase_storage' && docMeta.storagePath) {
+        await deleteObject(ref(storage, docMeta.storagePath)).catch(() => null);
+      }
+      setFormState((prev) => ({
+        ...prev,
+        ...(docType === 'aadhaar' ? { aadhaarDoc: null } : { panDoc: null }),
+      }));
+      if (activePatient) {
+        await updateCustomerPatientFields(
+          activePatient,
+          docType === 'aadhaar' ? { aadhaarDoc: null } : { panDoc: null },
+          role,
+          formPolicies.publicMandatoryFields
+        );
+      }
+      setStatusMsg(
+        `Removed uploaded ${docType === 'aadhaar' ? 'Aadhaar Card' : 'PAN Card'} document.`
+      );
+    } finally {
+      setIdentityDocBusy(null);
+    }
+  };
+
   const handleCreateNewProfile = async () => {
     if (!firebaseUser) return;
     setBusy(true);
     setStatusMsg(null);
+    setProfileError(null);
     try {
       const newId = makeId('pat');
       const created = await upsertPatientProfile(
@@ -538,9 +918,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           address: '',
           aadhaarNumber: '',
           panNumber: '',
+          aadhaarDoc: null,
+          panDoc: null,
+          hasHealthInsurance: false,
+          healthInsurances: [],
+          publicVaultEnabled: false,
+          publicVaultFolderIds: [],
           publicVisible: true,
           cardStatus: 'pending_payment',
           templateId: 'tpl_clinical_emerald',
+          approvalRequested: false,
           visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
           adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
         },
@@ -551,7 +938,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       );
       setSelectedPatientId(created.id);
       setTab('profile');
-      setStatusMsg('Created new patient profile. Complete medical details and submit a plan order.');
+      setStatusMsg('Created new patient profile. Complete all required medical details below.');
     } finally {
       setBusy(false);
     }
@@ -560,17 +947,95 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    setBusy(true);
+    setProfileError(null);
     setStatusMsg(null);
+
+    const cleanContacts = formState.emergencyContacts
+      .slice(0, 2)
+      .filter((c) => c.name.trim() || c.phone.trim());
+    const mergedAllergies = joinCsvEntries(allergyItems);
+    const mergedConditions = joinCsvEntries(conditionItems);
+    const mergedMedications = joinCsvEntries(medicationItems);
+    const cleanAadhaar = formState.aadhaarNumber.replace(/[\s-]+/g, '').trim().slice(0, 20);
+    const cleanPan = formState.panNumber.replace(/\s+/g, '').toUpperCase().trim().slice(0, 20);
+    const cleanInsurances = formState.hasHealthInsurance
+      ? formState.healthInsurances
+          .map((pol) => ({
+            ...pol,
+            insuranceCompany: pol.insuranceCompany.trim(),
+            memberId: (pol.memberId || '').trim(),
+            policyNumber: pol.policyNumber.trim(),
+            expiryDate: pol.expiryDate.trim(),
+            agentContactNumber: (pol.agentContactNumber || '').trim(),
+            renewalReminderEnabled: pol.renewalReminderEnabled !== false,
+            reminderDaysBefore: Number(pol.reminderDaysBefore ?? 30) || 30,
+            showOnPublicProfile: pol.showOnPublicProfile !== false,
+          }))
+          .filter(
+            (pol) =>
+              pol.insuranceCompany ||
+              pol.policyNumber ||
+              pol.expiryDate ||
+              pol.memberId ||
+              pol.agentContactNumber
+          )
+      : [];
+
+    // Enforce global Mandatory Field Policies configured by Admin / Super Admin
+    const mf = formPolicies.mandatoryFields;
+    const cleanDoctorName = sanitizeDoctorNameForSave(formState.doctorName);
+    const missingFields: string[] = [];
+    if (mf.fullName && !formState.fullName.trim()) missingFields.push('Patient Full Name');
+    if (mf.bloodGroup && !formState.bloodGroup.trim()) missingFields.push('Blood Group');
+    if (mf.dateOfBirth && !formState.dateOfBirth.trim()) missingFields.push('Date of Birth');
+    if (mf.gender && (!formState.gender.trim() || formState.gender === 'Prefer not to say')) {
+      missingFields.push('Gender');
+    }
+    if (mf.photoUrl && !formState.photoUrl.trim()) missingFields.push('Patient Photo');
+    if (mf.allergies && !mergedAllergies.trim()) missingFields.push('Allergies');
+    if (mf.conditions && !mergedConditions.trim()) missingFields.push('Medical Conditions');
+    if (mf.medications && !mergedMedications.trim()) missingFields.push('Current Medications');
+    if (mf.medicalNotes && !formState.medicalNotes.trim()) missingFields.push('Clinical / Medical Notes');
+    if (mf.emergencyContacts && !cleanContacts.some((c) => c.name.trim() && c.phone.trim())) {
+      missingFields.push('Emergency Contact (Name & Phone)');
+    }
+    if (mf.doctorDetails && (!cleanDoctorName || !formState.doctorPhone.trim())) {
+      missingFields.push('Primary Doctor Name & Phone');
+    }
+    if (mf.hospitalDetails && (!formState.hospitalName.trim() || !formState.hospitalPhone.trim())) {
+      missingFields.push('Preferred Hospital Name & Phone');
+    }
+    if (mf.ambulanceNumber && !formState.ambulanceNumber.trim()) missingFields.push('Ambulance Helpline');
+    if (mf.address && !formState.address.trim()) missingFields.push('Residential / Dispatch Address');
+    if (mf.aadhaarNumber && !cleanAadhaar && !formState.aadhaarDoc) {
+      missingFields.push('Aadhaar Card Number or Upload');
+    }
+    if (mf.panNumber && !cleanPan && !formState.panDoc) {
+      missingFields.push('PAN Card Number or Upload');
+    }
+    if (
+      mf.healthInsurance &&
+      (!formState.hasHealthInsurance ||
+        cleanInsurances.length === 0 ||
+        cleanInsurances.some((p) => !p.insuranceCompany || !p.policyNumber || !p.expiryDate))
+    ) {
+      missingFields.push('Health / Medical Insurance (Company, Policy Number & Expiry Date)');
+    }
+
+    if (
+      formState.hasHealthInsurance &&
+      cleanInsurances.some((p) => !p.insuranceCompany || !p.policyNumber)
+    ) {
+      missingFields.push('Insurance Company & Policy Number for each added policy');
+    }
+
+    if (missingFields.length > 0) {
+      setProfileError(`Please complete mandatory field(s): ${missingFields.join(', ')}.`);
+      return;
+    }
+
+    setBusy(true);
     try {
-      const cleanContacts = formState.emergencyContacts
-        .slice(0, 2)
-        .filter((c) => c.name.trim() || c.phone.trim());
-      const mergedAllergies = joinCsvEntries(allergyItems);
-      const mergedConditions = joinCsvEntries(conditionItems);
-      const mergedMedications = joinCsvEntries(medicationItems);
-      const cleanAadhaar = formState.aadhaarNumber.replace(/[\s-]+/g, '').trim().slice(0, 20);
-      const cleanPan = formState.panNumber.replace(/\s+/g, '').toUpperCase().trim().slice(0, 20);
       setFormState((s) => ({
         ...s,
         allergies: mergedAllergies,
@@ -578,6 +1043,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         medications: mergedMedications,
         aadhaarNumber: cleanAadhaar,
         panNumber: cleanPan,
+        healthInsurances: cleanInsurances,
       }));
       if (!activePatient) {
         const newId = makeId('pat');
@@ -588,14 +1054,17 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             publicSlug: makeSlug(),
             cardSerial: makeCardSerial(),
             ...formState,
+            doctorName: cleanDoctorName,
             allergies: mergedAllergies,
             conditions: mergedConditions,
             medications: mergedMedications,
             aadhaarNumber: cleanAadhaar,
             panNumber: cleanPan,
+            healthInsurances: cleanInsurances,
             emergencyContacts: cleanContacts,
             cardStatus: 'pending_payment',
             templateId: 'tpl_clinical_emerald',
+            approvalRequested: false,
             adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
           },
           true,
@@ -609,18 +1078,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           activePatient,
           {
             ...formState,
+            doctorName: cleanDoctorName,
             allergies: mergedAllergies,
             conditions: mergedConditions,
             medications: mergedMedications,
             aadhaarNumber: cleanAadhaar,
             panNumber: cleanPan,
+            healthInsurances: cleanInsurances,
             emergencyContacts: cleanContacts,
           },
           role,
           formPolicies.publicMandatoryFields
         );
       }
-      setStatusMsg('Medical profile and visibility settings saved.');
+      setStatusMsg('Medical profile, insurance, vault sharing, and visibility settings saved.');
     } finally {
       setBusy(false);
     }
@@ -974,7 +1445,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               { id: 'overview', label: 'Overview' },
               { id: 'profile', label: 'Medical Profile' },
               { id: 'vault', label: 'Medical Vault' },
-              { id: 'preview', label: 'Card Preview', locked: !isCardUsable },
+              { id: 'preview', label: 'Card Preview' },
               { id: 'orders', label: 'Orders & Payments' },
               { id: 'support', label: 'Support & Replacement' },
             ].map((item) => (
@@ -985,19 +1456,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   tab === item.id
                     ? 'border-blue-700 text-slate-950 font-semibold'
-                    : item.locked
-                      ? 'border-transparent text-slate-400 hover:text-slate-600'
-                      : 'border-transparent hover:text-slate-900'
+                    : 'border-transparent hover:text-slate-900'
                 }`}
-                title={
-                  item.locked
-                    ? !hasActivePlan
-                      ? 'Active plan required to unlock Card Preview'
-                      : 'Card disabled by owner'
-                    : undefined
-                }
               >
-                {item.locked && <Lock className="w-3.5 h-3.5" />}
                 {item.label}
                 {item.id === 'support' && customerActiveTickets.length > 0 && (
                   <span
@@ -1151,6 +1612,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           </div>
         )}
 
+        {profileError && (
+          <div className="bg-red-50 border border-red-200 text-red-800 text-xs font-medium px-4 py-3 rounded-xl flex items-center justify-between gap-3 no-print">
+            <span>{profileError}</span>
+            <button
+              type="button"
+              onClick={() => setProfileError(null)}
+              className="text-red-600 hover:text-red-800 shrink-0"
+              aria-label="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {tab !== 'support' && customerActiveTickets.length > 0 && (
           <div
             className={`rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border no-print ${
@@ -1206,7 +1681,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             { id: 'overview', label: 'Overview' },
             { id: 'profile', label: 'Medical Profile' },
             { id: 'vault', label: 'Medical Vault' },
-            { id: 'preview', label: 'Card Preview', locked: !isCardUsable },
+            { id: 'preview', label: 'Card Preview' },
             { id: 'orders', label: 'Orders' },
             { id: 'support', label: 'Support' },
           ].map((item) => (
@@ -1217,12 +1692,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                 tab === item.id
                   ? 'bg-slate-900 text-white'
-                  : item.locked
-                    ? 'bg-slate-100 border border-slate-200 text-slate-400'
-                    : 'bg-white border border-slate-200 text-slate-600'
+                  : 'bg-white border border-slate-200 text-slate-600'
               }`}
             >
-              {item.locked && <Lock className="w-3 h-3" />}
               {item.label}
               {item.id === 'support' && customerActiveTickets.length > 0 && (
                 <span
@@ -1257,6 +1729,36 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
         {tab === 'overview' && (
           <div className="space-y-6">
+            {expiringInsuranceAlerts.length > 0 && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-amber-700" />
+                    Health Insurance Renewal Reminder
+                  </p>
+                  {expiringInsuranceAlerts.map(({ policy, daysRemaining }) => (
+                    <p key={policy.id} className="text-xs text-amber-900">
+                      <span className="font-semibold">{policy.insuranceCompany}</span> (Policy:{' '}
+                      <span className="font-mono">{policy.policyNumber}</span>){' '}
+                      {daysRemaining !== null && daysRemaining < 0
+                        ? `expired ${Math.abs(daysRemaining)} day(s) ago (${policy.expiryDate}).`
+                        : daysRemaining === 0
+                          ? `expires today (${policy.expiryDate}).`
+                          : `expires in ${daysRemaining} day(s) (${policy.expiryDate}).`}
+                      {policy.agentContactNumber ? ` · Agent: ${policy.agentContactNumber}` : ''}
+                    </p>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('profile')}
+                  className="px-3.5 py-2 text-xs font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  Manage Insurance Policies
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-white border border-slate-200 rounded-xl p-6">
                 <UserCheck className="w-5 h-5 text-blue-700" />
@@ -1475,72 +1977,81 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       <AlertTriangle className="w-4 h-4 text-red-600" />
                       Account Privacy &amp; Permanent Deletion
                     </h3>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Permanently delete your LIFORA account, all patient profiles, public emergency links, card records, orders, and uploaded medical vault files. This action cannot be undone.
-                  </p>
-                </div>
-                {!showDeleteAccountBox && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDeleteAccountBox(true);
-                      setDeleteConfirmText('');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-lg whitespace-nowrap shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete My Account Permanently
-                  </button>
-                )}
-              </div>
-
-              {showDeleteAccountBox && (
-                <div className="border-t border-red-100 pt-4 space-y-3">
-                  <p className="text-xs font-semibold text-red-800">
-                    Type <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">DELETE</span> below to permanently erase your account and all stored medical data:
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input
-                      type="text"
-                      value={deleteConfirmText}
-                      onChange={(e) => setDeleteConfirmText(e.target.value)}
-                      placeholder="Type DELETE to confirm"
-                      className="border border-red-300 rounded-lg px-3 py-2 text-sm font-mono w-60"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
-                      onClick={handleDeleteAccountPermanently}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
-                    >
-                      {busy ? 'Deleting Account...' : 'Confirm Permanent Deletion'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setShowDeleteAccountBox(false);
-                        setDeleteConfirmText('');
-                      }}
-                      className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                    >
-                      Cancel
-                    </button>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {userProfile?.isTestUser
+                        ? 'This protected test account can only be disabled or managed by an Administrator or Super Administrator.'
+                        : 'Permanently delete your LIFORA account, all patient profiles, public emergency links, card records, orders, and uploaded medical vault files. This action cannot be undone.'}
+                    </p>
                   </div>
+                  {userProfile?.isTestUser ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap shrink-0">
+                      <Lock className="w-3.5 h-3.5" />
+                      Protected Test Account
+                    </span>
+                  ) : (
+                    !showDeleteAccountBox && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDeleteAccountBox(true);
+                          setDeleteConfirmText('');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete My Account Permanently
+                      </button>
+                    )
+                  )}
                 </div>
-              )}
+
+                {!userProfile?.isTestUser && showDeleteAccountBox && (
+                  <div className="border-t border-red-100 pt-4 space-y-3">
+                    <p className="text-xs font-semibold text-red-800">
+                      Type <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded">DELETE</span> below to permanently erase your account and all stored medical data:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="text"
+                        value={deleteConfirmText}
+                        onChange={(e) => setDeleteConfirmText(e.target.value)}
+                        placeholder="Type DELETE to confirm"
+                        className="border border-red-300 rounded-lg px-3 py-2 text-sm font-mono w-60"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                        onClick={handleDeleteAccountPermanently}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
+                      >
+                        {busy ? 'Deleting Account...' : 'Confirm Permanent Deletion'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setShowDeleteAccountBox(false);
+                          setDeleteConfirmText('');
+                        }}
+                        className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         )}
 
         {tab === 'profile' && (
-          <form onSubmit={handleSaveProfile} className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+          <form onSubmit={handleSaveProfile} noValidate className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Patient Medical &amp; Visibility Profile</h2>
                 <p className="text-xs text-slate-500">
-                  Update emergency medical details and manage optional public field visibility.
+                  All profile fields are shown below. Fields marked with <span className="text-red-600 font-bold">*</span> are mandatory per system policy.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
@@ -1554,11 +2065,118 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </label>
             </div>
 
+            {/* 1. Patient Photograph Section (First entry under Patient Medical & Visibility Profile) */}
+            <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-900">
+                    Patient Photograph (Auto-Fit by Default){' '}
+                    {formPolicies.mandatoryFields.photoUrl && <span className="text-red-600">*</span>}
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Uploaded photos are automatically auto-fitted. Adjust size, move left/right/top/bottom, or crop anytime.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                {formState.photoUrl ? (
+                  <img
+                    src={formState.photoUrl}
+                    alt="Patient preview"
+                    className={`w-20 h-20 object-contain bg-white p-0.5 border-2 border-[#354BFF]/30 shrink-0 shadow-xs ${
+                      !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                        ? 'rounded-full'
+                        : 'rounded-xl'
+                    }`}
+                  />
+                ) : (
+                  <div
+                    className={`w-20 h-20 bg-white border-2 border-dashed border-slate-300 flex items-center justify-center text-[11px] font-semibold text-slate-400 shrink-0 ${
+                      !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                        ? 'rounded-full'
+                        : 'rounded-xl'
+                    }`}
+                  >
+                    No Photo
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-[220px] flex flex-wrap items-center gap-2">
+                  <input
+                    ref={profilePhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => profilePhotoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {formState.photoUrl ? 'Upload New Photo' : 'Upload User Photo'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowProfilePhotoEditor(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#354BFF] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
+                  >
+                    <Crop className="w-3.5 h-3.5" />
+                    Adjust Size / Move / Crop
+                  </button>
+
+                  {formState.photoUrl && (
+                    <>
+                      {rawUploadedPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={handleResetPhotoToAutoFit}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                        >
+                          Auto-Fit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormState((s) => ({ ...s, photoUrl: '' }));
+                          setRawUploadedPhotoUrl('');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <CardPhotoEditorModal
+                isOpen={showProfilePhotoEditor}
+                initialPhotoUrl={rawUploadedPhotoUrl || formState.photoUrl}
+                frameShape={
+                  !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                    ? 'circle'
+                    : 'rounded'
+                }
+                onClose={() => setShowProfilePhotoEditor(false)}
+                onSave={(croppedDataUrl) => {
+                  setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));
+                  setShowProfilePhotoEditor(false);
+                  setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to save your changes.');
+                }}
+              />
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Full Name{' '}
+                  {formPolicies.mandatoryFields.fullName && <span className="text-red-600">*</span>}
+                </label>
                 <input
-                  required
                   type="text"
                   value={formState.fullName}
                   onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
@@ -1567,10 +2185,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Date Of Birth {formPolicies.mandatoryFields.dateOfBirth ? '*' : ''}
+                  Date Of Birth{' '}
+                  {formPolicies.mandatoryFields.dateOfBirth && <span className="text-red-600">*</span>}
                 </label>
                 <input
-                  required={formPolicies.mandatoryFields.dateOfBirth}
                   type="date"
                   value={formState.dateOfBirth}
                   onChange={(e) => setFormState((s) => ({ ...s, dateOfBirth: e.target.value }))}
@@ -1578,7 +2196,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Gender</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Gender {formPolicies.mandatoryFields.gender && <span className="text-red-600">*</span>}
+                </label>
                 <select
                   value={formState.gender}
                   onChange={(e) => setFormState((s) => ({ ...s, gender: e.target.value }))}
@@ -1591,12 +2211,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Blood Group *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Blood Group{' '}
+                  {formPolicies.mandatoryFields.bloodGroup && <span className="text-red-600">*</span>}
+                </label>
                 <select
                   value={formState.bloodGroup}
                   onChange={(e) => setFormState((s) => ({ ...s, bloodGroup: e.target.value }))}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                 >
+                  {!formPolicies.mandatoryFields.bloodGroup && (
+                    <option value="">Not specified</option>
+                  )}
                   {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
                     <option key={bg} value={bg}>{bg}</option>
                   ))}
@@ -1609,7 +2235,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Allergies {formPolicies.mandatoryFields.allergies ? '*' : ''}
+                    Allergies {formPolicies.mandatoryFields.allergies && <span className="text-red-600">*</span>}
                   </label>
                   <button
                     type="button"
@@ -1624,7 +2250,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   {allergyItems.map((val, idx) => (
                     <div key={`allergy-${idx}`} className="flex items-center gap-2">
                       <input
-                        required={formPolicies.mandatoryFields.allergies && idx === 0}
                         type="text"
                         value={val}
                         onChange={(e) => {
@@ -1655,7 +2280,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               {/* Medical Conditions (+ Add multiple) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-medium text-slate-700">Medical Conditions</label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Medical Conditions{' '}
+                    {formPolicies.mandatoryFields.conditions && <span className="text-red-600">*</span>}
+                  </label>
                   <button
                     type="button"
                     onClick={() => setConditionItems((prev) => [...prev, ''])}
@@ -1699,7 +2327,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               {/* Current Medications (+ Add multiple) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-medium text-slate-700">Current Medications</label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Current Medications{' '}
+                    {formPolicies.mandatoryFields.medications && <span className="text-red-600">*</span>}
+                  </label>
                   <button
                     type="button"
                     onClick={() => setMedicationItems((prev) => [...prev, ''])}
@@ -1739,110 +2370,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   ))}
                 </div>
               </div>
-              <div className="md:col-span-2 bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-900">
-                      Patient Photograph (Auto-Fit by Default)
-                    </label>
-                    <p className="text-[11px] text-slate-500">
-                      Uploaded photos are automatically auto-fitted. Adjust size, move left/right/top/bottom, or crop anytime.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-4">
-                  {formState.photoUrl ? (
-                    <img
-                      src={formState.photoUrl}
-                      alt="Patient preview"
-                      className={`w-20 h-20 object-contain bg-white p-0.5 border-2 border-[#354BFF]/30 shrink-0 shadow-xs ${
-                        !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
-                          ? 'rounded-full'
-                          : 'rounded-xl'
-                      }`}
-                    />
-                  ) : (
-                    <div
-                      className={`w-20 h-20 bg-white border-2 border-dashed border-slate-300 flex items-center justify-center text-[11px] font-semibold text-slate-400 shrink-0 ${
-                        !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
-                          ? 'rounded-full'
-                          : 'rounded-xl'
-                      }`}
-                    >
-                      No Photo
-                    </div>
-                  )}
-
-                  <div className="flex-1 min-w-[220px] flex flex-wrap items-center gap-2">
-                    <input
-                      ref={profilePhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => profilePhotoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg transition-colors"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      {formState.photoUrl ? 'Upload New Photo' : 'Upload User Photo'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowProfilePhotoEditor(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#354BFF] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
-                    >
-                      <Crop className="w-3.5 h-3.5" />
-                      Adjust Size / Move / Crop
-                    </button>
-
-                    {formState.photoUrl && (
-                      <>
-                        {rawUploadedPhotoUrl && (
-                          <button
-                            type="button"
-                            onClick={handleResetPhotoToAutoFit}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
-                          >
-                            Auto-Fit
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormState((s) => ({ ...s, photoUrl: '' }));
-                            setRawUploadedPhotoUrl('');
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Remove
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                <CardPhotoEditorModal
-                  isOpen={showProfilePhotoEditor}
-                  initialPhotoUrl={rawUploadedPhotoUrl || formState.photoUrl}
-                  frameShape={
-                    !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
-                      ? 'circle'
-                      : 'rounded'
-                  }
-                  onClose={() => setShowProfilePhotoEditor(false)}
-                  onSave={(croppedDataUrl) => {
-                    setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));
-                    setShowProfilePhotoEditor(false);
-                    setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to save your changes.');
-                  }}
-                />
-              </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Residential Address</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Residential / Dispatch Address{' '}
+                  {formPolicies.mandatoryFields.address && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.address}
@@ -1852,7 +2384,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Clinical / Emergency Notes</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Clinical / Emergency Notes{' '}
+                  {formPolicies.mandatoryFields.medicalNotes && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.medicalNotes}
@@ -1865,16 +2400,26 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Primary Doctor Name</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Primary Doctor Name{' '}
+                  {formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.doctorName}
+                  placeholder="Dr. Full Name"
                   onChange={(e) => setFormState((s) => ({ ...s, doctorName: e.target.value }))}
+                  onBlur={() =>
+                    setFormState((s) => ({ ...s, doctorName: withDoctorPrefix(s.doctorName) }))
+                  }
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Doctor Phone</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Doctor Phone{' '}
+                  {formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.doctorPhone}
@@ -1883,7 +2428,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Ambulance Number</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Ambulance Number{' '}
+                  {formPolicies.mandatoryFields.ambulanceNumber && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.ambulanceNumber}
@@ -1892,7 +2440,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Preferred Hospital</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Preferred Hospital{' '}
+                  {formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.hospitalName}
@@ -1901,7 +2452,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Hospital Phone</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Hospital Phone{' '}
+                  {formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
+                </label>
                 <input
                   type="text"
                   value={formState.hospitalPhone}
@@ -1926,7 +2480,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             <div className="border-t border-slate-100 pt-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Emergency Contacts (Up to 2)
+                  Emergency Contacts (Up to 2){' '}
+                  {formPolicies.mandatoryFields.emergencyContacts && <span className="text-red-600">*</span>}
                 </h3>
                 {formState.emergencyContacts.length < 2 ? (
                   <button
@@ -2042,15 +2597,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
-            {/* Government IDs (Optional, Opt-In Masked Public Display) */}
+            {/* Government IDs & Document Upload */}
             <div className="border-t border-slate-100 pt-4">
               <div className="mb-3">
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <Shield className="w-4 h-4 text-blue-700" />
-                  Government IDs (Optional)
+                  Government IDs &amp; Card Uploads{' '}
+                  {(formPolicies.mandatoryFields.aadhaarNumber || formPolicies.mandatoryFields.panNumber) && (
+                    <span className="text-red-600">*</span>
+                  )}
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Both IDs are hidden from your Public Profile by default. If you choose to show them publicly, only the last 4 digits of Aadhaar and last 5 characters of PAN are visible; all preceding digits remain masked.
+                  Upload your Aadhaar and PAN card copies (image or PDF, max 5 MB) for secure verification. Both IDs are hidden from your Public Profile by default; if enabled publicly, only the last 4 digits of Aadhaar and last 5 characters of PAN are visible.
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2065,6 +2623,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         : formState.visibilitySettings.showAadhaar === true;
                   const aadhaarPreview = maskAadhaarNumber(formState.aadhaarNumber);
 
+                  const aadhaarDocPolicy = forcedPolicies.showAadhaarDoc || 'auto';
+                  const aadhaarDocLocked = aadhaarDocPolicy !== 'auto';
+                  const aadhaarDocVisible =
+                    aadhaarDocPolicy === 'force_on'
+                      ? true
+                      : aadhaarDocPolicy === 'force_off'
+                        ? false
+                        : formState.visibilitySettings.showAadhaarDoc === true;
+
                   const panPolicy = forcedPolicies.showPan || 'auto';
                   const panLocked = panPolicy !== 'auto';
                   const panVisible =
@@ -2075,12 +2642,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         : formState.visibilitySettings.showPan === true;
                   const panPreview = maskPanNumber(formState.panNumber);
 
+                  const panDocPolicy = forcedPolicies.showPanDoc || 'auto';
+                  const panDocLocked = panDocPolicy !== 'auto';
+                  const panDocVisible =
+                    panDocPolicy === 'force_on'
+                      ? true
+                      : panDocPolicy === 'force_off'
+                        ? false
+                        : formState.visibilitySettings.showPanDoc === true;
+
                   return (
                     <>
-                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
                         <div>
                           <label className="block text-xs font-medium text-slate-700 mb-1">
-                            Aadhaar Card Number
+                            Aadhaar Card Number{' '}
+                            {formPolicies.mandatoryFields.aadhaarNumber && (
+                              <span className="text-red-600">*</span>
+                            )}
                           </label>
                           <input
                             type="text"
@@ -2097,56 +2676,161 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
                           />
                         </div>
-                        <label
-                          className={`flex items-center gap-2 text-xs ${
-                            aadhaarLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={aadhaarLocked}
-                            checked={aadhaarVisible}
-                            onChange={(e) =>
-                              setFormState((s) => ({
-                                ...s,
-                                visibilitySettings: {
-                                  ...s.visibilitySettings,
-                                  showAadhaar: e.target.checked,
-                                },
-                              }))
-                            }
-                          />
-                          <span>
-                            Show on Public Profile (only last 4 digits visible)
-                            {aadhaarPolicy === 'force_off'
-                              ? ' (Hidden by Policy)'
-                              : aadhaarPolicy === 'force_on'
-                                ? ' (Mandatory)'
-                                : ''}
-                          </span>
-                        </label>
-                        <p className="text-[11px] text-slate-600">
-                          {aadhaarVisible ? (
-                            aadhaarPreview ? (
-                              <>
-                                Public display:{' '}
-                                <span className="font-mono font-semibold text-slate-900">
-                                  {aadhaarPreview}
-                                </span>
-                              </>
-                            ) : (
-                              'Enter your Aadhaar number above to preview masked display (XXXX-XXXX-1234).'
-                            )
+
+                        <div className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              Upload Aadhaar Card (Image / PDF)
+                            </span>
+                            <input
+                              ref={aadhaarFileInputRef}
+                              type="file"
+                              accept="image/*,.pdf,application/pdf"
+                              onChange={(e) => handleIdentityDocUpload('aadhaar', e)}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              disabled={identityDocBusy === 'aadhaar' || busy}
+                              onClick={() => aadhaarFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
+                            >
+                              <Upload className="w-3 h-3" />
+                              {identityDocBusy === 'aadhaar'
+                                ? 'Uploading...'
+                                : formState.aadhaarDoc
+                                  ? 'Replace Aadhaar'
+                                  : 'Upload Aadhaar'}
+                            </button>
+                          </div>
+                          {formState.aadhaarDoc ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100">
+                              <span className="font-medium text-slate-800 truncate max-w-[200px]">
+                                {formState.aadhaarDoc.fileName} ({formatDocBytes(formState.aadhaarDoc.fileSize)})
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleIdentityDocAccess('aadhaar', 'inline')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  View
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleIdentityDocAccess('aadhaar', 'attachment')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  Download
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={identityDocBusy === 'aadhaar'}
+                                  onClick={() => handleIdentityDocRemove('aadhaar')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
                           ) : (
-                            'Hidden from public profile (saved privately only).'
+                            <p className="text-[11px] text-slate-400">No Aadhaar file uploaded yet (max 5 MB).</p>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 pt-0.5">
+                          <label
+                            className={`flex items-center gap-2 text-xs ${
+                              aadhaarLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={aadhaarLocked}
+                              checked={aadhaarVisible}
+                              onChange={(e) =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  visibilitySettings: {
+                                    ...s.visibilitySettings,
+                                    showAadhaar: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>
+                              Show Aadhaar Number on Public Profile (only last 4 digits visible)
+                              {aadhaarPolicy === 'force_off'
+                                ? ' (Hidden by Policy)'
+                                : aadhaarPolicy === 'force_on'
+                                  ? ' (Mandatory)'
+                                  : ''}
+                            </span>
+                          </label>
+
+                          <label
+                            className={`flex items-center gap-2 text-xs ${
+                              aadhaarDocLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={aadhaarDocLocked}
+                              checked={aadhaarDocVisible}
+                              onChange={(e) =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  visibilitySettings: {
+                                    ...s.visibilitySettings,
+                                    showAadhaarDoc: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>
+                              Show Uploaded Aadhaar Card Image on Public Profile
+                              {aadhaarDocPolicy === 'force_off'
+                                ? ' (Hidden by Policy)'
+                                : aadhaarDocPolicy === 'force_on'
+                                  ? ' (Mandatory)'
+                                  : ''}
+                            </span>
+                          </label>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600">
+                          {aadhaarVisible || aadhaarDocVisible ? (
+                            <>
+                              Public display:{' '}
+                              {aadhaarVisible && (
+                                <span className="font-mono font-semibold text-slate-900">
+                                  {aadhaarPreview || 'No number entered'}
+                                </span>
+                              )}
+                              {aadhaarVisible && aadhaarDocVisible && ' · '}
+                              {aadhaarDocVisible && (
+                                <span className="font-semibold text-emerald-700">
+                                  {formState.aadhaarDoc
+                                    ? 'Uploaded Aadhaar image visible'
+                                    : 'Upload Aadhaar image to display publicly'}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            'Number & uploaded image hidden from public profile (saved privately only).'
                           )}
                         </p>
                       </div>
 
-                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
                         <div>
                           <label className="block text-xs font-medium text-slate-700 mb-1">
-                            PAN Card Number
+                            PAN Card Number{' '}
+                            {formPolicies.mandatoryFields.panNumber && (
+                              <span className="text-red-600">*</span>
+                            )}
                           </label>
                           <input
                             type="text"
@@ -2165,48 +2849,150 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono uppercase bg-white"
                           />
                         </div>
-                        <label
-                          className={`flex items-center gap-2 text-xs ${
-                            panLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={panLocked}
-                            checked={panVisible}
-                            onChange={(e) =>
-                              setFormState((s) => ({
-                                ...s,
-                                visibilitySettings: {
-                                  ...s.visibilitySettings,
-                                  showPan: e.target.checked,
-                                },
-                              }))
-                            }
-                          />
-                          <span>
-                            Show on Public Profile (only last 5 digits visible)
-                            {panPolicy === 'force_off'
-                              ? ' (Hidden by Policy)'
-                              : panPolicy === 'force_on'
-                                ? ' (Mandatory)'
-                                : ''}
-                          </span>
-                        </label>
-                        <p className="text-[11px] text-slate-600">
-                          {panVisible ? (
-                            panPreview ? (
-                              <>
-                                Public display:{' '}
-                                <span className="font-mono font-semibold text-slate-900">
-                                  {panPreview}
-                                </span>
-                              </>
-                            ) : (
-                              'Enter your PAN number above to preview masked display (XXXXX1234F).'
-                            )
+
+                        <div className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              Upload PAN Card (Image / PDF)
+                            </span>
+                            <input
+                              ref={panFileInputRef}
+                              type="file"
+                              accept="image/*,.pdf,application/pdf"
+                              onChange={(e) => handleIdentityDocUpload('pan', e)}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              disabled={identityDocBusy === 'pan' || busy}
+                              onClick={() => panFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
+                            >
+                              <Upload className="w-3 h-3" />
+                              {identityDocBusy === 'pan'
+                                ? 'Uploading...'
+                                : formState.panDoc
+                                  ? 'Replace PAN'
+                                  : 'Upload PAN'}
+                            </button>
+                          </div>
+                          {formState.panDoc ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100">
+                              <span className="font-medium text-slate-800 truncate max-w-[200px]">
+                                {formState.panDoc.fileName} ({formatDocBytes(formState.panDoc.fileSize)})
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleIdentityDocAccess('pan', 'inline')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  View
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleIdentityDocAccess('pan', 'attachment')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  Download
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={identityDocBusy === 'pan'}
+                                  onClick={() => handleIdentityDocRemove('pan')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
                           ) : (
-                            'Hidden from public profile (saved privately only).'
+                            <p className="text-[11px] text-slate-400">No PAN file uploaded yet (max 5 MB).</p>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 pt-0.5">
+                          <label
+                            className={`flex items-center gap-2 text-xs ${
+                              panLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={panLocked}
+                              checked={panVisible}
+                              onChange={(e) =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  visibilitySettings: {
+                                    ...s.visibilitySettings,
+                                    showPan: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>
+                              Show PAN Number on Public Profile (only last 5 digits visible)
+                              {panPolicy === 'force_off'
+                                ? ' (Hidden by Policy)'
+                                : panPolicy === 'force_on'
+                                  ? ' (Mandatory)'
+                                  : ''}
+                            </span>
+                          </label>
+
+                          <label
+                            className={`flex items-center gap-2 text-xs ${
+                              panDocLocked ? 'text-slate-400' : 'text-slate-700 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={panDocLocked}
+                              checked={panDocVisible}
+                              onChange={(e) =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  visibilitySettings: {
+                                    ...s.visibilitySettings,
+                                    showPanDoc: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>
+                              Show Uploaded PAN Card Image on Public Profile
+                              {panDocPolicy === 'force_off'
+                                ? ' (Hidden by Policy)'
+                                : panDocPolicy === 'force_on'
+                                  ? ' (Mandatory)'
+                                  : ''}
+                            </span>
+                          </label>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600">
+                          {panVisible || panDocVisible ? (
+                            <>
+                              Public display:{' '}
+                              {panVisible && (
+                                <span className="font-mono font-semibold text-slate-900">
+                                  {panPreview || 'No PAN entered'}
+                                </span>
+                              )}
+                              {panVisible && panDocVisible && ' · '}
+                              {panDocVisible && (
+                                <span className="font-semibold text-emerald-700">
+                                  {formState.panDoc
+                                    ? 'Uploaded PAN image visible'
+                                    : 'Upload PAN image to display publicly'}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            'Number & uploaded image hidden from public profile (saved privately only).'
                           )}
                         </p>
                       </div>
@@ -2216,9 +3002,256 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
+            {/* Health / Medical Insurance Policies */}
+            <div className="border-t border-slate-100 pt-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-blue-700" />
+                    Health / Medical Insurance{' '}
+                    {formPolicies.mandatoryFields.healthInsurance && (
+                      <span className="text-red-600">*</span>
+                    )}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Add one or more health insurance policies, set renewal reminders, and control whether each policy appears on your Public Emergency Profile. Upload full policy PDFs inside Medical Vault → Health Insurance.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormState((s) => ({
+                        ...s,
+                        hasHealthInsurance: true,
+                        healthInsurances:
+                          s.healthInsurances.length > 0
+                            ? s.healthInsurances
+                            : [createEmptyInsurancePolicy()],
+                      }))
+                    }
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+                      formState.hasHealthInsurance
+                        ? 'bg-blue-700 text-white border-blue-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Yes, Have Insurance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormState((s) => ({
+                        ...s,
+                        hasHealthInsurance: false,
+                      }))
+                    }
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+                      !formState.hasHealthInsurance
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+
+              {formState.hasHealthInsurance && (
+                <div className="space-y-3">
+                  {formState.healthInsurances.map((policy, idx) => (
+                    <div
+                      key={policy.id || `ins-${idx}`}
+                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                          Policy #{idx + 1}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={policy.showOnPublicProfile !== false}
+                              onChange={(e) => {
+                                const next = [...formState.healthInsurances];
+                                next[idx] = { ...policy, showOnPublicProfile: e.target.checked };
+                                setFormState((s) => ({ ...s, healthInsurances: next }));
+                              }}
+                            />
+                            Show on Public Profile
+                          </label>
+                          {formState.healthInsurances.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  healthInsurances: s.healthInsurances.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Insurance Company <span className="text-red-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g. HDFC ERGO, Star Health, ICICI Lombard"
+                            value={policy.insuranceCompany}
+                            onChange={(e) => {
+                              const next = [...formState.healthInsurances];
+                              next[idx] = { ...policy, insuranceCompany: e.target.value };
+                              setFormState((s) => ({ ...s, healthInsurances: next }));
+                            }}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Customer / Client / Member ID (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Member / TPA ID"
+                            value={policy.memberId || ''}
+                            onChange={(e) => {
+                              const next = [...formState.healthInsurances];
+                              next[idx] = { ...policy, memberId: e.target.value };
+                              setFormState((s) => ({ ...s, healthInsurances: next }));
+                            }}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Policy Number <span className="text-red-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Policy / Certificate No."
+                            value={policy.policyNumber}
+                            onChange={(e) => {
+                              const next = [...formState.healthInsurances];
+                              next[idx] = { ...policy, policyNumber: e.target.value };
+                              setFormState((s) => ({ ...s, healthInsurances: next }));
+                            }}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Policy Expiry Date{' '}
+                            {formPolicies.mandatoryFields.healthInsurance && (
+                              <span className="text-red-600">*</span>
+                            )}
+                          </label>
+                          <input
+                            type="date"
+                            value={policy.expiryDate}
+                            onChange={(e) => {
+                              const next = [...formState.healthInsurances];
+                              next[idx] = { ...policy, expiryDate: e.target.value };
+                              setFormState((s) => ({ ...s, healthInsurances: next }));
+                            }}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Agent Contact Number
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Agent / TPA Helpline"
+                            value={policy.agentContactNumber || ''}
+                            onChange={(e) => {
+                              const next = [...formState.healthInsurances];
+                              next[idx] = { ...policy, agentContactNumber: e.target.value };
+                              setFormState((s) => ({ ...s, healthInsurances: next }));
+                            }}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end pb-1.5 space-y-1.5">
+                          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={policy.renewalReminderEnabled !== false}
+                              onChange={(e) => {
+                                const next = [...formState.healthInsurances];
+                                next[idx] = { ...policy, renewalReminderEnabled: e.target.checked };
+                                setFormState((s) => ({ ...s, healthInsurances: next }));
+                              }}
+                            />
+                            Set Renewal Reminder
+                          </label>
+                          {policy.renewalReminderEnabled !== false && (
+                            <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                              <span>Remind</span>
+                              <select
+                                value={policy.reminderDaysBefore ?? 30}
+                                onChange={(e) => {
+                                  const next = [...formState.healthInsurances];
+                                  next[idx] = {
+                                    ...policy,
+                                    reminderDaysBefore: Number(e.target.value),
+                                  };
+                                  setFormState((s) => ({ ...s, healthInsurances: next }));
+                                }}
+                                className="border border-slate-300 rounded px-2 py-0.5 bg-white text-[11px]"
+                              >
+                                <option value={7}>7 days before</option>
+                                <option value={15}>15 days before</option>
+                                <option value={30}>30 days before</option>
+                                <option value={60}>60 days before</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormState((s) => ({
+                          ...s,
+                          healthInsurances: [...s.healthInsurances, createEmptyInsurancePolicy()],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Additional Policy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('vault')}
+                      className="text-xs font-semibold text-[#354BFF] hover:underline"
+                    >
+                      Upload Policy Copy in Medical Vault →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Public Field Visibility Controls (Mandatory Fields Locked, Government IDs Opt-In) */}
-            <div className="border-t border-slate-100 pt-4">
-              <div className="mb-3">
+            <div className="border-t border-slate-100 pt-4 space-y-4">
+              <div>
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <Eye className="w-4 h-4 text-blue-700" />
                   Public Field Visibility Controls
@@ -2231,6 +3264,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 {(Object.keys(DEFAULT_VISIBILITY_SETTINGS) as (keyof PatientVisibilitySettings)[]).map((key) => {
                   const forced = forcedPolicies[key] || 'auto';
                   const isPolicyMandatory =
+                    (key === 'showBloodGroup' && formPolicies.publicMandatoryFields.bloodGroup) ||
                     (key === 'showAllergies' && formPolicies.publicMandatoryFields.allergies) ||
                     (key === 'showEmergencyContacts' && formPolicies.publicMandatoryFields.emergencyContacts);
                   const isLocked = forced !== 'auto' || isPolicyMandatory;
@@ -2274,6 +3308,78 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     </label>
                   );
                 })}
+              </div>
+
+              {/* Selective Medical Vault Folder Sharing on Public Profile */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formState.publicVaultEnabled}
+                      onChange={(e) =>
+                        setFormState((s) => ({ ...s, publicVaultEnabled: e.target.checked }))
+                      }
+                    />
+                    <Folder className="w-4 h-4 text-blue-700" />
+                    Show Selected Medical Vault Folders on Public Emergency Profile
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setTab('vault')}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    Manage Medical Vault Folders →
+                  </button>
+                </div>
+                {formState.publicVaultEnabled ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-slate-600">
+                      Select which vault folders responders can open from your Public Profile link:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'root', name: 'Unfiled Records', category: 'general' },
+                        ...activePatientFolders.map((f) => ({
+                          id: f.id,
+                          name: f.name,
+                          category: f.category,
+                        })),
+                      ].map((folderOption) => {
+                        const selected = formState.publicVaultFolderIds.includes(folderOption.id);
+                        return (
+                          <label
+                            key={folderOption.id}
+                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                              selected
+                                ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setFormState((s) => ({
+                                  ...s,
+                                  publicVaultFolderIds: checked
+                                    ? Array.from(new Set([...s.publicVaultFolderIds, folderOption.id]))
+                                    : s.publicVaultFolderIds.filter((fid) => fid !== folderOption.id),
+                                }));
+                              }}
+                            />
+                            <span>{folderOption.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Medical Vault files remain completely private unless enabled above.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -2321,11 +3427,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <p className="text-xs text-slate-500">
                   {isCardUsable
                     ? 'Watermark-free card preview, print, download, and public URL sharing unlocked for your active plan.'
-                    : trialExpired
-                      ? 'Your 3-day trial plan has expired. Card scan, download, and copy are disabled until a new plan is purchased or renewed.'
-                      : isCardDisabledByUser
-                        ? 'Card access is currently disabled by you. Re-enable your card to unlock QR scans, NFC taps, downloads, and link copying.'
-                        : 'Card scan, download, and copy are disabled until an active plan is verified.'}
+                    : 'Customize your card template, adjust your photo, and send your card design for approval. Download, copy, screenshots, and print unlock once payment or admin approval is verified.'}
                 </p>
               </div>
               {activePatient && isCardUsable && (
@@ -2350,52 +3452,68 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   Create Patient Profile
                 </button>
               </div>
-            ) : !hasActivePlan ? (
-              <div className="bg-white border border-amber-200 rounded-xl p-8 text-center max-w-2xl mx-auto">
-                <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto" />
-                <h3 className="mt-4 text-lg font-bold text-slate-900">
-                  {trialExpired
-                    ? `3-Day Trial Expired for ${activePatient.fullName}`
-                    : `No Active Plan for ${activePatient.fullName}`}
-                </h3>
-                <p className="mt-2 text-sm text-slate-600">
-                  {trialExpired
-                    ? 'Your 3-day LIFORA trial has ended. Card scan, download, copy, and public profile link are now disabled.'
-                    : 'Card scan, download, and copy are disabled for this patient profile because there is no active plan yet.'}
-                  {activePatientOrders.some((o) => o.status === 'pending')
-                    ? ' You have a pending payment waiting for administrator approval.'
-                    : ' Purchase or renew a plan below to re-enable your card, downloads, copy tools, and public emergency link.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setTab('orders')}
-                  className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  {trialExpired ? 'Renew / Purchase Plan' : 'Go to Plans & Payment'}
-                </button>
-              </div>
-            ) : isCardDisabledByUser ? (
-              <div className="bg-white border border-red-200 rounded-xl p-8 text-center max-w-2xl mx-auto">
-                <Power className="w-10 h-10 text-red-600 mx-auto" />
-                <h3 className="mt-4 text-lg font-bold text-slate-900">
-                  Card Disabled by You
-                </h3>
-                <p className="mt-2 text-sm text-slate-600">
-                  No medical information is accessible when this card is scanned or tapped via NFC. Card download, print, and public URL copying are also paused while disabled.
-                </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleToggleDisableCard(false)}
-                  className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-                >
-                  <Power className="w-4 h-4" />
-                  Re-enable Card Access
-                </button>
-              </div>
             ) : (
-              <CardArtworkStudio patient={activePatient} mode="customer" isApproved={true} />
+              <div className="space-y-4">
+                {!hasActivePlan ? (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                        {trialExpired
+                          ? `3-Day Trial Expired for ${activePatient.fullName}`
+                          : `Pre-Payment Design Preview — ${activePatient.fullName}`}
+                      </p>
+                      <p className="text-xs text-amber-900">
+                        You can customize your template, adjust your photo, and click &ldquo;Send Card for Approval&rdquo; below. Copy, screenshots, right-click, download, and printing remain blocked until payment is verified or an admin activates your card.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('orders')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      {trialExpired ? 'Renew / Purchase Plan' : 'Go to Plans & Payment'}
+                    </button>
+                  </div>
+                ) : isCardDisabledByUser ? (
+                  <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-red-900 flex items-center gap-1.5">
+                        <Power className="w-4 h-4 text-red-600 shrink-0" />
+                        Card Disabled by You
+                      </p>
+                      <p className="text-xs text-red-800">
+                        Downloads, printing, and public scans are paused while your card is disabled. Re-enable card access anytime.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleToggleDisableCard(false)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      Re-enable Card Access
+                    </button>
+                  </div>
+                ) : null}
+
+                <CardArtworkStudio
+                  patient={activePatient}
+                  mode="customer"
+                  isApproved={isCardUsable}
+                  disabledReason={
+                    !hasActivePlan
+                      ? trialExpired
+                        ? 'Your 3-day trial has expired. Complete payment or contact admin approval to unlock download, copy, and printing.'
+                        : 'Pre-payment preview only. Complete payment or request administrator card activation to unlock download, copy, and printing.'
+                      : isCardDisabledByUser
+                        ? 'Your card is currently disabled. Re-enable card access to download, print, or share your public link.'
+                        : undefined
+                  }
+                />
+              </div>
             )}
           </div>
         )}
@@ -2489,6 +3607,34 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         {selectedProduct.description && (
                           <p className="text-slate-600">{selectedProduct.description}</p>
                         )}
+                        <div
+                          className={`p-2 rounded-md border text-[11px] font-medium ${
+                            selectedProduct.fulfillmentType === 'self_print'
+                              ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          }`}
+                        >
+                          {selectedProduct.fulfillmentType === 'self_print' ? (
+                            <>
+                              <span className="font-bold">Self-Print Plan:</span> Pay and print/download your CR80 Health ID card yourself once verified.
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-bold">Printed &amp; Dispatched Plan:</span> Professionally printed card dispatched to your registered address:{' '}
+                              {activePatient.address ? (
+                                <span className="font-semibold">{activePatient.address}</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setTab('profile')}
+                                  className="underline font-bold text-amber-800 ml-1"
+                                >
+                                  Add shipping address in Medical Profile
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-500">
                           Patient: <span className="font-semibold text-slate-700">{activePatient.fullName}</span> ({activePatient.cardSerial})
                         </p>
@@ -2725,7 +3871,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     showAllPatientOrders || !activePatient ? orders : activePatientOrders;
                   const oq = orderSearch.trim().toLowerCase();
                   const displayedOrders = baseOrders.filter((o) => {
-                    if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+                    if (orderStatusFilter === 'paid_all') {
+                      if (!isPaidOrderStatus(o.status)) return false;
+                    } else if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) {
+                      return false;
+                    }
                     if (orderMethodFilter !== 'all' && o.paymentMethod !== orderMethodFilter) return false;
                     if (!oq) return true;
                     const patName =
@@ -2760,7 +3910,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             options: [
                               { value: 'all', label: 'All Statuses' },
                               { value: 'pending', label: 'Pending' },
+                              { value: 'paid_all', label: 'Approved / Completed / Verified' },
                               { value: 'approved', label: 'Approved' },
+                              { value: 'completed', label: 'Completed' },
+                              { value: 'done', label: 'Done' },
+                              { value: 'verified', label: 'Verified' },
                               { value: 'rejected', label: 'Rejected' },
                               { value: 'refunded', label: 'Refunded' },
                             ],
@@ -2829,7 +3983,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                                     <td className="py-2.5 pr-3 font-semibold capitalize">
                                       <span
                                         className={
-                                          o.status === 'approved'
+                                          isPaidOrderStatus(o.status)
                                             ? 'text-emerald-700'
                                             : o.status === 'rejected'
                                               ? 'text-red-700'
@@ -3074,6 +4228,52 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   </div>
                 );
               })()}
+            </div>
+          </div>
+        )}
+        {identityPreviewDoc && (
+          <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4 no-print">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">{identityPreviewDoc.label}</h3>
+                  <p className="text-xs text-slate-500">{identityPreviewDoc.fileName}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={identityPreviewDoc.url}
+                    download={identityPreviewDoc.fileName}
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setIdentityPreviewDoc(null)}
+                    className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+                    aria-label="Close document preview"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 bg-slate-100 p-4 overflow-auto flex items-center justify-center min-h-[420px]">
+                {identityPreviewDoc.mimeType.startsWith('image/') ? (
+                  <img
+                    src={identityPreviewDoc.url}
+                    alt={identityPreviewDoc.fileName}
+                    className="max-w-full max-h-[70vh] object-contain rounded-lg shadow"
+                  />
+                ) : (
+                  <iframe
+                    src={identityPreviewDoc.url}
+                    title={identityPreviewDoc.fileName}
+                    className="w-full h-[70vh] rounded-lg border border-slate-200 bg-white"
+                  />
+                )}
+              </div>
             </div>
           </div>
         )}

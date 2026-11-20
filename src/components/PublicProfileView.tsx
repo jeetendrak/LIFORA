@@ -3,11 +3,16 @@ import {
   AlertTriangle,
   ArrowLeft,
   Building2,
+  Download,
   Droplets,
+  Eye,
+  FileText,
+  FolderOpen,
   Globe,
   HeartPulse,
   MapPin,
   Phone,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Stethoscope,
@@ -21,7 +26,12 @@ import {
 } from '../lib/firestoreApi';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
-import { parseExpiryMs, type PublicProfileDoc, type SupportedLanguage } from '../types/lifora';
+import {
+  parseExpiryMs,
+  type PublicIdentityDocSummary,
+  type PublicProfileDoc,
+  type SupportedLanguage,
+} from '../types/lifora';
 
 interface PublicProfileViewProps {
   slug?: string;
@@ -50,6 +60,112 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
   const [loading, setLoading] = useState(Boolean(slug || serial));
   const [error, setError] = useState<string | null>(null);
   const [lookupValue, setLookupValue] = useState(slug || serial || '');
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  const [publicIdentityUrls, setPublicIdentityUrls] = useState<{
+    aadhaar?: string;
+    pan?: string;
+  }>({});
+  const [busyIdentityDoc, setBusyIdentityDoc] = useState<'aadhaar' | 'pan' | null>(null);
+  const [identityDocError, setIdentityDocError] = useState<string | null>(null);
+
+  const resolvePublicIdentityUrl = async (
+    docMeta: PublicIdentityDocSummary,
+    docType: 'aadhaar' | 'pan',
+    disposition: 'inline' | 'attachment'
+  ): Promise<string> => {
+    if (docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl) {
+      return docMeta.downloadUrl;
+    }
+    if (!profile?.slug) {
+      throw new Error('Public profile slug missing.');
+    }
+    const resp = await fetch('/api/public/vault/sign-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug: profile.slug,
+        fileId: docMeta.fileId,
+        docType,
+        disposition,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!resp.ok || !data.url) {
+      throw new Error(data.error || 'Unable to open shared identity document');
+    }
+    return data.url;
+  };
+
+  const handleOpenPublicIdentityDoc = async (
+    docMeta: PublicIdentityDocSummary,
+    docType: 'aadhaar' | 'pan',
+    disposition: 'inline' | 'attachment'
+  ) => {
+    setBusyIdentityDoc(docType);
+    setIdentityDocError(null);
+    try {
+      const url = await resolvePublicIdentityUrl(docMeta, docType, disposition);
+      const a = document.createElement('a');
+      a.href = url;
+      if (disposition === 'attachment') {
+        a.download = docMeta.fileName || `${docType}-card`;
+      } else {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      setIdentityDocError(
+        err instanceof Error ? err.message : 'Unable to access shared identity document.'
+      );
+    } finally {
+      setBusyIdentityDoc(null);
+    }
+  };
+
+  const handleOpenSharedVaultFile = async (
+    fileId: string,
+    fileName: string,
+    disposition: 'inline' | 'attachment'
+  ) => {
+    if (!profile?.slug) return;
+    setBusyFileId(fileId);
+    setVaultError(null);
+    try {
+      const resp = await fetch('/api/public/vault/sign-read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: profile.slug, fileId, disposition }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!resp.ok || !data.url) {
+        throw new Error(data.error || 'Unable to open shared document');
+      }
+      if (disposition === 'attachment') {
+        const a = document.createElement('a');
+        a.href = data.url;
+        a.download = fileName || 'medical-document';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } else {
+        const a = document.createElement('a');
+        a.href = data.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Unable to access shared document.');
+    } finally {
+      setBusyFileId(null);
+    }
+  };
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,6 +269,53 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
       active = false;
     };
   }, [slug, serial]);
+
+  useEffect(() => {
+    if (!profile?.isActive || !profile.slug) {
+      setPublicIdentityUrls({});
+      return;
+    }
+    let cancelled = false;
+    const loadImagePreview = async (
+      docType: 'aadhaar' | 'pan',
+      docMeta?: PublicIdentityDocSummary | null
+    ) => {
+      if (!docMeta || !docMeta.mimeType?.startsWith('image/')) return;
+      try {
+        const url =
+          docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl
+            ? docMeta.downloadUrl
+            : await fetch('/api/public/vault/sign-read', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  slug: profile.slug,
+                  fileId: docMeta.fileId,
+                  docType,
+                  disposition: 'inline',
+                }),
+              })
+                .then((r) => r.json())
+                .then((d: { url?: string }) => d.url || '');
+        if (!cancelled && url) {
+          setPublicIdentityUrls((prev) => ({ ...prev, [docType]: url }));
+        }
+      } catch {
+        // Fallback button remains available if preview image fails
+      }
+    };
+    setPublicIdentityUrls({});
+    loadImagePreview('aadhaar', profile.publicAadhaarDoc);
+    loadImagePreview('pan', profile.publicPanDoc);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    profile?.isActive,
+    profile?.slug,
+    profile?.publicAadhaarDoc?.fileId,
+    profile?.publicPanDoc?.fileId,
+  ]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -306,15 +469,17 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                 </div>
               </div>
 
-              <div className="bg-red-50 border border-red-200 rounded-xl px-5 py-3 text-center">
-                <p className="text-xs font-semibold text-red-700 flex items-center justify-center gap-1">
-                  <Droplets className="w-3.5 h-3.5" />
-                  {t('bloodGroup')}
-                </p>
-                <p className="mt-0.5 text-2xl font-bold font-mono text-red-700">
-                  {profile.bloodGroup || '—'}
-                </p>
-              </div>
+              {profile.bloodGroup && (
+                <div className="bg-red-50 border border-red-200 rounded-xl px-5 py-3 text-center">
+                  <p className="text-xs font-semibold text-red-700 flex items-center justify-center gap-1">
+                    <Droplets className="w-3.5 h-3.5" />
+                    {t('bloodGroup')}
+                  </p>
+                  <p className="mt-0.5 text-2xl font-bold font-mono text-red-700">
+                    {profile.bloodGroup}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Medical Details Grid */}
@@ -443,52 +608,325 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
               </div>
             </div>
 
-            {(profile.maskedAadhaar || profile.maskedPan) && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6">
+            {Array.isArray(profile.healthInsurances) && profile.healthInsurances.length > 0 && (
+              <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-700" />
+                  {t('healthInsurance')}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {profile.healthInsurances.map((ins, idx) => (
+                    <div
+                      key={ins.id || idx}
+                      className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 space-y-2 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-medium text-emerald-700">
+                            {t('insuranceCompany')}
+                          </p>
+                          <p className="text-sm font-bold text-slate-950">
+                            {ins.insuranceCompany || 'Health Policy'}
+                          </p>
+                        </div>
+                        {ins.expiryDate && (
+                          <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 font-mono text-[11px] text-slate-700">
+                            {t('expiryDate')}: {ins.expiryDate}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/60">
+                        <div>
+                          <p className="text-[11px] text-slate-500">{t('policyNumber')}</p>
+                          <p className="font-mono font-semibold text-slate-900">
+                            {ins.policyNumber || '—'}
+                          </p>
+                        </div>
+                        {ins.memberId && (
+                          <div>
+                            <p className="text-[11px] text-slate-500">{t('memberId')}</p>
+                            <p className="font-mono font-semibold text-slate-900">
+                              {ins.memberId}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                      {ins.agentContactNumber && (
+                        <div className="pt-1 flex items-center justify-between gap-2 border-t border-emerald-200/60">
+                          <span className="text-[11px] text-slate-600">{t('agentContact')}</span>
+                          <a
+                            href={`tel:${ins.agentContactNumber}`}
+                            className="font-mono font-semibold text-blue-700 hover:underline"
+                          >
+                            {ins.agentContactNumber}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {profile.publicVaultEnabled &&
+              Array.isArray(profile.publicVaultFolders) &&
+              profile.publicVaultFolders.length > 0 && (
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <FolderOpen className="w-4 h-4 text-blue-700" />
+                    {t('sharedDocuments')}
+                  </h2>
+                  {vaultError && (
+                    <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {vaultError}
+                    </p>
+                  )}
+                  <div className="space-y-4">
+                    {profile.publicVaultFolders.map((folder) => {
+                      const folderFiles = (profile.publicVaultFiles || []).filter(
+                        (f) => f.folderId === folder.id
+                      );
+                      return (
+                        <div
+                          key={folder.id}
+                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                              <FolderOpen className="w-3.5 h-3.5 text-blue-700" />
+                              {folder.name}
+                            </p>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {folderFiles.length} file(s)
+                            </span>
+                          </div>
+                          {folderFiles.length === 0 ? (
+                            <p className="text-xs text-slate-500">No files in this folder yet.</p>
+                          ) : (
+                            <div className="divide-y divide-slate-200/80 bg-white rounded-lg border border-slate-200">
+                              {folderFiles.map((file) => (
+                                <div
+                                  key={file.id}
+                                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold text-slate-900 truncate">
+                                        {file.fileName}
+                                      </p>
+                                      {file.recordDate && (
+                                        <p className="text-[11px] font-mono text-slate-500">
+                                          {file.recordDate}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={busyFileId === file.id}
+                                      onClick={() =>
+                                        handleOpenSharedVaultFile(file.id, file.fileName, 'inline')
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      {t('openDocument')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyFileId === file.id}
+                                      onClick={() =>
+                                        handleOpenSharedVaultFile(file.id, file.fileName, 'attachment')
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      Save
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+            {(profile.maskedAadhaar ||
+              profile.maskedPan ||
+              profile.publicAadhaarDoc ||
+              profile.publicPanDoc) && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-blue-700" />
                   {t('governmentIds')}
                 </h2>
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {profile.maskedAadhaar && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                      <span className="text-xs font-medium text-slate-500">{t('aadhaarCard')}</span>
-                      <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
-                        {maskAadhaarNumber(profile.maskedAadhaar)}
-                      </span>
+                {identityDocError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {identityDocError}
+                  </p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {(profile.maskedAadhaar || profile.publicAadhaarDoc) && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-medium text-slate-500">{t('aadhaarCard')}</span>
+                        {profile.maskedAadhaar && (
+                          <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
+                            {maskAadhaarNumber(profile.maskedAadhaar)}
+                          </span>
+                        )}
+                      </div>
+                      {profile.publicAadhaarDoc && (
+                        <div className="border-t border-slate-200 pt-3 space-y-2">
+                          {publicIdentityUrls.aadhaar && (
+                            <img
+                              src={publicIdentityUrls.aadhaar}
+                              alt="Uploaded Aadhaar Card"
+                              className="w-full max-h-48 object-contain rounded-lg border border-slate-200 bg-white p-1"
+                            />
+                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-600 truncate max-w-[180px]">
+                              {profile.publicAadhaarDoc.fileName}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyIdentityDoc === 'aadhaar'}
+                                onClick={() =>
+                                  handleOpenPublicIdentityDoc(
+                                    profile.publicAadhaarDoc!,
+                                    'aadhaar',
+                                    'inline'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyIdentityDoc === 'aadhaar'}
+                                onClick={() =>
+                                  handleOpenPublicIdentityDoc(
+                                    profile.publicAadhaarDoc!,
+                                    'aadhaar',
+                                    'attachment'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
+                              >
+                                <Download className="w-3 h-3" />
+                                Save
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
-                  {profile.maskedPan && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                      <span className="text-xs font-medium text-slate-500">{t('panCard')}</span>
-                      <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
-                        {maskPanNumber(profile.maskedPan)}
-                      </span>
+                  {(profile.maskedPan || profile.publicPanDoc) && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-medium text-slate-500">{t('panCard')}</span>
+                        {profile.maskedPan && (
+                          <span className="text-sm font-mono font-bold tracking-wider text-slate-900">
+                            {maskPanNumber(profile.maskedPan)}
+                          </span>
+                        )}
+                      </div>
+                      {profile.publicPanDoc && (
+                        <div className="border-t border-slate-200 pt-3 space-y-2">
+                          {publicIdentityUrls.pan && (
+                            <img
+                              src={publicIdentityUrls.pan}
+                              alt="Uploaded PAN Card"
+                              className="w-full max-h-48 object-contain rounded-lg border border-slate-200 bg-white p-1"
+                            />
+                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-600 truncate max-w-[180px]">
+                              {profile.publicPanDoc.fileName}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyIdentityDoc === 'pan'}
+                                onClick={() =>
+                                  handleOpenPublicIdentityDoc(
+                                    profile.publicPanDoc!,
+                                    'pan',
+                                    'inline'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyIdentityDoc === 'pan'}
+                                onClick={() =>
+                                  handleOpenPublicIdentityDoc(
+                                    profile.publicPanDoc!,
+                                    'pan',
+                                    'attachment'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
+                              >
+                                <Download className="w-3 h-3" />
+                                Save
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
             )}
 
-            <hr className="border-t border-slate-300" />
-            <footer className="pb-2 text-center text-xs sm:text-sm font-medium text-slate-600">
-              Need a LIFORA Card? Get yours at:{' '}
-              <a
-                href={cardFooter.websiteUrl || 'https://lifora-care.in'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-bold text-[#11126B] hover:text-[#354BFF] underline underline-offset-2"
-              >
-                {(cardFooter.websiteUrl || 'https://lifora-care.in').replace(/^https?:\/\//i, '').replace(/\/+$/, '')}
-              </a>
-              <span className="mx-2 text-slate-400">|</span>
-              <a
-                href={`tel:${(cardFooter.contactNumber || '+91 84850 88836').replace(/\s+/g, '')}`}
-                className="font-semibold text-slate-800 hover:text-[#354BFF]"
-              >
-                ☎ {cardFooter.contactNumber || '+91 84850 88836'}
-              </a>
-            </footer>
+            {cardFooter.footerVisible !== false && (
+              <>
+                <hr className="border-t border-slate-300" />
+                <footer className="pb-2 text-center text-xs sm:text-sm font-medium text-slate-600">
+                  {cardFooter.publicProfileFooterText || 'Need a LIFORA Card? Get yours at:'}{' '}
+                  {cardFooter.websiteVisible !== false && (
+                    <a
+                      href={cardFooter.websiteUrl || 'https://lifora-care.in'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-[#11126B] hover:text-[#354BFF] underline underline-offset-2"
+                    >
+                      {(cardFooter.websiteUrl || 'https://lifora-care.in')
+                        .replace(/^https?:\/\//i, '')
+                        .replace(/\/+$/, '')}
+                    </a>
+                  )}
+                  {cardFooter.contactVisible === true && cardFooter.contactNumber?.trim() && (
+                    <>
+                      <span className="mx-2 text-slate-400">|</span>
+                      <a
+                        href={`tel:${cardFooter.contactNumber.trim().replace(/\s+/g, '')}`}
+                        className="font-semibold text-slate-800 hover:text-[#354BFF]"
+                      >
+                        ☎ {cardFooter.contactNumber.trim()}
+                      </a>
+                    </>
+                  )}
+                </footer>
+              </>
+            )}
           </div>
         ) : null}
       </main>

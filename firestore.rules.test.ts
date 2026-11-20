@@ -112,7 +112,7 @@ export const DIRTY_DOZEN_CASES: AdversarialTestCase[] = [
   },
   {
     id: 12,
-    name: 'Unverified user or poisoned document ID write',
+    name: 'Unverified non-password user or poisoned document ID write',
     actorRole: 'unverified',
     operation: 'create',
     path: `patients/${'x'.repeat(200)}`,

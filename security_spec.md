@@ -6,8 +6,8 @@
 2. **No Self-Promotion**: An `admin` can manage operational resources and customer accounts, but CANNOT modify their own `role_assignments/{uid}` role, CANNOT grant `super_admin` to anyone, and CANNOT modify `system`-scoped `app_settings`.
 3. **Immutable Audit Trail**: `audit_logs` and `security_events` are strictly append-only (`allow update, delete: if false`). Even `super_admin` cannot erase or mutate historical audit records.
 4. **PII Isolation & Query Enforcement**: `patients/{patientId}` and `users/{userId}` never allow blanket `list` reads by non-admins; `list` queries on `patients`, `orders`, `cards`, and `support_tickets` enforce `resource.data.ownerId == request.auth.uid` (or `userId == request.auth.uid`) for customers.
-5. **Payment & Order Integrity**: Customers can create orders ONLY with `status: 'pending'` and `paymentMethod` in `['online', 'offline_upi', 'bank_transfer']`. Only `admin` or `super_admin` can approve, reject, refund, or issue `complimentary`/`trial` orders.
-6. **Verified Identity & Temporal Integrity**: All authenticated writes require `request.auth.token.email_verified == true` and enforce `createdAt == request.time` on creation and `updatedAt == request.time` on updates.
+5. **Payment & Order Integrity**: Customers can create orders ONLY with `status: 'pending'` and `paymentMethod` in `['razorpay', 'google_pay', 'upi_id']`. Only `admin` or `super_admin` can approve (`approved`, `completed`, `done`, `verified`), reject, refund, or issue `complimentary`/`trial` orders.
+6. **Verified Identity & Temporal Integrity**: All administrative writes require `request.auth.token.email_verified == true` (`isVerified()`). Customer self-writes require `isCustomerAuth()` (`email_verified == true` or `sign_in_provider == 'password'`) and enforce `createdAt == request.time` on creation and `updatedAt == request.time` on updates.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 

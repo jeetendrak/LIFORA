@@ -4,11 +4,13 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { writeSecurityEvent } from './lib/firestoreApi';
 import { AdminDashboard } from './components/AdminDashboard';
+import { AuthPanel } from './components/AuthModal';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { LegalPolicyPage } from './components/LegalPolicyPage';
 import { PublicProfileView } from './components/PublicProfileView';
+import { SiteCatalogPage } from './components/SiteCatalogPages';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
 
 interface RouteLocationState {
@@ -136,7 +138,7 @@ function UnauthorizedView({
 
 function RouterOutlet() {
   const { pathname, search, hash, navigate } = usePathname();
-  const { firebaseUser, role, loading, authError, signInWithGoogle } = useAuth();
+  const { firebaseUser, role, loading } = useAuth();
 
   // Public QR / NFC routes (always accessible immediately without auth or session loading)
   const publicRoute = parsePublicRoute(pathname, search, hash);
@@ -176,6 +178,30 @@ function RouterOutlet() {
     return <LegalPolicyPage policyType="terms" onNavigate={navigate} />;
   }
 
+  if (cleanRoutePath === '/products' || cleanRoutePath.startsWith('/collections/')) {
+    return <SiteCatalogPage page="products" onNavigate={navigate} />;
+  }
+
+  if (
+    cleanRoutePath === '/our-story' ||
+    cleanRoutePath === '/about-us' ||
+    cleanRoutePath === '/pages/about-us'
+  ) {
+    return <SiteCatalogPage page="our-story" onNavigate={navigate} />;
+  }
+
+  if (
+    cleanRoutePath === '/faqs' ||
+    cleanRoutePath === '/faq' ||
+    cleanRoutePath === '/pages/faqs'
+  ) {
+    return <SiteCatalogPage page="faqs" onNavigate={navigate} />;
+  }
+
+  if (cleanRoutePath === '/shop') {
+    return <SiteCatalogPage page="shop" onNavigate={navigate} />;
+  }
+
   if (publicRoute.isPublicRoute) {
     return (
       <PublicProfileView
@@ -205,45 +231,21 @@ function RouterOutlet() {
 
   if (!firebaseUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
-          <img
-            src="/assets/aistudio/lifora-logo_c905edd0.png"
-            alt="LIFORA"
-            referrerPolicy="no-referrer"
-            className="h-20 w-auto mx-auto object-contain"
-          />
-          <h1 className="mt-4 text-lg font-bold text-slate-900">Authentication Required</h1>
-          <p className="mt-2 text-xs text-slate-600">
-            Sign in with your verified Google account to access your LIFORA workspace.
-          </p>
-          {authError && (
-            <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 text-left">
-              {authError}
-            </div>
-          )}
-          <div className="mt-6 flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={async () => {
-                const resolved = await signInWithGoogle();
-                if (resolved === 'super_admin') navigate('/super-admin');
-                else if (resolved === 'admin') navigate('/admin');
-                else if (resolved === 'customer') navigate('/dashboard');
-              }}
-              className="px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
-            >
-              Sign In with Google
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
-            >
-              Back to Home
-            </button>
-          </div>
-        </div>
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-4">
+        <AuthPanel
+          onSuccess={(resolved) => {
+            if (resolved === 'super_admin') navigate('/super-admin');
+            else if (resolved === 'admin') navigate('/admin');
+            else navigate('/dashboard');
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+        >
+          Back to Home
+        </button>
       </div>
     );
   }

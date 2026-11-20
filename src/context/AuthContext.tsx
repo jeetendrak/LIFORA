@@ -1,11 +1,14 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
   multiFactor,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -51,6 +54,14 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   hasPermission: (key: PermissionKey) => boolean;
   signInWithGoogle: () => Promise<UserRole | null>;
+  signInWithPassword: (identifier: string, password: string) => Promise<UserRole | null>;
+  signUpWithPassword: (params: {
+    displayName: string;
+    email: string;
+    password: string;
+    username?: string;
+  }) => Promise<UserRole | null>;
+  clearAuthError: () => void;
   signOut: () => Promise<void>;
   sendResetPassword: (email: string) => Promise<void>;
   getIdToken: () => Promise<string | null>;
@@ -192,19 +203,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
     // Ensure users/{uid} document exists
+    const isBuiltInTestAccount = email === 'testuser@lifora-care.in';
     const userSnap = await getDoc(userRef);
     if (!userSnap.exists()) {
       try {
         await setDoc(userRef, {
           uid: user.uid,
           email,
-          displayName: user.displayName || email.split('@')[0] || 'LIFORA User',
+          username: isBuiltInTestAccount ? 'testuser' : email.split('@')[0],
+          displayName:
+            user.displayName || (isBuiltInTestAccount ? 'Test User' : email.split('@')[0] || 'LIFORA User'),
           phone: user.phoneNumber || '',
           role: resolvedRole,
           status: 'active',
           accessType: 'standard',
           mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
           preferredLanguage: 'en',
+          isTestUser: isBuiltInTestAccount,
           lastLoginAt: new Date().toISOString(),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -217,10 +232,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } else {
       const existingUser = userSnap.data() as UserProfile;
+      if (
+        existingUser.status === 'suspended' ||
+        existingUser.status === 'inactive' ||
+        existingUser.status === 'deleted'
+      ) {
+        await firebaseSignOut(auth);
+        throw new Error('This account has been disabled by an administrator. Contact LIFORA support.');
+      }
       const shouldDowngradeUserDoc =
         !isBootstrap && resolvedRole === 'customer' && existingUser.role !== 'customer';
       await updateDoc(userRef, {
         ...(shouldDowngradeUserDoc ? { role: 'customer' } : {}),
+        ...(isBuiltInTestAccount && !existingUser.username ? { username: 'testuser', isTestUser: true } : {}),
         lastLoginAt: new Date().toISOString(),
         mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
         updatedAt: serverTimestamp(),
@@ -286,7 +310,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         unsubUser = onSnapshot(
           doc(db, 'users', user.uid),
           (snap) => {
-            if (snap.exists()) setUserProfile(snap.data() as UserProfile);
+            if (snap.exists()) {
+              const prof = snap.data() as UserProfile;
+              if (
+                prof.status === 'suspended' ||
+                prof.status === 'inactive' ||
+                prof.status === 'deleted'
+              ) {
+                setUserProfile(null);
+                setAuthError('Your account has been disabled by an administrator.');
+                void firebaseSignOut(auth);
+                return;
+              }
+              setUserProfile(prof);
+            }
           },
           (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
         );
@@ -370,6 +407,116 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const resolveLoginEmail = (rawIdentifier: string): string => {
+    const clean = rawIdentifier.trim().toLowerCase();
+    if (!clean) return '';
+    if (clean.includes('@')) return clean;
+    if (clean === 'testuser') return 'testuser@lifora-care.in';
+    return `${clean}@lifora-care.in`;
+  };
+
+  const formatPasswordAuthError = (err: any): string => {
+    const code = err?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      return `Email/Password Sign-In is not enabled yet in Firebase Authentication for project "${firebaseConfig.projectId}". Open Firebase Console → Authentication → Sign-in method → Enable Email/Password.`;
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'Invalid username/email or password. Please verify your credentials and try again.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many failed login attempts. Please wait a few minutes and try again.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Try signing in instead.';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password must be at least 6 characters long.';
+    }
+    return err instanceof Error ? err.message : 'Authentication failed';
+  };
+
+  const signInWithPassword = async (
+    identifier: string,
+    password: string
+  ): Promise<UserRole | null> => {
+    setAuthError(null);
+    const loginEmail = resolveLoginEmail(identifier);
+    if (!loginEmail || !password) {
+      setAuthError('Please enter both username/email and password.');
+      return null;
+    }
+    const isBuiltInTestCreds =
+      (identifier.trim().toLowerCase() === 'testuser' || loginEmail === 'testuser@lifora-care.in') &&
+      password === 'liforatest@123';
+
+    try {
+      const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
+      const r = await resolveAndBootstrapUser(cred.user);
+      return r;
+    } catch (err: any) {
+      const code = err?.code || '';
+      // Auto-provision the default testuser / liforatest@123 account on first login if not yet in Firebase Auth
+      if (
+        isBuiltInTestCreds &&
+        (code === 'auth/user-not-found' || code === 'auth/invalid-credential')
+      ) {
+        try {
+          const created = await createUserWithEmailAndPassword(
+            auth,
+            'testuser@lifora-care.in',
+            'liforatest@123'
+          );
+          await updateProfile(created.user, { displayName: 'Test User' }).catch(() => null);
+          const r = await resolveAndBootstrapUser(created.user);
+          return r;
+        } catch (createErr: any) {
+          // auth/email-already-in-use means account exists (so earlier failure was real) or disabled
+          if (createErr?.code === 'auth/operation-not-allowed') {
+            setAuthError(formatPasswordAuthError(createErr));
+          } else {
+            setAuthError(formatPasswordAuthError(err));
+          }
+          return null;
+        }
+      }
+      setAuthError(formatPasswordAuthError(err));
+      return null;
+    }
+  };
+
+  const signUpWithPassword = async (params: {
+    displayName: string;
+    email: string;
+    password: string;
+    username?: string;
+  }): Promise<UserRole | null> => {
+    setAuthError(null);
+    const cleanEmail = params.email.trim().toLowerCase();
+    const cleanName = params.displayName.trim();
+    if (!cleanEmail || !params.password || !cleanName) {
+      setAuthError('Please provide your full name, email address, and password.');
+      return null;
+    }
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => null);
+      const r = await resolveAndBootstrapUser(cred.user);
+      if (params.username?.trim()) {
+        await updateDoc(doc(db, 'users', cred.user.uid), {
+          username: params.username.trim().toLowerCase().slice(0, 64),
+          displayName: cleanName.slice(0, 120),
+          updatedAt: serverTimestamp(),
+        }).catch(() => null);
+      }
+      return r;
+    } catch (err: any) {
+      setAuthError(formatPasswordAuthError(err));
+      return null;
+    }
+  };
+
+  const clearAuthError = () => setAuthError(null);
+
   const signOut = async () => {
     if (firebaseUser) {
       await writeAuditLog({
@@ -429,6 +576,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isSuperAdmin: effectiveRole === 'super_admin',
         hasPermission,
         signInWithGoogle,
+        signInWithPassword,
+        signUpWithPassword,
+        clearAuthError,
         signOut,
         sendResetPassword,
         getIdToken,

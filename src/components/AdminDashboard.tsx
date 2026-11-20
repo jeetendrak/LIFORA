@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   BarChart3,
   Bell,
   Building2,
@@ -8,6 +9,7 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Globe,
   Layers,
@@ -23,16 +25,19 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  Sliders,
   Trash2,
   Upload,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
 import { jsPDF } from 'jspdf';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  adminApprovePatientCardDirectly,
   adminReplaceLostCard,
   adminReviewOrder,
   adminUpdateCardProduction,
@@ -62,15 +67,17 @@ import {
   DEFAULT_BRANDING,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
+  FORM_MANDATORY_FIELD_LABELS,
   TRIAL_DURATION_DAYS,
   VISIBILITY_FIELD_LABELS,
+  formatPaymentMethodLabel,
+  isPaidOrderStatus,
   type AdminForcedVisibility,
   type AuditLogEntry,
   type CardFooterConfig,
-  formatPaymentMethodLabel,
   type CardRecord,
-  type CardTemplate,
   type OrderRecord,
+  type OrderStatus,
   type PatientProfile,
   type PatientVisibilitySettings,
   type PaymentMethodsConfig,
@@ -122,6 +129,7 @@ const ADMIN_TABS: { id: string; label: string; perm?: PermissionKey; icon: React
   { id: 'products', label: 'Products', perm: 'productManagement', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'website-content', label: 'Website Content', perm: 'websiteManagement', icon: <Settings className="w-4 h-4" /> },
   { id: 'branding', label: 'Branding', perm: 'brandingManagement', icon: <Palette className="w-4 h-4" /> },
+  { id: 'form-field-policies', label: 'Mandatory Field Settings', perm: 'patientManagement', icon: <Sliders className="w-4 h-4" /> },
   { id: 'languages', label: 'Language Management', perm: 'translationManagement', icon: <Globe className="w-4 h-4" /> },
   { id: 'reports', label: 'Reports', perm: 'reports', icon: <FileText className="w-4 h-4" /> },
   { id: 'support', label: 'Support', perm: 'support', icon: <LifeBuoy className="w-4 h-4" /> },
@@ -195,6 +203,8 @@ export function AdminDashboard({
   const [newCustomerEmail, setNewCustomerEmail] = useState('');
 
   // Selected entities for editing / production
+  const [selectedCustomerUid, setSelectedCustomerUid] = useState<string | null>(null);
+  const [previewModalPatient, setPreviewModalPatient] = useState<PatientProfile | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [editingPatient, setEditingPatient] = useState<PatientProfile | null>(null);
   const [vaultPatient, setVaultPatient] = useState<PatientProfile | null>(null);
@@ -225,6 +235,7 @@ export function AdminDashboard({
   const [prodName, setProdName] = useState('');
   const [prodPrice, setProdPrice] = useState('499');
   const [prodType, setProdType] = useState<ProductItem['cardType']>('nfc_qr_pvc');
+  const [prodFulfillment, setProdFulfillment] = useState<'self_print' | 'dispatched'>('dispatched');
 
   // Template editor
   const [tplName, setTplName] = useState('LIFORA Brand Theme');
@@ -365,6 +376,22 @@ export function AdminDashboard({
     return [...defaults, ...Array.from(new Set(extras))];
   }, [patients]);
 
+  const userMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of users) map.set(u.uid, u);
+    return map;
+  }, [users]);
+
+  const getOwnerInfo = (ownerId?: string) => {
+    if (!ownerId) return { name: 'Unknown Owner', email: '', username: '' };
+    const u = userMap.get(ownerId);
+    return {
+      name: u?.displayName || u?.username || u?.email || ownerId,
+      email: u?.email || '',
+      username: u?.username || '',
+    };
+  };
+
   const filteredPatients = useMemo(() => {
     const q = patientSearch.trim().toLowerCase();
     return patients.filter((pat) => {
@@ -373,6 +400,7 @@ export function AdminDashboard({
       if (patientPublicFilter === 'visible' && !pat.publicVisible) return false;
       if (patientPublicFilter === 'hidden' && pat.publicVisible) return false;
       if (!q) return true;
+      const owner = userMap.get(pat.ownerId);
       return (
         pat.fullName.toLowerCase().includes(q) ||
         pat.cardSerial.toLowerCase().includes(q) ||
@@ -381,25 +409,37 @@ export function AdminDashboard({
         (pat.allergies || '').toLowerCase().includes(q) ||
         (pat.conditions || '').toLowerCase().includes(q) ||
         (pat.doctorName || '').toLowerCase().includes(q) ||
-        (pat.hospitalName || '').toLowerCase().includes(q)
+        (pat.hospitalName || '').toLowerCase().includes(q) ||
+        (owner?.displayName || '').toLowerCase().includes(q) ||
+        (owner?.email || '').toLowerCase().includes(q) ||
+        (owner?.username || '').toLowerCase().includes(q)
       );
     });
-  }, [patients, patientSearch, patientBloodFilter, patientStatusFilter, patientPublicFilter]);
+  }, [patients, userMap, patientSearch, patientBloodFilter, patientStatusFilter, patientPublicFilter]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return orders.filter((ord) => {
-      if (orderStatusFilter !== 'all' && ord.status !== orderStatusFilter) return false;
+      if (orderStatusFilter === 'paid_all') {
+        if (!isPaidOrderStatus(ord.status)) return false;
+      } else if (orderStatusFilter !== 'all' && ord.status !== orderStatusFilter) {
+        return false;
+      }
       if (orderMethodFilter !== 'all' && ord.paymentMethod !== orderMethodFilter) return false;
       if (!q) return true;
+      const pat = patients.find((p) => p.id === ord.patientId);
+      const owner = userMap.get(ord.userId);
       return (
         ord.id.toLowerCase().includes(q) ||
         ord.customerEmail.toLowerCase().includes(q) ||
+        (ord.customerName || '').toLowerCase().includes(q) ||
         ord.productName.toLowerCase().includes(q) ||
-        (ord.transactionRef || '').toLowerCase().includes(q)
+        (ord.transactionRef || '').toLowerCase().includes(q) ||
+        (pat?.fullName || '').toLowerCase().includes(q) ||
+        (owner?.displayName || '').toLowerCase().includes(q)
       );
     });
-  }, [orders, orderSearch, orderStatusFilter, orderMethodFilter]);
+  }, [orders, patients, userMap, orderSearch, orderStatusFilter, orderMethodFilter]);
 
   const filteredCards = useMemo(() => {
     const q = cardSearch.trim().toLowerCase();
@@ -407,14 +447,17 @@ export function AdminDashboard({
       if (cardStatusFilter !== 'all' && card.productionStatus !== cardStatusFilter) return false;
       if (!q) return true;
       const pat = patients.find((p) => p.id === card.patientId);
+      const owner = userMap.get(card.ownerId);
       return (
         card.serialNumber.toLowerCase().includes(q) ||
         card.publicSlug.toLowerCase().includes(q) ||
         card.productionStatus.toLowerCase().includes(q) ||
-        (pat?.fullName || '').toLowerCase().includes(q)
+        (pat?.fullName || '').toLowerCase().includes(q) ||
+        (owner?.displayName || '').toLowerCase().includes(q) ||
+        (owner?.email || '').toLowerCase().includes(q)
       );
     });
-  }, [cards, patients, cardSearch, cardStatusFilter]);
+  }, [cards, patients, userMap, cardSearch, cardStatusFilter]);
 
   const filteredStudioPatients = useMemo(() => {
     const q = studioPatientSearch.trim().toLowerCase();
@@ -427,13 +470,16 @@ export function AdminDashboard({
         if (publicProfileVisibilityFilter === 'hidden' && p.publicVisible) return false;
       }
       if (!q) return true;
+      const owner = userMap.get(p.ownerId);
       return (
         p.fullName.toLowerCase().includes(q) ||
         p.cardSerial.toLowerCase().includes(q) ||
-        p.publicSlug.toLowerCase().includes(q)
+        p.publicSlug.toLowerCase().includes(q) ||
+        (owner?.displayName || '').toLowerCase().includes(q) ||
+        (owner?.email || '').toLowerCase().includes(q)
       );
     });
-  }, [patients, studioPatientSearch, activeTab, publicProfileVisibilityFilter]);
+  }, [patients, userMap, studioPatientSearch, activeTab, publicProfileVisibilityFilter]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -546,9 +592,9 @@ export function AdminDashboard({
       totalPatients: patients.length,
       activeCards: cards.filter((c) => ['delivered', 'pending', 'printed', 'dispatched'].includes(c.productionStatus)).length,
       pendingPayments: orders.filter((o) => o.status === 'pending').length,
-      successfulPayments: orders.filter((o) => o.status === 'approved').length,
+      successfulPayments: orders.filter((o) => isPaidOrderStatus(o.status)).length,
       totalRevenue: orders
-        .filter((o) => o.status === 'approved')
+        .filter((o) => isPaidOrderStatus(o.status))
         .reduce((sum, o) => sum + (Number(o.amount) || 0), 0),
       complimentaryAccounts: customers.filter((u) => u.accessType === 'complimentary').length,
       trialAccounts: customers.filter((u) => u.accessType === 'trial').length,
@@ -560,10 +606,59 @@ export function AdminDashboard({
   }, [users, patients, orders, cards]);
 
   const selectedPatient = patients.find((p) => p.id === selectedPatientId) || patients[0] || null;
+  const selectedCustomer = selectedCustomerUid
+    ? users.find((u) => u.uid === selectedCustomerUid) || null
+    : null;
 
   const notify = (msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(null), 4000);
+  };
+
+  const handleOpenIdentityDoc = async (
+    pat: PatientProfile,
+    docType: 'aadhaar' | 'pan',
+    disposition: 'inline' | 'attachment'
+  ) => {
+    const docMeta = docType === 'aadhaar' ? pat.aadhaarDoc : pat.panDoc;
+    if (!docMeta) return;
+    if (docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl) {
+      window.open(docMeta.downloadUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const token = await getIdToken();
+    if (!token) {
+      notify('Session expired. Please sign in again.');
+      return;
+    }
+    const resp = await fetch('/api/vault/sign-read', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fileId: docMeta.fileId,
+        patientId: pat.id,
+        docType,
+        disposition,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!resp.ok || !data.url) {
+      notify(data.error || `Unable to open ${docType.toUpperCase()} document.`);
+      return;
+    }
+    if (disposition === 'attachment') {
+      const a = document.createElement('a');
+      a.href = data.url;
+      a.download = docMeta.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      window.open(data.url, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const handleCreateCustomerInvite = async (e: React.FormEvent) => {
@@ -998,185 +1093,502 @@ export function AdminDashboard({
           {/* 2. CUSTOMERS */}
           {activeTab === 'customers' && (
             <div className="space-y-6">
-              <form
-                onSubmit={handleCreateCustomerInvite}
-                className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
-              >
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Customer Name</label>
-                  <input
-                    required
-                    type="text"
-                    value={newCustomerName}
-                    onChange={(e) => setNewCustomerName(e.target.value)}
-                    placeholder="Full Name"
-                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Google Email</label>
-                  <input
-                    required
-                    type="email"
-                    value={newCustomerEmail}
-                    onChange={(e) => setNewCustomerEmail(e.target.value)}
-                    placeholder="customer@example.com"
-                    className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  Create Customer Invite
-                </button>
-              </form>
+              {selectedCustomer ? (
+                (() => {
+                  const custPatients = patients.filter((p) => p.ownerId === selectedCustomer.uid);
+                  const custOrders = orders.filter((o) => o.userId === selectedCustomer.uid);
+                  return (
+                    <div className="space-y-6">
+                      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCustomerUid(null)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#354BFF] hover:text-[#11126B]"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            Back to Customers List
+                          </button>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <h2 className="text-base font-bold text-slate-900">
+                              {selectedCustomer.displayName || selectedCustomer.email}
+                            </h2>
+                            {selectedCustomer.username && (
+                              <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 rounded">
+                                @{selectedCustomer.username}
+                              </span>
+                            )}
+                            {selectedCustomer.isTestUser && (
+                              <span className="px-2 py-0.5 text-[11px] font-bold bg-indigo-50 text-[#11126B] border border-indigo-200 rounded">
+                                Test User Account
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-bold rounded capitalize ${
+                                selectedCustomer.status === 'active'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}
+                            >
+                              {selectedCustomer.status}
+                            </span>
+                            <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-600 rounded capitalize">
+                              {selectedCustomer.accessType}
+                            </span>
+                          </div>
+                          <p className="text-xs font-mono text-slate-500">
+                            Email: {selectedCustomer.email} · UID: {selectedCustomer.uid}
+                          </p>
+                        </div>
 
-              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Registered Customers ({allCustomerUsers.length})
-                  </h2>
-                </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCustomerUserByAdmin({
+                                user: selectedCustomer,
+                                updates: {
+                                  status: selectedCustomer.status === 'active' ? 'suspended' : 'active',
+                                },
+                                actorRole: role,
+                                reason: 'Admin status toggle from customer detail',
+                              }).then(() => notify(`Updated ${selectedCustomer.email} status`))
+                            }
+                            className={`px-3 py-1.5 rounded-lg font-semibold ${
+                              selectedCustomer.status === 'active'
+                                ? 'bg-red-50 text-red-700 hover:bg-red-100 border border-red-200'
+                                : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            }`}
+                          >
+                            {selectedCustomer.status === 'active' ? 'Disable / Suspend User' : 'Enable / Activate User'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleGrantComplimentaryOrTrial(selectedCustomer, 'complimentary')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold"
+                          >
+                            Grant Complimentary
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleGrantComplimentaryOrTrial(selectedCustomer, 'trial')}
+                            className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
+                          >
+                            Grant 3-Day Trial
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCreatePatientForCustomer(selectedCustomer)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+                          >
+                            + Add Patient Profile
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendResetPassword(selectedCustomer.email).then(() =>
+                                notify(`Password reset email dispatched to ${selectedCustomer.email}`)
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                          >
+                            Reset Password
+                          </button>
+                        </div>
+                      </div>
 
-                <SearchFilterBar
-                  searchValue={customerSearch}
-                  onSearchChange={setCustomerSearch}
-                  searchPlaceholder="Search customer name, email, phone, or UID..."
-                  filters={[
-                    {
-                      id: 'cust-status',
-                      label: 'Status',
-                      value: customerStatusFilter,
-                      onChange: setCustomerStatusFilter,
-                      options: [
-                        { value: 'all', label: 'All Statuses' },
-                        { value: 'active', label: 'Active' },
-                        { value: 'suspended', label: 'Suspended' },
-                        { value: 'inactive', label: 'Inactive' },
-                        { value: 'deleted', label: 'Deleted' },
-                      ],
-                    },
-                    {
-                      id: 'cust-access',
-                      label: 'Access',
-                      value: customerAccessFilter,
-                      onChange: setCustomerAccessFilter,
-                      options: [
-                        { value: 'all', label: 'All Access Types' },
-                        { value: 'standard', label: 'Standard' },
-                        { value: 'trial', label: '3-Day Trial' },
-                        { value: 'complimentary', label: 'Complimentary' },
-                      ],
-                    },
-                  ]}
-                  totalCount={allCustomerUsers.length}
-                  filteredCount={customersList.length}
-                  itemLabel="customers"
-                />
+                      {/* Owned Patient Profiles (including unpaid & approval requested) */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900">
+                              Patient Profiles Added by {selectedCustomer.displayName || selectedCustomer.email} ({custPatients.length})
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              Preview unpaid cards, approve cards active directly without payment, or inspect public emergency pages.
+                            </p>
+                          </div>
+                        </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 text-slate-500">
-                      <tr>
-                        <th className="py-2 pr-3">Customer</th>
-                        <th className="py-2 pr-3">Status</th>
-                        <th className="py-2 pr-3">Access</th>
-                        <th className="py-2 pr-3">Profiles / Orders</th>
-                        <th className="py-2">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {customersList.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-6 text-center text-slate-500">
-                            No matching customers found.
-                          </td>
-                        </tr>
-                      ) : (
-                        customersList.map((cust) => {
-                          const custPatients = patients.filter((p) => p.ownerId === cust.uid);
-                          const custOrders = orders.filter((o) => o.userId === cust.uid);
-                          return (
-                            <tr key={cust.uid}>
-                              <td className="py-3 pr-3">
-                                <p className="font-semibold text-slate-900">{cust.displayName}</p>
-                                <p className="font-mono text-slate-500">{cust.email}</p>
-                              </td>
-                              <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
-                              <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
-                              <td className="py-3 pr-3 font-mono tabular-nums">
-                                {custPatients.length} patients · {custOrders.length} orders
-                              </td>
-                              <td className="py-3 flex flex-wrap gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCustomerUserByAdmin({
-                                      user: cust,
-                                      updates: { status: cust.status === 'active' ? 'suspended' : 'active' },
-                                      actorRole: role,
-                                      reason: 'Admin status toggle',
-                                    }).then(() => notify(`Updated ${cust.email} status`))
-                                  }
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                                >
-                                  {cust.status === 'active' ? 'Suspend' : 'Activate'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
-                                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
-                                >
-                                  Grant Complimentary
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
-                                  className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
-                                >
-                                  Grant 3-Day Trial
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCreatePatientForCustomer(cust)}
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                                >
-                                  + Patient
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    sendResetPassword(cust.email).then(() =>
-                                      notify(`Password reset email dispatched to ${cust.email}`)
-                                    )
-                                  }
-                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                                >
-                                  Reset Password
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    deleteUserByRetentionPolicy(cust.uid, role, 'Retention policy deletion').then(() =>
-                                      notify(`Deleted user record ${cust.email}`)
-                                    )
-                                  }
-                                  className="p-1 rounded text-red-600 hover:bg-red-50"
-                                  title="Delete per retention policy"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                        {custPatients.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-4 text-center">
+                            No patient profiles created under this user yet.
+                          </p>
+                        ) : (
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-200 text-slate-500">
+                              <tr>
+                                <th className="py-2 pr-3">Patient Name</th>
+                                <th className="py-2 pr-3">Serial / Public Slug</th>
+                                <th className="py-2 pr-3">Blood</th>
+                                <th className="py-2 pr-3">Card / Payment State</th>
+                                <th className="py-2">Admin Card &amp; Profile Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {custPatients.map((pat) => (
+                                <tr key={pat.id}>
+                                  <td className="py-3 pr-3">
+                                    <p className="font-bold text-slate-900">{pat.fullName}</p>
+                                    <p className="text-[11px] text-slate-500">
+                                      Owner: {selectedCustomer.displayName || selectedCustomer.email}
+                                    </p>
+                                  </td>
+                                  <td className="py-3 pr-3 font-mono">
+                                    {pat.cardSerial}
+                                    <p className="text-[11px] text-slate-500">/p/{pat.publicSlug}</p>
+                                  </td>
+                                  <td className="py-3 pr-3 font-mono font-bold text-red-700">{pat.bloodGroup}</td>
+                                  <td className="py-3 pr-3 space-y-1">
+                                    <span className="inline-block px-2 py-0.5 rounded bg-slate-100 font-mono capitalize">
+                                      {pat.cardStatus}
+                                    </span>
+                                    {pat.approvalRequested && pat.cardStatus === 'pending_payment' && !pat.adminApprovedActive && (
+                                      <span className="block text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 w-fit">
+                                        User Requested Card Approval
+                                      </span>
+                                    )}
+                                    {pat.adminApprovedActive && (
+                                      <span className="block text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 w-fit">
+                                        Admin Active
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 flex flex-wrap gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewModalPatient(pat)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-[#11126B] font-semibold"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      Preview Card
+                                    </button>
+                                    {(!pat.adminApprovedActive || pat.cardStatus === 'pending_payment') && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          adminApprovePatientCardDirectly({
+                                            patient: pat,
+                                            actorUid: firebaseUser!.uid,
+                                            actorRole: role,
+                                            reason: 'Approved active directly without payment by admin',
+                                            publicMandatoryFields: formPolicies.publicMandatoryFields,
+                                          }).then(() =>
+                                            notify(`Activated card & public profile for ${pat.fullName} without payment!`)
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                                      >
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        Approve Card Active
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => onNavigate(`/p/${pat.publicSlug}`)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      View Public Profile
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingPatient(pat)}
+                                      className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                    >
+                                      Edit Medical
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+
+                      {/* Orders & Payments for this Customer */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Orders &amp; Payment Verification ({custOrders.length})
+                        </h3>
+                        {custOrders.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-4 text-center">
+                            No orders placed by this user yet.
+                          </p>
+                        ) : (
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-200 text-slate-500">
+                              <tr>
+                                <th className="py-2 pr-3">Order / Patient</th>
+                                <th className="py-2 pr-3">Product</th>
+                                <th className="py-2 pr-3">Amount</th>
+                                <th className="py-2 pr-3">Method / Ref</th>
+                                <th className="py-2 pr-3">Status</th>
+                                <th className="py-2">Payment Decision</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {custOrders.map((ord) => {
+                                const pat = patients.find((p) => p.id === ord.patientId);
+                                return (
+                                  <tr key={ord.id}>
+                                    <td className="py-2.5 pr-3">
+                                      <p className="font-mono font-semibold">{ord.id}</p>
+                                      <p className="text-[11px] text-slate-600">
+                                        Patient: {pat?.fullName || ord.patientId}
+                                      </p>
+                                    </td>
+                                    <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
+                                    <td className="py-2.5 pr-3 font-mono">{ord.currency} {ord.amount}</td>
+                                    <td className="py-2.5 pr-3 font-mono">
+                                      {formatPaymentMethodLabel(ord.paymentMethod)}
+                                      {ord.upiId ? ` (${ord.upiId})` : ''} · {ord.transactionRef || '—'}
+                                    </td>
+                                    <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
+                                    <td className="py-2.5 flex flex-wrap gap-1.5">
+                                      {(['approved', 'completed', 'done', 'verified'] as Exclude<OrderStatus, 'pending'>[]).map((st) => (
+                                        <button
+                                          key={st}
+                                          type="button"
+                                          onClick={() =>
+                                            adminReviewOrder({
+                                              order: ord,
+                                              newStatus: st,
+                                              actorUid: firebaseUser!.uid,
+                                              actorRole: role,
+                                              reason: `Marked payment ${st} by admin`,
+                                            }).then(() => notify(`Order ${ord.id} marked ${st} & card activated!`))
+                                          }
+                                          className="px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold capitalize"
+                                        >
+                                          {st}
+                                        </button>
+                                      ))}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          adminReviewOrder({
+                                            order: ord,
+                                            newStatus: 'rejected',
+                                            actorUid: firebaseUser!.uid,
+                                            actorRole: role,
+                                            reason: 'Payment verification failed',
+                                          }).then(() => notify(`Rejected order ${ord.id}`))
+                                        }
+                                        className="px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                                      >
+                                        Reject
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <>
+                  <form
+                    onSubmit={handleCreateCustomerInvite}
+                    className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
+                  >
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Customer Name</label>
+                      <input
+                        required
+                        type="text"
+                        value={newCustomerName}
+                        onChange={(e) => setNewCustomerName(e.target.value)}
+                        placeholder="Full Name"
+                        className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+                      <input
+                        required
+                        type="email"
+                        value={newCustomerEmail}
+                        onChange={(e) => setNewCustomerEmail(e.target.value)}
+                        placeholder="customer@example.com"
+                        className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Create Customer Invite
+                    </button>
+                  </form>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Registered Customers ({allCustomerUsers.length}) — Click a user to manage profiles, unpaid cards &amp; payments
+                      </h2>
+                    </div>
+
+                    <SearchFilterBar
+                      searchValue={customerSearch}
+                      onSearchChange={setCustomerSearch}
+                      searchPlaceholder="Search customer name, username, email, phone, or UID..."
+                      filters={[
+                        {
+                          id: 'cust-status',
+                          label: 'Status',
+                          value: customerStatusFilter,
+                          onChange: setCustomerStatusFilter,
+                          options: [
+                            { value: 'all', label: 'All Statuses' },
+                            { value: 'active', label: 'Active' },
+                            { value: 'suspended', label: 'Suspended' },
+                            { value: 'inactive', label: 'Inactive' },
+                            { value: 'deleted', label: 'Deleted' },
+                          ],
+                        },
+                        {
+                          id: 'cust-access',
+                          label: 'Access',
+                          value: customerAccessFilter,
+                          onChange: setCustomerAccessFilter,
+                          options: [
+                            { value: 'all', label: 'All Access Types' },
+                            { value: 'standard', label: 'Standard' },
+                            { value: 'trial', label: '3-Day Trial' },
+                            { value: 'complimentary', label: 'Complimentary' },
+                          ],
+                        },
+                      ]}
+                      totalCount={allCustomerUsers.length}
+                      filteredCount={customersList.length}
+                      itemLabel="customers"
+                    />
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 text-slate-500">
+                          <tr>
+                            <th className="py-2 pr-3">Customer (Click for Detail)</th>
+                            <th className="py-2 pr-3">Status</th>
+                            <th className="py-2 pr-3">Access</th>
+                            <th className="py-2 pr-3">Profiles / Orders</th>
+                            <th className="py-2">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {customersList.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-6 text-center text-slate-500">
+                                No matching customers found.
                               </td>
                             </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                          ) : (
+                            customersList.map((cust) => {
+                              const custPatients = patients.filter((p) => p.ownerId === cust.uid);
+                              const custOrders = orders.filter((o) => o.userId === cust.uid);
+                              return (
+                                <tr key={cust.uid} className="hover:bg-slate-50/70">
+                                  <td className="py-3 pr-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedCustomerUid(cust.uid)}
+                                      className="text-left group"
+                                    >
+                                      <p className="font-semibold text-[#11126B] group-hover:underline flex items-center gap-1.5">
+                                        <span>{cust.displayName}</span>
+                                        {cust.username && (
+                                          <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                                            @{cust.username}
+                                          </span>
+                                        )}
+                                        {cust.isTestUser && (
+                                          <span className="text-[10px] font-bold bg-indigo-50 text-[#11126B] border border-indigo-200 px-1.5 py-0.5 rounded">
+                                            Test User
+                                          </span>
+                                        )}
+                                      </p>
+                                      <p className="font-mono text-slate-500">{cust.email}</p>
+                                    </button>
+                                  </td>
+                                  <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
+                                  <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
+                                  <td className="py-3 pr-3 font-mono tabular-nums">
+                                    {custPatients.length} patients · {custOrders.length} orders
+                                  </td>
+                                  <td className="py-3 flex flex-wrap gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedCustomerUid(cust.uid)}
+                                      className="px-2.5 py-1 rounded bg-[#11126B] hover:bg-[#2826A2] text-white font-semibold"
+                                    >
+                                      Open User Page
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCustomerUserByAdmin({
+                                          user: cust,
+                                          updates: { status: cust.status === 'active' ? 'suspended' : 'active' },
+                                          actorRole: role,
+                                          reason: 'Admin status toggle',
+                                        }).then(() => notify(`Updated ${cust.email} status`))
+                                      }
+                                      className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                    >
+                                      {cust.status === 'active' ? 'Disable' : 'Activate'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
+                                      className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
+                                    >
+                                      Complimentary
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
+                                      className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
+                                    >
+                                      3-Day Trial
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCreatePatientForCustomer(cust)}
+                                      className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                    >
+                                      + Patient
+                                    </button>
+                                    {!cust.isTestUser && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          deleteUserByRetentionPolicy(cust.uid, role, 'Retention policy deletion').then(() =>
+                                            notify(`Deleted user record ${cust.email}`)
+                                          )
+                                        }
+                                        className="p-1 rounded text-red-600 hover:bg-red-50"
+                                        title="Delete per retention policy"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1189,7 +1601,7 @@ export function AdminDashboard({
                 <SearchFilterBar
                   searchValue={patientSearch}
                   onSearchChange={setPatientSearch}
-                  searchPlaceholder="Search patient name, serial, slug, allergies, doctor..."
+                  searchPlaceholder="Search patient name, account owner, serial, slug, allergies, doctor..."
                   filters={[
                     {
                       id: 'pat-blood',
@@ -1238,7 +1650,8 @@ export function AdminDashboard({
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
-                      <th className="py-2 pr-3">Patient</th>
+                      <th className="py-2 pr-3">Patient Name</th>
+                      <th className="py-2 pr-3">Account Owner (Added By)</th>
                       <th className="py-2 pr-3">Serial / Slug</th>
                       <th className="py-2 pr-3">Blood</th>
                       <th className="py-2 pr-3">Card Status</th>
@@ -1249,68 +1662,133 @@ export function AdminDashboard({
                   <tbody className="divide-y divide-slate-100">
                     {filteredPatients.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                        <td colSpan={7} className="py-6 text-center text-slate-500">
                           No matching patient profiles found.
                         </td>
                       </tr>
                     ) : (
-                      filteredPatients.map((pat) => (
-                      <tr key={pat.id}>
-                        <td className="py-2.5 pr-3 font-semibold text-slate-900">{pat.fullName}</td>
-                        <td className="py-2.5 pr-3 font-mono">{pat.cardSerial} · {pat.publicSlug}</td>
-                        <td className="py-2.5 pr-3 font-mono text-red-700 font-bold">{pat.bloodGroup}</td>
-                        <td className="py-2.5 pr-3 font-mono">{pat.cardStatus}</td>
-                        <td className="py-2.5 pr-3">{pat.publicVisible ? 'Visible' : 'Hidden'}</td>
-                        <td className="py-2.5 flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingPatient(pat)}
-                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded font-medium"
-                          >
-                            Edit Medical
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setVaultPatient(vaultPatient?.id === pat.id ? null : pat)}
-                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded font-medium"
-                          >
-                            {vaultPatient?.id === pat.id ? 'Close Vault' : 'Medical Vault'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPatientId(pat.id);
-                              setActiveTab('card-production');
-                            }}
-                            className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded font-medium"
-                          >
-                            Card Studio
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              upsertPatientProfile(
-                                { ...pat, cardStatus: pat.cardStatus === 'blocked' ? 'active' : 'blocked' },
-                                false,
-                                role,
-                                'Admin credential block/unblock'
-                              ).then(() => notify(`Updated card status for ${pat.fullName}`))
-                            }
-                            className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded font-medium"
-                          >
-                            {pat.cardStatus === 'blocked' ? 'Unblock' : 'Block Card'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPatientToDelete(pat)}
-                            className="px-2 py-1 bg-white border border-red-300 hover:bg-red-50 text-red-700 rounded font-medium inline-flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            Delete
-                          </button>
-                        </td>
-                        </tr>
-                      ))
+                      filteredPatients.map((pat) => {
+                        const owner = getOwnerInfo(pat.ownerId);
+                        return (
+                          <tr key={pat.id}>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                              <p>{pat.fullName}</p>
+                              {pat.approvalRequested && pat.cardStatus === 'pending_payment' && !pat.adminApprovedActive && (
+                                <span className="inline-block mt-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                  Approval Requested
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCustomerUid(pat.ownerId);
+                                  setActiveTab('customers');
+                                }}
+                                className="text-left hover:underline"
+                              >
+                                <p className="font-medium text-indigo-700">{owner.name}</p>
+                                {owner.email && (
+                                  <p className="text-[11px] font-mono text-slate-500">{owner.email}</p>
+                                )}
+                              </button>
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono">{pat.cardSerial} · {pat.publicSlug}</td>
+                            <td className="py-2.5 pr-3 font-mono text-red-700 font-bold">{pat.bloodGroup}</td>
+                            <td className="py-2.5 pr-3 font-mono">
+                              {pat.cardStatus}
+                              {pat.adminApprovedActive && (
+                                <span className="block text-[10px] text-emerald-700 font-sans font-semibold">
+                                  Admin Active
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pr-3">{pat.publicVisible ? 'Visible' : 'Hidden'}</td>
+                            <td className="py-2.5 flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewModalPatient(pat)}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-[#11126B] rounded font-semibold"
+                              >
+                                <Eye className="w-3 h-3" />
+                                Preview Card
+                              </button>
+                              {(!pat.adminApprovedActive || pat.cardStatus === 'pending_payment') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    adminApprovePatientCardDirectly({
+                                      patient: pat,
+                                      actorUid: firebaseUser!.uid,
+                                      actorRole: role,
+                                      reason: 'Approved active directly without payment',
+                                      publicMandatoryFields: formPolicies.publicMandatoryFields,
+                                    }).then(() => notify(`Activated card & public profile for ${pat.fullName}!`))
+                                  }
+                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-semibold"
+                                >
+                                  Approve Active (No Pay)
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onNavigate(`/p/${pat.publicSlug}`)}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded font-medium"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Public
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPatient(pat)}
+                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded font-medium"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVaultPatient(vaultPatient?.id === pat.id ? null : pat)}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded font-medium"
+                              >
+                                {vaultPatient?.id === pat.id ? 'Close Vault' : 'Vault'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPatientId(pat.id);
+                                  setActiveTab('card-production');
+                                }}
+                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-medium"
+                              >
+                                Studio
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  upsertPatientProfile(
+                                    { ...pat, cardStatus: pat.cardStatus === 'blocked' ? 'active' : 'blocked' },
+                                    false,
+                                    role,
+                                    'Admin credential block/unblock'
+                                  ).then(() => notify(`Updated card status for ${pat.fullName}`))
+                                }
+                                className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded font-medium"
+                              >
+                                {pat.cardStatus === 'blocked' ? 'Unblock' : 'Block'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPatientToDelete(pat)}
+                                className="px-2 py-1 bg-white border border-red-300 hover:bg-red-50 text-red-700 rounded font-medium inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1362,72 +1840,6 @@ export function AdminDashboard({
                 </div>
               )}
 
-              {editingPatient && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    await upsertPatientProfile(editingPatient, false, role, 'Admin medical record correction');
-                    setEditingPatient(null);
-                    notify('Patient record updated and logged.');
-                  }}
-                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">Edit Patient: {editingPatient.fullName}</h3>
-                    <button
-                      type="button"
-                      onClick={() => setEditingPatient(null)}
-                      className="text-xs text-slate-500 hover:text-slate-800"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                    <input
-                      value={editingPatient.fullName}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, fullName: e.target.value })}
-                      placeholder="Full Name"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                    <input
-                      value={editingPatient.bloodGroup}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, bloodGroup: e.target.value })}
-                      placeholder="Blood Group"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                    <input
-                      value={editingPatient.allergies || ''}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, allergies: e.target.value })}
-                      placeholder="Allergies"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                    <input
-                      value={editingPatient.conditions || ''}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, conditions: e.target.value })}
-                      placeholder="Medical Conditions"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                    <input
-                      value={editingPatient.doctorName || ''}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, doctorName: e.target.value })}
-                      placeholder="Doctor Name"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                    <input
-                      value={editingPatient.hospitalName || ''}
-                      onChange={(e) => setEditingPatient({ ...editingPatient, hospitalName: e.target.value })}
-                      placeholder="Hospital Name"
-                      className="border border-slate-300 rounded-lg px-3 py-2"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
-                  >
-                    Save Patient Changes (Audit Logged)
-                  </button>
-                </form>
-              )}
               {vaultPatient && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-5 py-3">
@@ -1675,7 +2087,7 @@ export function AdminDashboard({
               <SearchFilterBar
                 searchValue={orderSearch}
                 onSearchChange={setOrderSearch}
-                searchPlaceholder="Search order ID, customer email, product, or UTR..."
+                searchPlaceholder="Search order ID, patient name, account owner, email, product, or UTR..."
                 filters={[
                   {
                     id: 'ord-status',
@@ -1685,7 +2097,11 @@ export function AdminDashboard({
                     options: [
                       { value: 'all', label: 'All Statuses' },
                       { value: 'pending', label: 'Pending' },
+                      { value: 'paid_all', label: 'All Paid (Approved/Completed/Done/Verified)' },
                       { value: 'approved', label: 'Approved' },
+                      { value: 'completed', label: 'Completed' },
+                      { value: 'done', label: 'Done' },
+                      { value: 'verified', label: 'Verified' },
                       { value: 'rejected', label: 'Rejected' },
                       { value: 'refunded', label: 'Refunded' },
                     ],
@@ -1712,7 +2128,7 @@ export function AdminDashboard({
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">Order ID</th>
-                    <th className="py-2 pr-3">Customer</th>
+                    <th className="py-2 pr-3">Patient &amp; Account Owner</th>
                     <th className="py-2 pr-3">Product</th>
                     <th className="py-2 pr-3">Amount</th>
                     <th className="py-2 pr-3">Method / Ref</th>
@@ -1728,68 +2144,103 @@ export function AdminDashboard({
                       </td>
                     </tr>
                   ) : (
-                    filteredOrders.map((ord) => (
-                      <tr key={ord.id}>
-                        <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
-                        <td className="py-2.5 pr-3">{ord.customerEmail}</td>
-                        <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
-                        <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
-                        <td className="py-2.5 pr-3 font-mono">
-                          {formatPaymentMethodLabel(ord.paymentMethod)}
-                          {ord.upiId ? ` (${ord.upiId})` : ''} · {ord.transactionRef || '—'}
-                        </td>
-                        <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
-                        <td className="py-2.5 flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminReviewOrder({
-                                order: ord,
-                                newStatus: 'approved',
-                                actorUid: firebaseUser!.uid,
-                                actorRole: role,
-                                reason: 'Verified payment approved',
-                              }).then(() => notify(`Approved order ${ord.id}`))
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminReviewOrder({
-                                order: ord,
-                                newStatus: 'rejected',
-                                actorUid: firebaseUser!.uid,
-                                actorRole: role,
-                                reason: 'Payment verification failed',
-                              }).then(() => notify(`Rejected order ${ord.id}`))
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            Reject
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminReviewOrder({
-                                order: ord,
-                                newStatus: 'refunded',
-                                actorUid: firebaseUser!.uid,
-                                actorRole: role,
-                                reason: 'Refund processed by admin',
-                              }).then(() => notify(`Marked order ${ord.id} refunded`))
-                            }
-                            className="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium"
-                          >
-                            Refund
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    filteredOrders.map((ord) => {
+                      const pat = patients.find((p) => p.id === ord.patientId);
+                      const owner = getOwnerInfo(ord.userId);
+                      return (
+                        <tr key={ord.id}>
+                          <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold text-slate-900">
+                              Patient: {pat?.fullName || ord.patientId}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Owner: {ord.customerName || owner.name} ({ord.customerEmail})
+                            </p>
+                          </td>
+                          <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
+                          <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
+                          <td className="py-2.5 pr-3 font-mono">
+                            {formatPaymentMethodLabel(ord.paymentMethod)}
+                            {ord.upiId ? ` (${ord.upiId})` : ''} · {ord.transactionRef || '—'}
+                          </td>
+                          <td className="py-2.5 pr-3 font-semibold capitalize">
+                            <span
+                              className={
+                                isPaidOrderStatus(ord.status)
+                                  ? 'text-emerald-700'
+                                  : ord.status === 'rejected'
+                                    ? 'text-red-700'
+                                    : 'text-amber-700'
+                              }
+                            >
+                              {ord.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 flex flex-wrap gap-1">
+                            {(['approved', 'completed', 'done', 'verified'] as Exclude<OrderStatus, 'pending'>[]).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() =>
+                                  adminReviewOrder({
+                                    order: ord,
+                                    newStatus: st,
+                                    actorUid: firebaseUser!.uid,
+                                    actorRole: role,
+                                    reason: `Verified payment marked ${st}`,
+                                  }).then(() => notify(`Order ${ord.id} marked ${st} — card & public profile active!`))
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold capitalize"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                {st}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminReviewOrder({
+                                  order: ord,
+                                  newStatus: 'rejected',
+                                  actorUid: firebaseUser!.uid,
+                                  actorRole: role,
+                                  reason: 'Payment verification failed',
+                                }).then(() => notify(`Rejected order ${ord.id}`))
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                            >
+                              <XCircle className="w-3 h-3" />
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminReviewOrder({
+                                  order: ord,
+                                  newStatus: 'refunded',
+                                  actorUid: firebaseUser!.uid,
+                                  actorRole: role,
+                                  reason: 'Refund processed by admin',
+                                }).then(() => notify(`Marked order ${ord.id} refunded`))
+                              }
+                              className="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium"
+                            >
+                              Refund
+                            </button>
+                            {pat && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewModalPatient(pat)}
+                                className="px-2 py-1 rounded bg-indigo-50 text-[#11126B] hover:bg-indigo-100 font-medium"
+                              >
+                                Preview Card
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1805,7 +2256,7 @@ export function AdminDashboard({
               <SearchFilterBar
                 searchValue={cardSearch}
                 onSearchChange={setCardSearch}
-                searchPlaceholder="Search card serial, public slug, or patient name..."
+                searchPlaceholder="Search card serial, public slug, patient name, or account owner..."
                 filters={[
                   {
                     id: 'card-status',
@@ -1832,6 +2283,7 @@ export function AdminDashboard({
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">Serial Number</th>
+                    <th className="py-2 pr-3">Patient &amp; Account Owner</th>
                     <th className="py-2 pr-3">Public Slug</th>
                     <th className="py-2 pr-3">Production Status</th>
                     <th className="py-2">Actions</th>
@@ -1840,21 +2292,33 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-100">
                   {filteredCards.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-500">
+                      <td colSpan={5} className="py-6 text-center text-slate-500">
                         No matching card inventory records found.
                       </td>
                     </tr>
                   ) : (
                     filteredCards.map((card) => {
                       const pat = patients.find((p) => p.id === card.patientId);
+                      const owner = getOwnerInfo(card.ownerId);
                       return (
                         <tr key={card.id}>
                           <td className="py-2.5 pr-3 font-mono font-semibold">{card.serialNumber}</td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold text-slate-900">{pat?.fullName || card.patientId}</p>
+                            <p className="text-[11px] text-slate-500">Owner: {owner.name}</p>
+                          </td>
                           <td className="py-2.5 pr-3 font-mono">{card.publicSlug}</td>
                           <td className="py-2.5 pr-3 font-mono capitalize">{card.productionStatus}</td>
                           <td className="py-2.5 flex flex-wrap gap-1.5">
                             {pat && (
                               <>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewModalPatient(pat)}
+                                  className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-[#11126B] font-semibold"
+                                >
+                                  Preview
+                                </button>
                                 {(['printed', 'dispatched', 'delivered', 'blocked'] as const).map((st) => (
                                   <button
                                     key={st}
@@ -1912,7 +2376,7 @@ export function AdminDashboard({
                       type="text"
                       value={studioPatientSearch}
                       onChange={(e) => setStudioPatientSearch(e.target.value)}
-                      placeholder="Filter patient..."
+                      placeholder="Filter patient or owner..."
                       className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-44"
                     />
                   </div>
@@ -1923,7 +2387,7 @@ export function AdminDashboard({
                   >
                     {filteredStudioPatients.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.fullName} — {p.cardSerial}
+                        {p.fullName} (Owner: {getOwnerInfo(p.ownerId).name}) — {p.cardSerial}
                       </option>
                     ))}
                   </select>
@@ -1962,11 +2426,24 @@ export function AdminDashboard({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Contact Number</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Public Profile Footer Text</label>
+                    <input
+                      type="text"
+                      value={footerDraft.publicProfileFooterText || ''}
+                      onChange={(e) =>
+                        setFooterDraft({ ...footerDraft, publicProfileFooterText: e.target.value })
+                      }
+                      placeholder="Need a LIFORA Card? Get yours at:"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Contact Number (Optional — hidden unless Contact Visible is checked)</label>
                     <input
                       type="text"
                       value={footerDraft.contactNumber}
                       onChange={(e) => setFooterDraft({ ...footerDraft, contactNumber: e.target.value })}
+                      placeholder="Leave blank to omit phone from card & public footer"
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
@@ -2043,6 +2520,7 @@ export function AdminDashboard({
                         showCaduceus: true,
                         showHexPattern: true,
                         showPlusPattern: true,
+                        enabled: true,
                         isDefault: false,
                       },
                       role
@@ -2082,6 +2560,53 @@ export function AdminDashboard({
                     Create Approved Template
                   </button>
 
+                  {/* Enable / Disable Available Card Templates */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <p className="text-xs font-semibold text-slate-800">
+                      Enable / Disable Templates for Customers
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                      {templates.map((t) => {
+                        const isEnabled = t.enabled !== false;
+                        return (
+                          <div
+                            key={t.id}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                              isEnabled
+                                ? 'bg-white border-slate-200'
+                                : 'bg-slate-50 border-slate-200 opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-3 h-3 rounded-full shrink-0 border border-slate-300"
+                                style={{ backgroundColor: t.accentColor }}
+                              />
+                              <span className="font-medium text-slate-900 truncate">{t.name}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                saveCardTemplate({ ...t, enabled: !isEnabled }, role).then(() =>
+                                  notify(
+                                    `${!isEnabled ? 'Enabled' : 'Disabled'} template "${t.name}" for customers.`
+                                  )
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold shrink-0 ${
+                                isEnabled
+                                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                  : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                              }`}
+                            >
+                              {isEnabled ? 'Enabled (Click to Disable)' : 'Disabled (Click to Enable)'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {selectedPatient && (
                     <div className="pt-3 border-t border-slate-100">
                       <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -2102,7 +2627,7 @@ export function AdminDashboard({
                       >
                         {templates.map((t) => (
                           <option key={t.id} value={t.id}>
-                            {t.name}
+                            {t.name} {t.enabled === false ? '(Disabled)' : ''}
                           </option>
                         ))}
                       </select>
@@ -2117,6 +2642,7 @@ export function AdminDashboard({
           {activeTab === 'approved-cards' && (
             <ApprovedCardsPanel
               patients={patients}
+              users={users}
               onOpenInStudio={(pid) => {
                 setSelectedPatientId(pid);
                 setActiveTab('card-production');
@@ -2258,11 +2784,18 @@ export function AdminDashboard({
                     {
                       id: makeId('prod'),
                       name: prodName,
-                      description: 'LIFORA Smart Health ID Card',
+                      description:
+                        prodFulfillment === 'self_print'
+                          ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
+                          : 'Printed LIFORA Smart Health ID Card dispatched to registered address',
                       price: Number(prodPrice) || 499,
                       currency: 'INR',
                       cardType: prodType,
-                      features: ['NFC Tap + QR Code', 'Multilingual Emergency Record'],
+                      fulfillmentType: prodFulfillment,
+                      features:
+                        prodFulfillment === 'self_print'
+                          ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
+                          : ['NFC Tap + QR Code', 'Printed & Dispatched to Registered Address'],
                       active: true,
                     },
                     role
@@ -2272,7 +2805,7 @@ export function AdminDashboard({
                 }}
                 className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
               >
-                <h3 className="text-sm font-bold text-slate-900">Add Product</h3>
+                <h3 className="text-sm font-bold text-slate-900">Add Product / Plan</h3>
                 <input
                   required
                   type="text"
@@ -2297,7 +2830,15 @@ export function AdminDashboard({
                   <option value="nfc_qr_pvc">PVC NFC + QR</option>
                   <option value="metal_nfc">Metal NFC</option>
                   <option value="family_pack">Family Pack</option>
-                  <option value="digital_pass">Digital Pass</option>
+                  <option value="digital_pass">Self-Print / Digital Pass</option>
+                </select>
+                <select
+                  value={prodFulfillment}
+                  onChange={(e) => setProdFulfillment(e.target.value as 'self_print' | 'dispatched')}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="dispatched">Printed &amp; Dispatched to Registered Address</option>
+                  <option value="self_print">Self-Print (Pay &amp; Print At Your Own)</option>
                 </select>
                 <button type="submit" className="w-full py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg">
                   Save Product
@@ -2321,7 +2862,7 @@ export function AdminDashboard({
                         { value: 'nfc_qr_pvc', label: 'PVC NFC + QR' },
                         { value: 'metal_nfc', label: 'Metal NFC' },
                         { value: 'family_pack', label: 'Family Pack' },
-                        { value: 'digital_pass', label: 'Digital Pass' },
+                        { value: 'digital_pass', label: 'Self-Print / Digital Pass' },
                       ],
                     },
                     {
@@ -2344,21 +2885,35 @@ export function AdminDashboard({
                   {filteredProducts.length === 0 ? (
                     <p className="text-xs text-slate-500 py-4 text-center">No matching products found.</p>
                   ) : (
-                    filteredProducts.map((p) => (
-                      <div key={p.id} className="flex items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
-                        <div>
-                          <p className="font-semibold text-slate-900">{p.name}</p>
-                          <p className="font-mono text-slate-500">{p.currency} {p.price} · {p.cardType}</p>
+                    filteredProducts.map((p) => {
+                      const isSelfPrint = p.fulfillmentType === 'self_print' || (p.price === 499 && p.cardType === 'digital_pass');
+                      return (
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-semibold text-slate-900">{p.name}</p>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  isSelfPrint
+                                    ? 'bg-indigo-50 text-[#11126B] border-indigo-200'
+                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                }`}
+                              >
+                                {isSelfPrint ? 'Self-Print' : 'Printed & Dispatched'}
+                              </span>
+                            </div>
+                            <p className="font-mono text-slate-500 mt-0.5">{p.currency} {p.price} · {p.cardType}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
+                            className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
+                          >
+                            {p.active ? 'Disable' : 'Enable'}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
-                          className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
-                        >
-                          {p.active ? 'Disable' : 'Enable'}
-                        </button>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -2452,21 +3007,22 @@ export function AdminDashboard({
             </form>
           )}
 
-          {/* 11. BRANDING */}
+          {/* 11. BRANDING & CARD / PUBLIC PROFILE FOOTER */}
           {activeTab === 'branding' && (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 await saveOperationalSetting('branding', brandingDraft, role);
+                await saveOperationalSetting('card_footer', footerDraft, role);
                 setLogoUploadInfo(null);
-                notify('LIFORA branding settings updated across portal and public views.');
+                notify('LIFORA branding, card footer, and public profile footer updated.');
               }}
-              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-2xl"
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-3xl"
             >
               <div>
-                <h2 className="text-sm font-bold text-slate-900">LIFORA Brand Identity</h2>
+                <h2 className="text-sm font-bold text-slate-900">LIFORA Brand Identity &amp; Footer Controls</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Configure your organization name, tagline, and header logo with automatic proportional fit.
+                  Configure your organization name, header logo, card footer, and public profile footer text/phone visibility.
                 </p>
               </div>
 
@@ -2534,7 +3090,7 @@ export function AdminDashboard({
                         const result = await autoFitBrandLogo(file);
                         setBrandingDraft((prev) => ({ ...prev, logoUrl: result.dataUrl }));
                         setLogoUploadInfo(
-                          `Logo auto-fitted from ${result.originalWidth}×${result.originalHeight} px to ${result.fittedWidth}×${result.fittedHeight} px (${result.sizeKb} KB ${result.format}). Click "Save Branding" to publish.`
+                          `Logo auto-fitted from ${result.originalWidth}×${result.originalHeight} px to ${result.fittedWidth}×${result.fittedHeight} px (${result.sizeKb} KB ${result.format}). Click "Save Branding & Footer" to publish.`
                         );
                       } catch (err) {
                         setLogoUploadError(
@@ -2562,7 +3118,7 @@ export function AdminDashboard({
                       onClick={() => {
                         setBrandingDraft((prev) => ({ ...prev, logoUrl: DEFAULT_BRANDING.logoUrl }));
                         setLogoUploadError(null);
-                        setLogoUploadInfo('Restored default LIFORA logo. Click "Save Branding" to apply.');
+                        setLogoUploadInfo('Restored default LIFORA logo. Click "Save Branding & Footer" to apply.');
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
                     >
@@ -2595,6 +3151,87 @@ export function AdminDashboard({
                     </p>
                   )}
                 </div>
+
+                {/* Card & Public Profile Footer Settings directly on Branding page */}
+                <div className="border-t border-slate-200 pt-5 space-y-3">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                      Card &amp; Public Profile Footer Replacement
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Customize the footer shown at the bottom of printed/previewed cards and public emergency profile pages.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">Footer Website URL</label>
+                      <input
+                        type="text"
+                        value={footerDraft.websiteUrl}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, websiteUrl: e.target.value })}
+                        placeholder="https://lifora-care.in"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">Footer Phone Number (Optional)</label>
+                      <input
+                        type="text"
+                        value={footerDraft.contactNumber}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, contactNumber: e.target.value })}
+                        placeholder="Leave blank to keep hidden"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">Public Profile Footer Text</label>
+                      <input
+                        type="text"
+                        value={footerDraft.publicProfileFooterText || ''}
+                        onChange={(e) =>
+                          setFooterDraft({ ...footerDraft, publicProfileFooterText: e.target.value })
+                        }
+                        placeholder="Need a LIFORA Card? Get yours at:"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">Card Promo Message</label>
+                      <input
+                        type="text"
+                        value={footerDraft.promoMessage}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, promoMessage: e.target.value })}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4 pt-1">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.footerVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, footerVisible: e.target.checked })}
+                      />
+                      Show Footer Bar
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.websiteVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, websiteVisible: e.target.checked })}
+                      />
+                      Show Website Link
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={footerDraft.contactVisible}
+                        onChange={(e) => setFooterDraft({ ...footerDraft, contactVisible: e.target.checked })}
+                      />
+                      Show Footer Phone Number
+                    </label>
+                  </div>
+                </div>
               </div>
 
               <button
@@ -2602,7 +3239,196 @@ export function AdminDashboard({
                 disabled={logoUploading}
                 className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-lg"
               >
-                Save Branding
+                Save Branding &amp; Footer Settings
+              </button>
+            </form>
+          )}
+
+          {/* 11B. MANDATORY FIELD SETTINGS (ADMIN & SUPER ADMIN ACCESSIBLE) */}
+          {activeTab === 'form-field-policies' && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                notify('Mandatory & non-mandatory patient form field policies saved.');
+              }}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-4xl"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Global Patient Form Field Policies (Mandatory vs Non-Mandatory)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    All profile fields are displayed when customers create or update a patient profile. Select or unselect any fields to configure whether they are mandatory before saving.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allSelected = FORM_MANDATORY_FIELD_LABELS.reduce(
+                        (acc, item) => ({ ...acc, [item.key]: true }),
+                        { ...formPolicyDraft.mandatoryFields }
+                      );
+                      setFormPolicyDraft((prev) => ({
+                        ...prev,
+                        mandatoryFields: allSelected,
+                      }));
+                    }}
+                    className="px-2.5 py-1 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allUnselected = FORM_MANDATORY_FIELD_LABELS.reduce(
+                        (acc, item) => ({ ...acc, [item.key]: false }),
+                        { ...formPolicyDraft.mandatoryFields }
+                      );
+                      setFormPolicyDraft((prev) => ({
+                        ...prev,
+                        mandatoryFields: allUnselected,
+                      }));
+                    }}
+                    className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md"
+                  >
+                    Unselect All
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {FORM_MANDATORY_FIELD_LABELS.map((item) => {
+                  const checked = Boolean(formPolicyDraft.mandatoryFields[item.key]);
+                  return (
+                    <label
+                      key={item.key}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer ${
+                        checked
+                          ? 'bg-indigo-50/40 border-[#354BFF]/40 text-slate-900 font-medium'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setFormPolicyDraft((prev) => ({
+                            ...prev,
+                            mandatoryFields: {
+                              ...prev.mandatoryFields,
+                              [item.key]: e.target.checked,
+                            },
+                          }))
+                        }
+                        className="accent-[#354BFF]"
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-800">
+                    Public Emergency Page Mandatory Visibility Locks
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          publicMandatoryFields: {
+                            bloodGroup: true,
+                            allergies: true,
+                            emergencyContacts: true,
+                          },
+                        }))
+                      }
+                      className="text-[11px] font-semibold text-[#354BFF] hover:underline"
+                    >
+                      Select All Locks
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          publicMandatoryFields: {
+                            bloodGroup: false,
+                            allergies: false,
+                            emergencyContacts: false,
+                          },
+                        }))
+                      }
+                      className="text-[11px] font-semibold text-slate-600 hover:underline"
+                    >
+                      Unselect All Locks
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-4">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formPolicyDraft.publicMandatoryFields.bloodGroup)}
+                      onChange={(e) =>
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          publicMandatoryFields: {
+                            ...prev.publicMandatoryFields,
+                            bloodGroup: e.target.checked,
+                          },
+                        }))
+                      }
+                    />
+                    Lock Blood Group Visible
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={formPolicyDraft.publicMandatoryFields.allergies}
+                      onChange={(e) =>
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          publicMandatoryFields: {
+                            ...prev.publicMandatoryFields,
+                            allergies: e.target.checked,
+                          },
+                        }))
+                      }
+                    />
+                    Lock Allergies Visible
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={formPolicyDraft.publicMandatoryFields.emergencyContacts}
+                      onChange={(e) =>
+                        setFormPolicyDraft((prev) => ({
+                          ...prev,
+                          publicMandatoryFields: {
+                            ...prev.publicMandatoryFields,
+                            emergencyContacts: e.target.checked,
+                          },
+                        }))
+                      }
+                    />
+                    Lock Emergency Contacts Visible
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] rounded-lg"
+              >
+                Save Mandatory Field Settings
               </button>
             </form>
           )}
@@ -2935,6 +3761,296 @@ export function AdminDashboard({
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+          {/* Global Admin Modals: Edit Patient & Preview Unpaid/Active Card */}
+          {editingPatient && (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await upsertPatientProfile(
+                    editingPatient,
+                    false,
+                    role,
+                    'Admin medical record correction',
+                    formPolicies.publicMandatoryFields
+                  );
+                  setEditingPatient(null);
+                  notify('Patient record updated and logged.');
+                }}
+                className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Edit Patient: {editingPatient.fullName} ({editingPatient.cardSerial})
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Account Owner: {getOwnerInfo(editingPatient.ownerId).name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPatient(null)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Full Name</label>
+                    <input
+                      value={editingPatient.fullName}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, fullName: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Blood Group</label>
+                    <input
+                      value={editingPatient.bloodGroup}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, bloodGroup: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Date of Birth</label>
+                    <input
+                      type="date"
+                      value={editingPatient.dateOfBirth || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, dateOfBirth: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Allergies</label>
+                    <input
+                      value={editingPatient.allergies || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, allergies: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Conditions</label>
+                    <input
+                      value={editingPatient.conditions || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, conditions: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Medications</label>
+                    <input
+                      value={editingPatient.medications || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, medications: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Doctor Name</label>
+                    <input
+                      value={editingPatient.doctorName || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, doctorName: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Hospital Name</label>
+                    <input
+                      value={editingPatient.hospitalName || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, hospitalName: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Address</label>
+                    <input
+                      value={editingPatient.address || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, address: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Aadhaar Number</label>
+                    <input
+                      value={editingPatient.aadhaarNumber || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, aadhaarNumber: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">PAN Number</label>
+                    <input
+                      value={editingPatient.panNumber || ''}
+                      onChange={(e) => setEditingPatient({ ...editingPatient, panNumber: e.target.value.toUpperCase() })}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono uppercase"
+                    />
+                  </div>
+                  <div className="flex items-end pb-1">
+                    <label className="inline-flex items-center gap-2 font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={editingPatient.publicVisible}
+                        onChange={(e) => setEditingPatient({ ...editingPatient, publicVisible: e.target.checked })}
+                      />
+                      Public Profile Visible
+                    </label>
+                  </div>
+                </div>
+
+                {/* Uploaded Identity Docs & Health Insurance Summary */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs border-t border-slate-100 pt-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                    <p className="font-semibold text-slate-800">Uploaded Aadhaar Card Document</p>
+                    {editingPatient.aadhaarDoc ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-slate-600 truncate max-w-[180px]">
+                          {editingPatient.aadhaarDoc.fileName}
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenIdentityDoc(editingPatient, 'aadhaar', 'inline')}
+                            className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-medium"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenIdentityDoc(editingPatient, 'aadhaar', 'attachment')}
+                            className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-medium"
+                          >
+                            Download
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-slate-500">No Aadhaar file uploaded</p>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                    <p className="font-semibold text-slate-800">Uploaded PAN Card Document</p>
+                    {editingPatient.panDoc ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-slate-600 truncate max-w-[180px]">
+                          {editingPatient.panDoc.fileName}
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenIdentityDoc(editingPatient, 'pan', 'inline')}
+                            className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-medium"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenIdentityDoc(editingPatient, 'pan', 'attachment')}
+                            className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-medium"
+                          >
+                            Download
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-slate-500">No PAN file uploaded</p>
+                    )}
+                  </div>
+                </div>
+
+                {editingPatient.hasHealthInsurance && (editingPatient.healthInsurances || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1.5">
+                    <p className="font-semibold text-slate-800">
+                      Health Insurance Policies ({editingPatient.healthInsurances?.length})
+                    </p>
+                    {(editingPatient.healthInsurances || []).map((pol) => (
+                      <p key={pol.id} className="text-slate-700 font-mono">
+                        {pol.insuranceCompany} · Policy: {pol.policyNumber}
+                        {pol.memberId ? ` · Member: ${pol.memberId}` : ''} · Exp: {pol.expiryDate || '—'}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPatient(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                  >
+                    Save Patient Changes (Audit Logged)
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {previewModalPatient && (
+            <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[92vh] overflow-y-auto shadow-2xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 no-print">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Admin Card Inspection: {previewModalPatient.fullName} ({previewModalPatient.cardSerial})
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      Owner: {getOwnerInfo(previewModalPatient.ownerId).name} · Status: {previewModalPatient.cardStatus}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(!previewModalPatient.adminApprovedActive || previewModalPatient.cardStatus === 'pending_payment') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adminApprovePatientCardDirectly({
+                            patient: previewModalPatient,
+                            actorUid: firebaseUser!.uid,
+                            actorRole: role,
+                            reason: 'Approved directly during admin card preview',
+                            publicMandatoryFields: formPolicies.publicMandatoryFields,
+                          });
+                          notify(`Activated card & public profile for ${previewModalPatient.fullName} without payment!`);
+                          setPreviewModalPatient(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Approve Card Active (Without Payment)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const slug = previewModalPatient.publicSlug;
+                        setPreviewModalPatient(null);
+                        onNavigate(`/p/${slug}`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Public Profile
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewModalPatient(null)}
+                      className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <CardArtworkStudio patient={previewModalPatient} mode="admin" isApproved />
               </div>
             </div>
           )}

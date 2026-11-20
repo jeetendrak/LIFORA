@@ -22,24 +22,28 @@ import {
   DEFAULT_FORM_POLICIES,
   DEFAULT_VISIBILITY_SETTINGS,
   TRIAL_DURATION_DAYS,
+  isPaidOrderStatus,
   isPatientTrialExpired,
   isTrialProductOrOrder,
   parseExpiryMs,
   type AdminForcedVisibility,
   type AuditLogEntry,
-  type CardFooterConfig,
   type CardRecord,
   type CardTemplate,
   type FormPoliciesConfig,
+  type HealthInsurancePolicy,
   type MedicalFile,
   type MedicalFileCategory,
   type MedicalFolder,
   type MedicalFolderCategory,
   type OrderRecord,
+  type OrderStatus,
   type PatientProfile,
   type PatientVisibilitySettings,
   type ProductItem,
   type PublicProfileDoc,
+  type PublicVaultFileSummary,
+  type PublicVaultFolderSummary,
   type SecurityEventEntry,
   type SupportTicket,
   type SupportTicketMessage,
@@ -133,6 +137,7 @@ function resolveFieldVisible(
   const f = forced[key] || 'auto';
   if (f === 'force_on') return true;
   if (f === 'force_off') return false;
+  if (key === 'showBloodGroup' && publicMandatoryFields.bloodGroup) return true;
   if (key === 'showAllergies' && publicMandatoryFields.allergies) return true;
   if (key === 'showEmergencyContacts' && publicMandatoryFields.emergencyContacts) return true;
   return vis[key] !== false;
@@ -157,6 +162,77 @@ export function maskPanNumber(raw?: string): string {
   return `${'X'.repeat(maskCount)}${last5}`;
 }
 
+async function loadPublicVaultProjection(patient: PatientProfile): Promise<{
+  publicVaultFolders: PublicVaultFolderSummary[];
+  publicVaultFiles: PublicVaultFileSummary[];
+}> {
+  if (!patient.publicVaultEnabled) {
+    return { publicVaultFolders: [], publicVaultFiles: [] };
+  }
+  const selectedIds = new Set((patient.publicVaultFolderIds || []).filter(Boolean));
+  if (selectedIds.size === 0) {
+    return { publicVaultFolders: [], publicVaultFiles: [] };
+  }
+
+  const isOwner = auth.currentUser?.uid === patient.ownerId;
+  try {
+    const [fldSnap, fileSnap] = await Promise.all([
+      getDocs(
+        isOwner
+          ? query(collection(db, 'medical_folders'), where('ownerId', '==', patient.ownerId))
+          : query(collection(db, 'medical_folders'), where('patientId', '==', patient.id))
+      ),
+      getDocs(
+        isOwner
+          ? query(collection(db, 'medical_files'), where('ownerId', '==', patient.ownerId))
+          : query(collection(db, 'medical_files'), where('patientId', '==', patient.id))
+      ),
+    ]);
+
+    const publicVaultFolders: PublicVaultFolderSummary[] = [];
+    if (selectedIds.has('root')) {
+      publicVaultFolders.push({
+        id: 'root',
+        name: 'Unfiled Records',
+        category: 'general',
+      });
+    }
+    for (const d of fldSnap.docs) {
+      const f = d.data() as MedicalFolder;
+      if (f.patientId === patient.id && selectedIds.has(f.id)) {
+        publicVaultFolders.push({
+          id: f.id,
+          name: f.name,
+          category: f.category,
+        });
+      }
+    }
+
+    const publicVaultFiles: PublicVaultFileSummary[] = [];
+    for (const d of fileSnap.docs) {
+      const file = d.data() as MedicalFile;
+      const effectiveFolderId = file.folderId || 'root';
+      if (file.patientId === patient.id && selectedIds.has(effectiveFolderId)) {
+        publicVaultFiles.push({
+          id: file.id,
+          folderId: effectiveFolderId,
+          fileName: file.fileName,
+          mimeType: file.mimeType,
+          category: file.category,
+          recordDate: file.recordDate || '',
+        });
+      }
+    }
+
+    return {
+      publicVaultFolders: publicVaultFolders.slice(0, 40),
+      publicVaultFiles: publicVaultFiles.slice(0, 120),
+    };
+  } catch {
+    return { publicVaultFolders: [], publicVaultFiles: [] };
+  }
+}
+
 export async function syncPublicProfileProjection(
   patient: PatientProfile,
   publicMandatoryFields: FormPoliciesConfig['publicMandatoryFields'] = DEFAULT_FORM_POLICIES.publicMandatoryFields
@@ -167,7 +243,7 @@ export async function syncPublicProfileProjection(
   const trialExpired = isPatientTrialExpired(patient);
   const isActive =
     patient.publicVisible === true &&
-    activeStatuses.includes(patient.cardStatus) &&
+    (activeStatuses.includes(patient.cardStatus) || patient.adminApprovedActive === true) &&
     !trialExpired;
 
   const revokedReason =
@@ -177,11 +253,39 @@ export async function syncPublicProfileProjection(
         ? 'This LIFORA Health ID has been deactivated by an administrator.'
         : trialExpired
           ? 'Your 3-day LIFORA trial plan has expired. Purchase or renew a plan to reactivate your card and public link.'
-          : patient.cardStatus === 'pending_payment'
+          : patient.cardStatus === 'pending_payment' && !patient.adminApprovedActive
             ? 'This LIFORA Health ID card has no active plan or is awaiting payment verification.'
             : !patient.publicVisible
               ? 'This LIFORA Health ID card has been disabled by the owner. No information is accessible on QR scan or NFC tap.'
               : '';
+
+  const canShowInsurance = resolveFieldVisible(
+    'showHealthInsurance',
+    vis,
+    forced,
+    publicMandatoryFields
+  );
+  const publicInsurances: HealthInsurancePolicy[] =
+    isActive && canShowInsurance && patient.hasHealthInsurance && Array.isArray(patient.healthInsurances)
+      ? patient.healthInsurances
+          .filter((p) => p && p.showOnPublicProfile !== false && (p.insuranceCompany || p.policyNumber))
+          .slice(0, 10)
+          .map((p) => ({
+            id: p.id,
+            insuranceCompany: p.insuranceCompany || '',
+            memberId: p.memberId || '',
+            policyNumber: p.policyNumber || '',
+            expiryDate: p.expiryDate || '',
+            agentContactNumber: p.agentContactNumber || '',
+            renewalReminderEnabled: Boolean(p.renewalReminderEnabled),
+            reminderDaysBefore: p.reminderDaysBefore ?? 30,
+            showOnPublicProfile: true,
+          }))
+      : [];
+
+  const vaultProjection = isActive
+    ? await loadPublicVaultProjection(patient)
+    : { publicVaultFolders: [], publicVaultFiles: [] };
 
   const projection: PublicProfileDoc = isActive
     ? {
@@ -199,7 +303,9 @@ export async function syncPublicProfileProjection(
             ? patient.gender
             : ''
           : '',
-        bloodGroup: patient.bloodGroup,
+        bloodGroup: resolveFieldVisible('showBloodGroup', vis, forced, publicMandatoryFields)
+          ? patient.bloodGroup || ''
+          : '',
         cardSerial: patient.cardSerial,
         photoUrl: resolveFieldVisible('showPhoto', vis, forced, publicMandatoryFields)
           ? patient.photoUrl || ''
@@ -246,6 +352,32 @@ export async function syncPublicProfileProjection(
         maskedPan: resolveFieldVisible('showPan', vis, forced, publicMandatoryFields)
           ? maskPanNumber(patient.panNumber)
           : '',
+        publicAadhaarDoc:
+          resolveFieldVisible('showAadhaarDoc', vis, forced, publicMandatoryFields) &&
+          patient.aadhaarDoc?.fileId
+            ? {
+                fileId: patient.aadhaarDoc.fileId,
+                fileName: patient.aadhaarDoc.fileName,
+                mimeType: patient.aadhaarDoc.mimeType,
+                downloadUrl: patient.aadhaarDoc.downloadUrl || '',
+                storageBackend: patient.aadhaarDoc.storageBackend,
+              }
+            : null,
+        publicPanDoc:
+          resolveFieldVisible('showPanDoc', vis, forced, publicMandatoryFields) &&
+          patient.panDoc?.fileId
+            ? {
+                fileId: patient.panDoc.fileId,
+                fileName: patient.panDoc.fileName,
+                mimeType: patient.panDoc.mimeType,
+                downloadUrl: patient.panDoc.downloadUrl || '',
+                storageBackend: patient.panDoc.storageBackend,
+              }
+            : null,
+        healthInsurances: publicInsurances,
+        publicVaultEnabled: Boolean(patient.publicVaultEnabled && vaultProjection.publicVaultFolders.length > 0),
+        publicVaultFolders: vaultProjection.publicVaultFolders,
+        publicVaultFiles: vaultProjection.publicVaultFiles,
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       }
@@ -275,6 +407,12 @@ export async function syncPublicProfileProjection(
         address: '',
         maskedAadhaar: '',
         maskedPan: '',
+        publicAadhaarDoc: null,
+        publicPanDoc: null,
+        healthInsurances: [],
+        publicVaultEnabled: false,
+        publicVaultFolders: [],
+        publicVaultFiles: [],
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       };
@@ -284,6 +422,14 @@ export async function syncPublicProfileProjection(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `public_profiles/${patient.publicSlug}`);
   }
+}
+
+export async function syncVaultToPublicProfile(
+  patient: PatientProfile,
+  publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields']
+): Promise<void> {
+  if (!patient.publicVaultEnabled) return;
+  await syncPublicProfileProjection(patient, publicMandatoryFields);
 }
 
 export async function upsertPatientProfile(
@@ -350,9 +496,17 @@ export async function updateCustomerPatientFields(
     address: updates.address ?? patient.address ?? '',
     aadhaarNumber: (updates.aadhaarNumber ?? patient.aadhaarNumber ?? '').trim().slice(0, 20),
     panNumber: (updates.panNumber ?? patient.panNumber ?? '').trim().toUpperCase().slice(0, 20),
+    aadhaarDoc: updates.aadhaarDoc !== undefined ? updates.aadhaarDoc : (patient.aadhaarDoc ?? null),
+    panDoc: updates.panDoc !== undefined ? updates.panDoc : (patient.panDoc ?? null),
+    hasHealthInsurance: updates.hasHealthInsurance ?? Boolean(patient.hasHealthInsurance),
+    healthInsurances: (updates.healthInsurances ?? patient.healthInsurances ?? []).slice(0, 10),
+    publicVaultEnabled: updates.publicVaultEnabled ?? Boolean(patient.publicVaultEnabled),
+    publicVaultFolderIds: (updates.publicVaultFolderIds ?? patient.publicVaultFolderIds ?? []).slice(0, 40),
     publicVisible: updates.publicVisible ?? patient.publicVisible,
     visibilitySettings: updates.visibilitySettings ?? patient.visibilitySettings ?? DEFAULT_VISIBILITY_SETTINGS,
     templateId: updates.templateId ?? patient.templateId ?? 'tpl_clinical_emerald',
+    approvalRequested: updates.approvalRequested ?? Boolean(patient.approvalRequested),
+    approvalRequestedAt: updates.approvalRequestedAt ?? patient.approvalRequestedAt ?? '',
     userCardApproved: updates.userCardApproved ?? Boolean(patient.userCardApproved),
     userCardApprovedAt: updates.userCardApprovedAt ?? patient.userCardApprovedAt ?? '',
     userCardApprovedTemplateId:
@@ -426,7 +580,7 @@ export async function deleteCustomerPendingOrder(params: {
     await deleteDoc(doc(db, 'orders', order.id));
 
     const remainingActiveOrPending = remainingOrdersForPatient.filter(
-      (o) => o.id !== order.id && (o.status === 'approved' || o.status === 'pending')
+      (o) => o.id !== order.id && (isPaidOrderStatus(o.status) || o.status === 'pending')
     );
     const excessCount = pendingCardsForPatient.length - remainingActiveOrPending.length;
     if (excessCount > 0) {
@@ -451,7 +605,7 @@ export async function deleteCustomerPendingOrder(params: {
 
 export async function adminReviewOrder(params: {
   order: OrderRecord;
-  newStatus: 'approved' | 'rejected' | 'refunded';
+  newStatus: Exclude<OrderStatus, 'pending'>;
   actorUid: string;
   actorRole: UserRole;
   reason: string;
@@ -465,7 +619,7 @@ export async function adminReviewOrder(params: {
       updatedAt: serverTimestamp(),
     });
 
-    if (newStatus === 'approved') {
+    if (isPaidOrderStatus(newStatus)) {
       const isTrial = isTrialProductOrOrder(order.productName, order.productId, order.paymentMethod);
       const planType: PatientProfile['planType'] = isTrial ? 'trial' : 'paid';
       const planExpiresAt = isTrial
@@ -477,12 +631,14 @@ export async function adminReviewOrder(params: {
       if (pSnap.exists()) {
         const pData = pSnap.data() as PatientProfile;
         const nextCardStatus: PatientProfile['cardStatus'] =
-          pData.cardStatus === 'active' || pData.cardStatus === 'delivered'
-            ? pData.cardStatus
-            : 'pending_production';
+          pData.cardStatus === 'pending_payment' || !pData.cardStatus
+            ? 'active'
+            : pData.cardStatus;
         await updateDoc(pRef, {
           cardStatus: nextCardStatus,
           publicVisible: true,
+          adminApprovedActive: true,
+          approvalRequested: false,
           planType,
           planExpiresAt,
           updatedAt: serverTimestamp(),
@@ -491,6 +647,8 @@ export async function adminReviewOrder(params: {
           ...pData,
           cardStatus: nextCardStatus,
           publicVisible: true,
+          adminApprovedActive: true,
+          approvalRequested: false,
           planType,
           planExpiresAt,
         });
@@ -516,6 +674,54 @@ export async function adminReviewOrder(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
+  }
+}
+
+export async function adminApprovePatientCardDirectly(params: {
+  patient: PatientProfile;
+  actorUid: string;
+  actorRole: UserRole;
+  reason?: string;
+  publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields'];
+}): Promise<void> {
+  const { patient, actorUid, actorRole, reason, publicMandatoryFields } = params;
+  const nowIso = new Date().toISOString();
+  const nextPlanType: PatientProfile['planType'] = patient.planType || 'complimentary';
+  try {
+    await updateDoc(doc(db, 'patients', patient.id), {
+      cardStatus: 'active',
+      publicVisible: true,
+      adminApprovedActive: true,
+      approvalRequested: false,
+      userCardApproved: true,
+      userCardApprovedAt: patient.userCardApprovedAt || nowIso,
+      userCardApprovedTemplateId:
+        patient.userCardApprovedTemplateId || patient.templateId || 'tpl_clinical_emerald',
+      planType: nextPlanType,
+      updatedAt: serverTimestamp(),
+    });
+    await syncPublicProfileProjection(
+      {
+        ...patient,
+        cardStatus: 'active',
+        publicVisible: true,
+        adminApprovedActive: true,
+        approvalRequested: false,
+        planType: nextPlanType,
+      },
+      publicMandatoryFields
+    );
+    await writeAuditLog({
+      actorRole,
+      action: 'ADMIN_DIRECT_CARD_ACTIVATED',
+      category: 'cardManagement',
+      resourceId: patient.id,
+      previousValue: patient.cardStatus,
+      updatedValue: 'active (without payment)',
+      reason: reason || `Activated directly by ${actorUid}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `patients/${patient.id}`);
   }
 }
 
@@ -1399,6 +1605,11 @@ export async function deleteCustomerAccountPermanently(params: {
     throw new Error('You must be signed in to permanently delete your account.');
   }
   const uid = currentUser.uid;
+  const userSnap = await getDoc(doc(db, 'users', uid)).catch(() => null);
+  const userData = userSnap?.data() as UserProfile | undefined;
+  if (userData?.isTestUser || (currentUser.email || '').toLowerCase() === 'testuser@lifora-care.in') {
+    throw new Error('The test account can only be disabled by an Admin or Super Admin.');
+  }
   const { role, getIdToken } = params;
 
   const [

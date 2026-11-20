@@ -10,6 +10,13 @@ service firebase.storage {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function isCustomerSignedIn() {
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
     function isAdminUser() {
       return isSignedIn() && (
         request.auth.token.email == 'jeetendrakulkarni05@gmail.com' ||
@@ -24,7 +31,7 @@ service firebase.storage {
     // Patient photos: only owner or admin can upload/read; max 5MB image
     match /patients/{ownerId}/{patientId}/{fileName} {
       allow read: if request.auth != null && (request.auth.uid == ownerId || isAdminUser());
-      allow write: if isSignedIn()
+      allow write: if isCustomerSignedIn()
         && request.auth.uid == ownerId
         && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
@@ -33,7 +40,7 @@ service firebase.storage {
     // Patient Medical Vault (Prescriptions, Tests, X-Rays, Medical Records): strictly max 5MB
     match /medical_vault/{ownerId}/{patientId}/{fileName} {
       allow read: if request.auth != null && (request.auth.uid == ownerId || isAdminUser());
-      allow write: if isSignedIn()
+      allow write: if isCustomerSignedIn()
         && (request.auth.uid == ownerId || isAdminUser())
         && request.resource.size <= 5 * 1024 * 1024
         && (
@@ -42,7 +49,7 @@ service firebase.storage {
           request.resource.contentType == 'text/plain' ||
           request.resource.contentType.matches('application/.*word.*')
         );
-      allow delete: if isSignedIn() && (request.auth.uid == ownerId || isAdminUser());
+      allow delete: if isCustomerSignedIn() && (request.auth.uid == ownerId || isAdminUser());
     }
 
     // Production card artwork exports: strictly restricted to Admins and Super Admins

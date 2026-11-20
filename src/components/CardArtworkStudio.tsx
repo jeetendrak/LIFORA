@@ -87,7 +87,9 @@ export function CardArtworkStudio({
 
   const isCustomerMode = mode === 'customer';
   const isPaymentApproved =
-    isApproved !== undefined ? Boolean(isApproved) : patient.cardStatus !== 'pending_payment';
+    isApproved !== undefined
+      ? Boolean(isApproved)
+      : patient.cardStatus !== 'pending_payment' || patient.adminApprovedActive === true;
   const watermarked = isCustomerMode && !isPaymentApproved;
   const canExportAndShare = !isCustomerMode || isPaymentApproved;
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora-care.in';
@@ -96,9 +98,16 @@ export function CardArtworkStudio({
   const whatsappShareText = `Emergency Medical Profile for ${patient.fullName} (LIFORA ID: ${patient.cardSerial}): ${publicUrl}`;
   const whatsappShareHref = `https://wa.me/?text=${encodeURIComponent(whatsappShareText)}`;
 
+  const disabledTemplateCount = React.useMemo(
+    () => templates.filter((t) => t.enabled === false).length,
+    [templates]
+  );
+
   const orderedTemplates = React.useMemo(() => {
     const priorityOrder = ['tpl_lifora_signature', 'tpl_clinical_emerald'];
-    return [...templates].sort((a, b) => {
+    const pool = isCustomerMode ? templates.filter((t) => t.enabled !== false) : templates;
+    const effectivePool = pool.length > 0 ? pool : templates.slice(0, 1);
+    return [...effectivePool].sort((a, b) => {
       const idxA = priorityOrder.indexOf(a.id);
       const idxB = priorityOrder.indexOf(b.id);
       if (idxA !== -1 && idxB !== -1) return idxA - idxB;
@@ -106,13 +115,61 @@ export function CardArtworkStudio({
       if (idxB !== -1) return 1;
       return a.name.localeCompare(b.name);
     });
-  }, [templates]);
+  }, [templates, isCustomerMode]);
 
   const activeTemplate =
     templateOverride ||
-    templates.find((t) => t.id === patient.templateId) ||
-    templates.find((t) => t.isDefault) ||
-    templates[0];
+    orderedTemplates.find((t) => t.id === patient.templateId) ||
+    orderedTemplates.find((t) => t.isDefault) ||
+    orderedTemplates[0];
+
+  useEffect(() => {
+    if (canExportAndShare) return;
+    const blockNotice =
+      'Copy, screenshots, right-click, print, and downloads are locked until payment is verified or an admin approves your card.';
+    const onCopyOrCut = (e: ClipboardEvent) => {
+      e.preventDefault();
+      setFeedback(blockNotice);
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      setFeedback(blockNotice);
+    };
+    const onDragStart = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (e.key === 'PrintScreen') {
+        e.preventDefault();
+        navigator.clipboard?.writeText('').catch(() => null);
+        setFeedback(blockNotice);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && ['c', 's', 'p', 'u', 'a', 'x'].includes(key)) {
+        const target = e.target as HTMLElement | null;
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        if (!isEditable || key === 'p' || key === 's' || key === 'u') {
+          e.preventDefault();
+          setFeedback(blockNotice);
+        }
+      }
+    };
+    document.addEventListener('copy', onCopyOrCut);
+    document.addEventListener('cut', onCopyOrCut);
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('dragstart', onDragStart);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('copy', onCopyOrCut);
+      document.removeEventListener('cut', onCopyOrCut);
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [canExportAndShare]);
 
   useEffect(() => {
     let active = true;
@@ -204,6 +261,52 @@ export function CardArtworkStudio({
       setFeedback(err instanceof Error ? err.message : 'Unable to save selected card template.');
     } finally {
       setSelectingTemplateId(null);
+    }
+  };
+
+  const handleSendForAdminApproval = async (requestApproval: boolean) => {
+    if (!isCustomerMode || !activeTemplate) return;
+    setApprovingCard(true);
+    setFeedback(null);
+    try {
+      const nowIso = new Date().toISOString();
+      await updateCustomerPatientFields(
+        patient,
+        requestApproval
+          ? {
+              templateId: activeTemplate.id,
+              approvalRequested: true,
+              approvalRequestedAt: nowIso,
+              userCardApproved: true,
+              userCardApprovedAt: nowIso,
+              userCardApprovedTemplateId: activeTemplate.id,
+            }
+          : {
+              approvalRequested: false,
+              approvalRequestedAt: '',
+              userCardApproved: false,
+              userCardApprovedAt: '',
+              userCardApprovedTemplateId: '',
+            },
+        role,
+        formPolicies.publicMandatoryFields
+      );
+      await writeAuditLog({
+        actorRole: role,
+        action: requestApproval ? 'CUSTOMER_SENT_CARD_FOR_APPROVAL' : 'CUSTOMER_WITHDREW_APPROVAL_REQUEST',
+        category: 'cardProduction',
+        resourceId: patient.id,
+        updatedValue: requestApproval ? `${activeTemplate.id} (${activeTemplate.name})` : 'withdrawn',
+      });
+      setFeedback(
+        requestApproval
+          ? `Card preview "${activeTemplate.name}" sent to Admin / Super Admin for direct approval or payment activation.`
+          : 'Approval request withdrawn.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to send card for approval.');
+    } finally {
+      setApprovingCard(false);
     }
   };
 
@@ -554,10 +657,12 @@ export function CardArtworkStudio({
       {/* Card + QR Preview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start no-print">
         <div
-          className={`lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 ${
-            !canExportAndShare ? 'select-none' : ''
+          className={`lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 relative ${
+            !canExportAndShare ? 'lifora-unpaid-protected select-none' : ''
           }`}
           onContextMenu={!canExportAndShare ? (e) => e.preventDefault() : undefined}
+          onCopy={!canExportAndShare ? (e) => e.preventDefault() : undefined}
+          onCut={!canExportAndShare ? (e) => e.preventDefault() : undefined}
           onDragStart={!canExportAndShare ? (e) => e.preventDefault() : undefined}
         >
           {side === 'both' ? (
@@ -594,19 +699,26 @@ export function CardArtworkStudio({
                 Approved Card Preview (Watermark-Free). Print, download, or copy your public emergency link below.
               </p>
             ) : (
-              <p className="mt-3 text-xs text-slate-600 flex items-center gap-2">
+              <p className="mt-3 text-xs text-amber-800 flex items-center gap-2 font-medium">
                 <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                Watermarked Customer Preview. Official unwatermarked print artwork is unlocked after payment approval.
+                Protected Preview Mode — Copy, screenshots, right-click, print, and downloads remain disabled until payment is verified/approved or Admin activates your card.
               </p>
             )
+          )}
+          {feedback && !canExportAndShare && (
+            <p className="mt-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+              {feedback}
+            </p>
           )}
         </div>
 
         <div
           className={`bg-white border border-slate-200 rounded-xl p-5 flex flex-col items-center ${
-            !canExportAndShare ? 'select-none' : ''
+            !canExportAndShare ? 'lifora-unpaid-protected select-none' : ''
           }`}
           onContextMenu={!canExportAndShare ? (e) => e.preventDefault() : undefined}
+          onCopy={!canExportAndShare ? (e) => e.preventDefault() : undefined}
+          onDragStart={!canExportAndShare ? (e) => e.preventDefault() : undefined}
         >
           <div className="w-full flex items-center justify-between mb-3">
             <span className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -918,6 +1030,61 @@ export function CardArtworkStudio({
         </div>
       )}
 
+      {/* Pre-Payment Send for Admin Approval (when unpaid) */}
+      {isCustomerMode && !isPaymentApproved && activeTemplate && (
+        <div className="bg-white border border-amber-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 no-print">
+          <div className="space-y-1 max-w-2xl">
+            <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-600" />
+              Customize Card &amp; Send for Admin Approval
+            </h4>
+            {patient.approvalRequested ? (
+              <p className="text-xs text-emerald-700 font-medium">
+                Sent for Admin / Super Admin Approval · Template:{' '}
+                <span className="font-semibold">
+                  {templates.find((t) => t.id === (patient.userCardApprovedTemplateId || patient.templateId))?.name ||
+                    activeTemplate.name}
+                </span>
+                . Administrators can review and activate your card directly or verify your payment.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Your card is awaiting payment or admin approval. Set your photo, pick your preferred template below, and click &ldquo;Send Card for Approval&rdquo; so an Admin / Super Admin can inspect and activate your card.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(!patient.approvalRequested ||
+              patient.userCardApprovedTemplateId !== activeTemplate.id) && (
+              <button
+                type="button"
+                disabled={approvingCard}
+                onClick={() => handleSendForAdminApproval(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] disabled:opacity-50 rounded-lg whitespace-nowrap"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {approvingCard
+                  ? 'Sending...'
+                  : patient.approvalRequested
+                    ? 'Update Approval Request'
+                    : 'Send Card for Approval'}
+              </button>
+            )}
+            {patient.approvalRequested && (
+              <button
+                type="button"
+                disabled={approvingCard}
+                onClick={() => handleSendForAdminApproval(false)}
+                className="px-3 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg whitespace-nowrap"
+              >
+                Cancel Request
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Customer Card Final Approval for Admin/Super Admin Print Queue */}
       {isCustomerMode && isPaymentApproved && activeTemplate && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 no-print">
@@ -988,6 +1155,11 @@ export function CardArtworkStudio({
               </h4>
               <p className="text-xs text-slate-500">
                 Inspect both Front and Back artwork populated with {patient.fullName}&rsquo;s records, then choose the template you prefer for your card.
+                {isCustomerMode && disabledTemplateCount > 0 && (
+                  <span className="ml-1 text-slate-400">
+                    ({orderedTemplates.length} enabled by Admin)
+                  </span>
+                )}
               </p>
             </div>
             <span className="text-xs font-semibold text-[#354BFF]">

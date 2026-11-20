@@ -21,6 +21,7 @@ import {
   deleteMedicalFileRecord,
   deleteMedicalFolder,
   makeId,
+  syncVaultToPublicProfile,
   updateMedicalFileRecord,
   updateMedicalFolder,
 } from '../lib/firestoreApi';
@@ -261,6 +262,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
           category: newFolderCategory,
           actorRole,
         });
+        await syncVaultToPublicProfile(patient).catch(() => null);
         showNotice(`Folder "${newFolderName.trim()}" updated.`);
         setEditingFolder(null);
       } else {
@@ -271,6 +273,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
           category: newFolderCategory,
           actorRole,
         });
+        await syncVaultToPublicProfile(patient).catch(() => null);
         setActiveFolderId(created.id);
         setUploadFolderId(created.id);
         showNotice(`Created folder "${created.name}".`);
@@ -290,6 +293,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
     try {
       const filesInFolder = files.filter((f) => f.folderId === folder.id);
       await deleteMedicalFolder({ folder, filesInFolder, actorRole });
+      await syncVaultToPublicProfile(patient).catch(() => null);
       if (activeFolderId === folder.id) setActiveFolderId('all');
       if (uploadFolderId === folder.id) setUploadFolderId('root');
       showNotice(
@@ -400,6 +404,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
         },
         actorRole
       );
+      await syncVaultToPublicProfile(patient).catch(() => null);
 
       setSelectedFile(null);
       setUploadNotes('');
@@ -488,6 +493,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
         }
       }
       await deleteMedicalFileRecord(file, actorRole);
+      await syncVaultToPublicProfile(patient).catch(() => null);
       if (previewFile?.id === file.id) {
         setPreviewFile(null);
         setPreviewUrl(null);
@@ -526,6 +532,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
         },
         actorRole,
       });
+      await syncVaultToPublicProfile(patient).catch(() => null);
       setEditingFile(null);
       showNotice('Document details and folder organization updated.');
     } catch (err) {

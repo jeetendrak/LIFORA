@@ -32,6 +32,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isCustomerAuth() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
     }
@@ -94,6 +101,7 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.uid is string && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('username' in data) || (data.username is string && data.username.size() <= 64))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.role in ['customer', 'admin', 'super_admin']
         && data.status in ['active', 'inactive', 'suspended', 'deleted']
@@ -102,6 +110,7 @@ service cloud.firestore {
         && (!('trialEndsAt' in data) || (data.trialEndsAt is string && data.trialEndsAt.size() <= 40))
         && (!('mfaEnabled' in data) || data.mfaEnabled is bool)
         && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 10))
+        && (!('isTestUser' in data) || data.isTestUser is bool)
         && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -137,8 +146,8 @@ service cloud.firestore {
         && data.ownerId is string && isValidId(data.ownerId)
         && data.publicSlug is string && data.publicSlug.size() >= 3 && data.publicSlug.size() <= 64 && data.publicSlug.matches('^[a-zA-Z0-9_\\-]+$')
         && data.cardSerial is string && data.cardSerial.size() >= 3 && data.cardSerial.size() <= 64
-        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
-        && data.bloodGroup is string && data.bloodGroup.size() >= 1 && data.bloodGroup.size() <= 10
+        && data.fullName is string && data.fullName.size() <= 120
+        && data.bloodGroup is string && data.bloodGroup.size() <= 10
         && data.publicVisible is bool
         && data.cardStatus in ['pending_payment', 'pending_production', 'printed', 'dispatched', 'delivered', 'active', 'blocked', 'replaced', 'deactivated']
         && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20))
@@ -158,11 +167,20 @@ service cloud.firestore {
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
         && (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20))
         && (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 20))
+        && (!('aadhaarDoc' in data) || data.aadhaarDoc == null || data.aadhaarDoc is map)
+        && (!('panDoc' in data) || data.panDoc == null || data.panDoc is map)
+        && (!('hasHealthInsurance' in data) || data.hasHealthInsurance is bool)
+        && (!('healthInsurances' in data) || (data.healthInsurances is list && data.healthInsurances.size() <= 10 && (data.healthInsurances.size() == 0 || data.healthInsurances[0] is map)))
+        && (!('publicVaultEnabled' in data) || data.publicVaultEnabled is bool)
+        && (!('publicVaultFolderIds' in data) || (data.publicVaultFolderIds is list && data.publicVaultFolderIds.size() <= 40 && (data.publicVaultFolderIds.size() == 0 || data.publicVaultFolderIds[0] is string)))
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
         && (!('visibilitySettings' in data) || data.visibilitySettings is map)
         && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
         && (!('planType' in data) || data.planType in ['paid', 'trial', 'complimentary'])
         && (!('planExpiresAt' in data) || (data.planExpiresAt is string && data.planExpiresAt.size() <= 40))
+        && (!('approvalRequested' in data) || data.approvalRequested is bool)
+        && (!('approvalRequestedAt' in data) || (data.approvalRequestedAt is string && data.approvalRequestedAt.size() <= 40))
+        && (!('adminApprovedActive' in data) || data.adminApprovedActive is bool)
         && (!('userCardApproved' in data) || data.userCardApproved is bool)
         && (!('userCardApprovedAt' in data) || (data.userCardApprovedAt is string && data.userCardApprovedAt.size() <= 40))
         && (!('userCardApprovedTemplateId' in data) || (data.userCardApprovedTemplateId is string && data.userCardApprovedTemplateId.size() <= 64))
@@ -196,6 +214,12 @@ service cloud.firestore {
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
         && (!('maskedAadhaar' in data) || (data.maskedAadhaar is string && data.maskedAadhaar.size() <= 24))
         && (!('maskedPan' in data) || (data.maskedPan is string && data.maskedPan.size() <= 20))
+        && (!('publicAadhaarDoc' in data) || data.publicAadhaarDoc == null || data.publicAadhaarDoc is map)
+        && (!('publicPanDoc' in data) || data.publicPanDoc == null || data.publicPanDoc is map)
+        && (!('healthInsurances' in data) || (data.healthInsurances is list && data.healthInsurances.size() <= 10 && (data.healthInsurances.size() == 0 || data.healthInsurances[0] is map)))
+        && (!('publicVaultEnabled' in data) || data.publicVaultEnabled is bool)
+        && (!('publicVaultFolders' in data) || (data.publicVaultFolders is list && data.publicVaultFolders.size() <= 40 && (data.publicVaultFolders.size() == 0 || data.publicVaultFolders[0] is map)))
+        && (!('publicVaultFiles' in data) || (data.publicVaultFiles is list && data.publicVaultFiles.size() <= 120 && (data.publicVaultFiles.size() == 0 || data.publicVaultFiles[0] is map)))
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
         && data.updatedAt is timestamp;
     }
@@ -214,7 +238,7 @@ service cloud.firestore {
         && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
         && (!('upiRequestStatus' in data) || data.upiRequestStatus in ['requested', 'verified', 'expired'])
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
-        && data.status in ['pending', 'approved', 'rejected', 'refunded']
+        && data.status in ['pending', 'approved', 'completed', 'done', 'verified', 'rejected', 'refunded']
         && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
         && (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 300))
         && data.createdAt is timestamp
@@ -244,6 +268,7 @@ service cloud.firestore {
         && data.price is number && data.price >= 0
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
         && data.cardType in ['nfc_qr_pvc', 'metal_nfc', 'family_pack', 'digital_pass']
+        && (!('fulfillmentType' in data) || data.fulfillmentType in ['self_print', 'dispatched'])
         && (!('features' in data) || (data.features is list && data.features.size() <= 10 && (data.features.size() == 0 || data.features[0] is string)))
         && data.active is bool
         && data.updatedAt is timestamp;
@@ -258,6 +283,7 @@ service cloud.firestore {
         && (!('showCaduceus' in data) || data.showCaduceus is bool)
         && (!('showHexPattern' in data) || data.showHexPattern is bool)
         && (!('showPlusPattern' in data) || data.showPlusPattern is bool)
+        && (!('enabled' in data) || data.enabled is bool)
         && data.isDefault is bool
         && data.updatedAt is timestamp;
     }
@@ -328,7 +354,7 @@ service cloud.firestore {
         && data.ownerId is string && isValidId(data.ownerId)
         && data.patientId is string && isValidId(data.patientId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.category in ['prescriptions', 'lab_tests', 'xrays', 'discharge_summaries', 'vaccinations', 'general']
+        && data.category in ['prescriptions', 'lab_tests', 'xrays', 'discharge_summaries', 'vaccinations', 'health_insurance', 'general']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -341,7 +367,7 @@ service cloud.firestore {
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
         && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
         && data.fileSize is number && data.fileSize > 0 && data.fileSize <= 5242880
-        && data.category in ['prescription', 'record', 'lab_test', 'xray', 'vaccination', 'other']
+        && data.category in ['prescription', 'record', 'lab_test', 'xray', 'vaccination', 'health_insurance', 'other']
         && (!('recordDate' in data) || (data.recordDate is string && data.recordDate.size() <= 20))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300
@@ -368,27 +394,27 @@ service cloud.firestore {
         hasPermission('userManagement')
       );
 
-      allow create: if isVerified() && isValidId(userId) && isValidUser(incoming())
+      allow create: if isCustomerAuth() && isValidId(userId) && isValidUser(incoming())
         && incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'accessType', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'role', 'status', 'accessType', 'trialEndsAt', 'mfaEnabled', 'preferredLanguage', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'username', 'displayName', 'phone', 'role', 'status', 'accessType', 'trialEndsAt', 'mfaEnabled', 'preferredLanguage', 'isTestUser', 'lastLoginAt', 'createdAt', 'updatedAt'])
         && incoming().uid == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'active' && incoming().accessType == 'standard') ||
-          (isOwner(userId) && hasRoleDoc(userId) && incoming().role == roleDoc(userId).role && incoming().status == 'active') ||
+          (isVerified() && isOwner(userId) && hasRoleDoc(userId) && incoming().role == roleDoc(userId).role && incoming().status == 'active') ||
           (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin') ||
           (hasPermission('userManagement') && incoming().role == 'customer') ||
           isSuperAdmin()
         );
 
-      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming())
+      allow update: if isCustomerAuth() && isValidId(userId) && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'preferredLanguage', 'lastLoginAt', 'mfaEnabled', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'preferredLanguage', 'lastLoginAt', 'mfaEnabled', 'isTestUser', 'updatedAt'])
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().accessType == existing().accessType
@@ -404,7 +430,7 @@ service cloud.firestore {
           (hasPermission('userManagement')
             && existing().role == 'customer'
             && incoming().role == 'customer'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'status', 'accessType', 'trialEndsAt', 'preferredLanguage', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'status', 'accessType', 'trialEndsAt', 'preferredLanguage', 'updatedAt'])
           ) ||
           isSuperAdmin()
         );
@@ -412,7 +438,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && (
         isSuperAdmin() ||
         (hasPermission('userManagement') && existing().role == 'customer') ||
-        (isVerified() && isOwner(userId))
+        (isCustomerAuth() && isOwner(userId) && existing().get('isTestUser', false) == false)
       );
     }
 
@@ -421,7 +447,7 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerified() && isValidId(userId) && isValidRoleAssignment(incoming())
+      allow create: if isCustomerAuth() && isValidId(userId) && isValidRoleAssignment(incoming())
         && incoming().keys().hasAll(['uid', 'email', 'role', 'status', 'permissions', 'assignedBy', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['uid', 'email', 'role', 'status', 'permissions', 'assignedBy', 'reason', 'inviteId', 'createdAt', 'updatedAt'])
         && incoming().uid == userId
@@ -431,7 +457,7 @@ service cloud.firestore {
           isSuperAdmin() ||
           (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin' && incoming().status == 'active') ||
           (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'active' && incoming().assignedBy == request.auth.uid) ||
-          (isOwner(userId)
+          (isVerified() && isOwner(userId)
             && ('inviteId' in incoming())
             && exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email == request.auth.token.email
@@ -466,7 +492,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId) && (
         (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni05@gmail.com') ||
-        (isVerified() && isOwner(userId))
+        (isCustomerAuth() && isOwner(userId))
       );
     }
 
@@ -519,18 +545,18 @@ service cloud.firestore {
         hasPermission('publicProfileManagement')
       );
 
-      allow create: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
+      allow create: if isCustomerAuth() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (incoming().ownerId == request.auth.uid && incoming().cardStatus == 'pending_payment') ||
+          (incoming().ownerId == request.auth.uid && incoming().cardStatus == 'pending_payment' && incoming().get('adminApprovedActive', false) == false) ||
           hasPermission('patientManagement')
         );
 
-      allow update: if isVerified() && isValidId(patientId) && isValidPatient(incoming())
+      allow update: if isCustomerAuth() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -542,8 +568,11 @@ service cloud.firestore {
               'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
               'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName',
               'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber',
-              'publicVisible', 'visibilitySettings', 'templateId', 'userCardApproved',
-              'userCardApprovedAt', 'userCardApprovedTemplateId', 'updatedAt'
+              'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances',
+              'publicVaultEnabled', 'publicVaultFolderIds',
+              'publicVisible', 'visibilitySettings', 'templateId',
+              'approvalRequested', 'approvalRequestedAt',
+              'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'updatedAt'
             ])
           ) ||
           hasPermission('patientManagement') ||
@@ -555,7 +584,7 @@ service cloud.firestore {
       allow delete: if isValidId(patientId) && (
         isSuperAdmin() ||
         hasPermission('patientManagement') ||
-        (isVerified() && existing().ownerId == request.auth.uid)
+        (isCustomerAuth() && existing().ownerId == request.auth.uid)
       );
     }
 
@@ -571,9 +600,9 @@ service cloud.firestore {
         request.query.limit <= 1
       );
 
-      allow create: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
+      allow create: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'expiresAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'expiresAt', 'updatedAt'])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
@@ -584,7 +613,7 @@ service cloud.firestore {
           hasPermission('paymentManagement')
         );
 
-      allow update: if isVerified() && isValidId(slug) && isValidPublicProfile(incoming())
+      allow update: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().slug == existing().slug
         && incoming().patientId == existing().patientId
         && incoming().ownerId == existing().ownerId
@@ -600,7 +629,7 @@ service cloud.firestore {
       allow delete: if isValidId(slug) && (
         isSuperAdmin() ||
         hasPermission('patientManagement') ||
-        (isVerified() && existing().ownerId == request.auth.uid)
+        (isCustomerAuth() && existing().ownerId == request.auth.uid)
       );
     }
 
@@ -617,7 +646,7 @@ service cloud.firestore {
         hasPermission('reports')
       );
 
-      allow create: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
+      allow create: if isCustomerAuth() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().keys().hasAll(['id', 'userId', 'customerEmail', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'userId', 'customerEmail', 'customerName', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'upiId', 'upiRequestStatus', 'transactionRef', 'status', 'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'])
         && incoming().id == orderId
@@ -641,7 +670,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(orderId) && (
         isSuperAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid)
+        (isCustomerAuth() && existing().userId == request.auth.uid)
       );
     }
 
@@ -660,7 +689,7 @@ service cloud.firestore {
         hasPermission('reports')
       );
 
-      allow create: if isVerified() && isValidId(cardId) && isValidCardRecord(incoming())
+      allow create: if isCustomerAuth() && isValidId(cardId) && isValidCardRecord(incoming())
         && incoming().keys().hasAll(['id', 'patientId', 'ownerId', 'serialNumber', 'publicSlug', 'productionStatus', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'patientId', 'ownerId', 'serialNumber', 'publicSlug', 'nfcUrl', 'publicUrl', 'templateId', 'productionStatus', 'trackingNumber', 'replacementReason', 'createdAt', 'updatedAt'])
         && incoming().id == cardId
@@ -683,7 +712,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(cardId) && (
         isSuperAdmin() ||
-        (isVerified() && existing().ownerId == request.auth.uid)
+        (isCustomerAuth() && existing().ownerId == request.auth.uid)
       );
     }
 
@@ -692,7 +721,7 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
         && incoming().keys().hasAll(['id', 'name', 'price', 'currency', 'cardType', 'active', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'description', 'price', 'currency', 'cardType', 'features', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'description', 'price', 'currency', 'cardType', 'fulfillmentType', 'features', 'active', 'updatedAt'])
         && incoming().id == productId
         && incoming().updatedAt == request.time
         && hasPermission('productManagement');
@@ -708,7 +737,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
         && incoming().keys().hasAll(['id', 'name', 'accentColor', 'secondaryColor', 'isDefault', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'isDefault', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'enabled', 'isDefault', 'updatedAt'])
         && incoming().id == templateId
         && incoming().updatedAt == request.time
         && (hasPermission('cardProduction') || hasPermission('brandingManagement'));
@@ -739,7 +768,8 @@ service cloud.firestore {
             hasPermission('brandingManagement') ||
             hasPermission('translationManagement') ||
             hasPermission('cardProduction') ||
-            hasPermission('publicProfileManagement')
+            hasPermission('publicProfileManagement') ||
+            hasPermission('patientManagement')
           )) ||
           (incoming().scope == 'system' && isSuperAdmin())
         );
@@ -755,7 +785,8 @@ service cloud.firestore {
             hasPermission('brandingManagement') ||
             hasPermission('translationManagement') ||
             hasPermission('cardProduction') ||
-            hasPermission('publicProfileManagement')
+            hasPermission('publicProfileManagement') ||
+            hasPermission('patientManagement')
           )) ||
           (existing().scope == 'system' && isSuperAdmin())
         );
@@ -774,7 +805,7 @@ service cloud.firestore {
         hasPermission('support')
       );
 
-      allow create: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming())
+      allow create: if isCustomerAuth() && isValidId(ticketId) && isValidSupportTicket(incoming())
         && incoming().keys().hasAll(['id', 'userId', 'type', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'userId', 'userName', 'userEmail', 'patientId', 'type', 'subject', 'message', 'status', 'adminNotes', 'messages', 'closedAt', 'resolvedBy', 'createdAt', 'updatedAt'])
         && incoming().id == ticketId
@@ -782,7 +813,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && ((incoming().userId == request.auth.uid && incoming().status == 'open') || hasPermission('support'));
 
-      allow update: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming())
+      allow update: if isCustomerAuth() && isValidId(ticketId) && isValidSupportTicket(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
@@ -804,14 +835,14 @@ service cloud.firestore {
 
       allow delete: if isValidId(ticketId) && (
         isSuperAdmin() ||
-        (isVerified() && existing().userId == request.auth.uid)
+        (isCustomerAuth() && existing().userId == request.auth.uid)
       );
     }
 
     // Immutable Audit Logs (append-only, NEVER updatable or deletable even by Super Admin)
     match /audit_logs/{logId} {
       allow get, list: if isAdmin();
-      allow create: if isVerified() && isValidId(logId) && isValidAuditLog(incoming())
+      allow create: if isCustomerAuth() && isValidId(logId) && isValidAuditLog(incoming())
         && incoming().keys().hasAll(['id', 'actorId', 'actorRole', 'action', 'resourceId', 'createdAt'])
         && incoming().keys().hasOnly(['id', 'actorId', 'actorEmail', 'actorRole', 'action', 'category', 'resourceId', 'previousValue', 'updatedValue', 'reason', 'createdAt'])
         && incoming().id == logId
@@ -848,7 +879,7 @@ service cloud.firestore {
         hasPermission('patientManagement')
       );
 
-      allow create: if isVerified() && isValidId(folderId) && isValidMedicalFolder(incoming())
+      allow create: if isCustomerAuth() && isValidId(folderId) && isValidMedicalFolder(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'patientId', 'name', 'category', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'patientId', 'name', 'category', 'createdAt', 'updatedAt'])
         && incoming().id == folderId
@@ -860,7 +891,7 @@ service cloud.firestore {
           hasPermission('patientManagement')
         );
 
-      allow update: if isVerified() && isValidId(folderId) && isValidMedicalFolder(incoming())
+      allow update: if isCustomerAuth() && isValidId(folderId) && isValidMedicalFolder(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().patientId == existing().patientId
@@ -870,7 +901,7 @@ service cloud.firestore {
         && ((isSignedIn() && existing().ownerId == request.auth.uid) || hasPermission('patientManagement'));
 
       allow delete: if isValidId(folderId) && (
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (isCustomerAuth() && existing().ownerId == request.auth.uid) ||
         hasPermission('patientManagement')
       );
     }
@@ -886,7 +917,7 @@ service cloud.firestore {
         hasPermission('patientManagement')
       );
 
-      allow create: if isVerified() && isValidId(fileId) && isValidMedicalFile(incoming())
+      allow create: if isCustomerAuth() && isValidId(fileId) && isValidMedicalFile(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'patientId', 'folderId', 'fileName', 'mimeType', 'fileSize', 'category', 'storagePath', 'storageBackend', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['id', 'ownerId', 'patientId', 'folderId', 'fileName', 'mimeType', 'fileSize', 'category', 'recordDate', 'notes', 'storagePath', 'downloadUrl', 'storageBackend', 'createdAt', 'updatedAt'])
         && incoming().id == fileId
@@ -898,7 +929,7 @@ service cloud.firestore {
           hasPermission('patientManagement')
         );
 
-      allow update: if isVerified() && isValidId(fileId) && isValidMedicalFile(incoming())
+      allow update: if isCustomerAuth() && isValidId(fileId) && isValidMedicalFile(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().patientId == existing().patientId
@@ -910,7 +941,7 @@ service cloud.firestore {
         && ((isSignedIn() && existing().ownerId == request.auth.uid) || hasPermission('patientManagement'));
 
       allow delete: if isValidId(fileId) && (
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (isCustomerAuth() && existing().ownerId == request.auth.uid) ||
         hasPermission('patientManagement')
       );
     }

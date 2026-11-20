@@ -85,6 +85,7 @@ async function verifyFirebaseIdToken(idToken) {
     uid: payload.sub,
     email: typeof payload.email === "string" ? payload.email : "",
     emailVerified: payload.email_verified === true,
+    signInProvider: firebaseClaim.sign_in_provider || "",
     mfaVerified: Boolean(firebaseClaim.sign_in_second_factor)
   };
 }
@@ -243,9 +244,12 @@ async function resolveVerifiedCaller(req) {
       idToken
     };
   }
-  const assignment = await firestoreGetDoc(`role_assignments/${claims.uid}`, idToken).catch(() => null);
+  const [assignment, userDoc] = await Promise.all([
+    firestoreGetDoc(`role_assignments/${claims.uid}`, idToken).catch(() => null),
+    firestoreGetDoc(`users/${claims.uid}`, idToken).catch(() => null)
+  ]);
   const isStaleAssignment = assignment && (claims.email.toLowerCase() === "jeetendrakulkarniai@gmail.com" || assignment.reason === "Bootstrap Super Admin initialization");
-  const role = assignment && !isStaleAssignment && assignment.status === "active" && ["customer", "admin", "super_admin"].includes(assignment.role) ? assignment.role : "customer";
+  const role = claims.emailVerified && assignment && !isStaleAssignment && assignment.status === "active" && ["customer", "admin", "super_admin"].includes(assignment.role) ? assignment.role : "customer";
   let permissions = { ...ALL_FALSE_PERMS };
   if (role === "super_admin") {
     permissions = { ...ALL_TRUE_PERMS };
@@ -257,10 +261,11 @@ async function resolveVerifiedCaller(req) {
       systemSettings: false
     };
   }
+  const effectiveStatus = userDoc?.status && userDoc.status !== "active" ? String(userDoc.status) : assignment?.status && assignment.status !== "active" ? String(assignment.status) : "active";
   return {
     ...claims,
     role,
-    status: assignment?.status || "active",
+    status: effectiveStatus,
     permissions,
     idToken
   };
@@ -391,7 +396,7 @@ async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
   const footerItems = [];
   if (footer?.footerVisible !== false) {
     if (footer?.websiteVisible !== false && footer?.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
-    if (footer?.contactVisible !== false && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
+    if (footer?.contactVisible === true && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
   const rawPromo = footer?.footerVisible !== false && footer?.promoMessage ? String(footer.promoMessage) : "SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD";
   const cleanPromo = rawPromo.trim().slice(0, 72);
@@ -409,7 +414,7 @@ async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
     const emergencyPhoneSize = emergencyPhone.length > 16 ? 21 : 26;
     const allergyDisplay = String(patient.allergies || "None reported").trim().slice(0, 24);
     const sigWebsite = footer?.websiteVisible !== false && footer?.websiteUrl ? escapeXml(String(footer.websiteUrl).replace(/^https?:\/\//, "")) : "";
-    const sigPhone = footer?.contactVisible !== false && footer?.contactNumber ? escapeXml(String(footer.contactNumber)) : "";
+    const sigPhone = footer?.contactVisible === true && footer?.contactNumber ? escapeXml(String(footer.contactNumber)) : "";
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
   <defs>
     <linearGradient id="srvSigBg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -603,7 +608,7 @@ async function buildServerCardBackSvg(patient, footer, template = {}) {
   const footerItems = [];
   if (footer?.footerVisible !== false) {
     if (footer?.websiteVisible !== false && footer?.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
-    if (footer?.contactVisible !== false && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
+    if (footer?.contactVisible === true && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
   const isSignatureTemplate = template?.backgroundStyle === "signature_emergency" || patient.templateId === "tpl_lifora_signature";
   const dobLine = buildServerBackDobLine(patient);
@@ -766,10 +771,13 @@ async function startServer() {
         }
         const footerSetting = await firestoreGetDoc("app_settings/card_footer", caller.idToken).catch(() => null);
         const rawFooter = footerSetting?.payload || {};
+        const rawContactStr = String(rawFooter.contactNumber || "").trim();
+        const sanitizedContact = !rawContactStr || rawContactStr === "+91 1800-543-6721" || rawContactStr.replace(/\s+/g, "") === "+918485088836" ? "" : rawContactStr;
         const footer = {
           ...rawFooter,
           websiteUrl: !rawFooter.websiteUrl || /^https?:\/\/(www\.)?lifora\.health\/?$/i.test(String(rawFooter.websiteUrl).trim()) ? "https://lifora-care.in" : rawFooter.websiteUrl,
-          contactNumber: !rawFooter.contactNumber || String(rawFooter.contactNumber).trim() === "+91 1800-543-6721" ? "+91 84850 88836" : rawFooter.contactNumber
+          contactNumber: sanitizedContact,
+          contactVisible: rawFooter.contactVisible === true && Boolean(sanitizedContact)
         };
         const template = (patient.templateId ? await firestoreGetDoc(`card_templates/${patient.templateId}`, caller.idToken).catch(() => null) : null) || {};
         const baseOrigin = origin || process.env.APP_URL || "http://localhost:3000";
@@ -1020,9 +1028,50 @@ async function startServer() {
     try {
       pruneVaultReadTokens();
       const caller = req.caller;
-      const { fileId, disposition } = req.body;
+      const { fileId, disposition, patientId, docType } = req.body;
       if (!fileId || !/^[a-zA-Z0-9_\-]+$/.test(fileId)) {
         res.status(400).json({ error: "Invalid fileId" });
+        return;
+      }
+      if (docType === "aadhaar" || docType === "pan") {
+        if (!patientId || !/^[a-zA-Z0-9_\-]+$/.test(patientId)) {
+          res.status(400).json({ error: "Invalid patientId for identity document" });
+          return;
+        }
+        const patient = await firestoreGetDoc(`patients/${patientId}`, caller.idToken).catch(() => null);
+        if (!patient) {
+          res.status(404).json({ error: "Patient record not found" });
+          return;
+        }
+        const isAuthorized2 = patient.ownerId === caller.uid || caller.role === "super_admin" || caller.permissions.patientManagement === true;
+        if (!isAuthorized2) {
+          res.status(403).json({ error: "Forbidden: Access denied for identity document" });
+          return;
+        }
+        const docMeta = docType === "aadhaar" ? patient.aadhaarDoc : patient.panDoc;
+        if (!docMeta || docMeta.fileId !== fileId) {
+          res.status(404).json({ error: "Identity document metadata not found" });
+          return;
+        }
+        const diskPath2 = safeVaultResolve(patient.ownerId, patientId, fileId);
+        if (!fs.existsSync(diskPath2)) {
+          res.status(404).json({ error: "Identity document binary not found in server vault" });
+          return;
+        }
+        const nonce2 = crypto.randomBytes(16).toString("hex");
+        const expiresAt2 = Date.now() + 12e4;
+        vaultReadTokens.set(nonce2, {
+          filePath: diskPath2,
+          fileName: String(docMeta.fileName || `${docType}-card`),
+          mimeType: String(docMeta.mimeType || "application/octet-stream"),
+          disposition: disposition === "attachment" ? "attachment" : "inline",
+          expiresAt: expiresAt2
+        });
+        const token2 = signTokenPayload(nonce2, expiresAt2);
+        res.json({
+          url: `/api/vault/file?token=${encodeURIComponent(token2)}`,
+          expiresAt: new Date(expiresAt2).toISOString()
+        });
         return;
       }
       const fileDoc = await firestoreGetDoc(`medical_files/${fileId}`, caller.idToken).catch(() => null);
@@ -1305,6 +1354,65 @@ async function startServer() {
       res.json(profile);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Lookup error" });
+    }
+  });
+  app.post("/api/public/vault/sign-read", async (req, res) => {
+    try {
+      pruneVaultReadTokens();
+      const { slug, fileId, docType, disposition } = req.body;
+      if (!slug || !/^[a-zA-Z0-9_\-]+$/.test(slug) || !fileId || !/^[a-zA-Z0-9_\-]+$/.test(fileId)) {
+        res.status(400).json({ error: "Invalid slug or fileId" });
+        return;
+      }
+      const profile = await firestoreGetDoc(`public_profiles/${slug}`).catch(() => null);
+      if (!profile || profile.isActive !== true || isExpiredTimestamp(profile.expiresAt)) {
+        res.status(403).json({ error: "Public medical profile is inactive or expired" });
+        return;
+      }
+      let resolvedName = "medical-record";
+      let resolvedMime = "application/octet-stream";
+      if (docType === "aadhaar" || docType === "pan") {
+        const docMeta = docType === "aadhaar" ? profile.publicAadhaarDoc : profile.publicPanDoc;
+        if (!docMeta || docMeta.fileId !== fileId) {
+          res.status(403).json({ error: "Requested identity document is not shared on this public profile" });
+          return;
+        }
+        resolvedName = String(docMeta.fileName || `${docType}-card`);
+        resolvedMime = String(docMeta.mimeType || "application/octet-stream");
+      } else {
+        if (profile.publicVaultEnabled !== true || !Array.isArray(profile.publicVaultFiles)) {
+          res.status(403).json({ error: "Shared Medical Vault is not enabled on this public profile" });
+          return;
+        }
+        const sharedFile = profile.publicVaultFiles.find((f) => f && f.id === fileId);
+        if (!sharedFile) {
+          res.status(403).json({ error: "Requested file is not shared on this public profile" });
+          return;
+        }
+        resolvedName = String(sharedFile.fileName || "medical-record");
+        resolvedMime = String(sharedFile.mimeType || "application/octet-stream");
+      }
+      const diskPath = safeVaultResolve(profile.ownerId, profile.patientId, fileId);
+      if (!fs.existsSync(diskPath)) {
+        res.status(404).json({ error: "Shared document binary not found in server vault" });
+        return;
+      }
+      const nonce = crypto.randomBytes(16).toString("hex");
+      const expiresAt = Date.now() + 12e4;
+      vaultReadTokens.set(nonce, {
+        filePath: diskPath,
+        fileName: resolvedName,
+        mimeType: resolvedMime,
+        disposition: disposition === "attachment" ? "attachment" : "inline",
+        expiresAt
+      });
+      const token = signTokenPayload(nonce, expiresAt);
+      res.json({
+        url: `/api/vault/file?token=${encodeURIComponent(token)}`,
+        expiresAt: new Date(expiresAt).toISOString()
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to sign public vault read" });
     }
   });
   app.get("/api/public/serial/:serial", async (req, res) => {

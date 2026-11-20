@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft, FileText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
+import { AuthPanel } from './AuthModal';
 
 export type LegalPolicyType = 'privacy' | 'terms';
 
@@ -37,28 +38,20 @@ const ANALYTICS_COOKIES = [
 ];
 
 export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps) {
-  const { firebaseUser, role, signInWithGoogle } = useAuth();
+  const { firebaseUser, role } = useAuth();
   const { branding, websiteContent } = useSettings();
-  const [signingIn, setSigningIn] = React.useState(false);
+  const [showAuthModal, setShowAuthModal] = React.useState(false);
 
   const homePath = firebaseUser ? '/?site=1' : '/';
 
-  const handleAuthAction = async () => {
+  const handleAuthAction = () => {
     if (firebaseUser) {
       if (role === 'super_admin') onNavigate('/super-admin');
       else if (role === 'admin') onNavigate('/admin');
       else onNavigate('/dashboard');
       return;
     }
-    setSigningIn(true);
-    try {
-      const resolvedRole = await signInWithGoogle();
-      if (resolvedRole === 'super_admin') onNavigate('/super-admin');
-      else if (resolvedRole === 'admin') onNavigate('/admin');
-      else if (resolvedRole === 'customer') onNavigate('/dashboard');
-    } finally {
-      setSigningIn(false);
-    }
+    setShowAuthModal(true);
   };
 
   return (
@@ -82,7 +75,7 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
             />
           </a>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
             <a
               href={homePath}
               onClick={(e) => {
@@ -92,6 +85,46 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
               Home
+            </a>
+            <a
+              href="/products"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/products');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              Products
+            </a>
+            <a
+              href="/shop"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/shop');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              Shop
+            </a>
+            <a
+              href="/our-story"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/our-story');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              Our Story
+            </a>
+            <a
+              href="/faqs"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/faqs');
+              }}
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              FAQ
             </a>
             <a
               href="/privacy-policy"
@@ -126,11 +159,10 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              disabled={signingIn}
               onClick={handleAuthAction}
               className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              {firebaseUser ? 'Open Workspace' : signingIn ? 'Signing In...' : 'Sign In with Google'}
+              {firebaseUser ? 'Open Workspace' : 'Sign In / Register'}
             </button>
           </div>
         </div>
@@ -1137,11 +1169,11 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
                 className="text-slate-200 hover:underline"
               >
                 contact@lifora-care.in
-              </a>{' '}
-              · {websiteContent.supportPhone}
+              </a>
+              {websiteContent.supportPhone?.trim() ? ` · ${websiteContent.supportPhone.trim()}` : ''}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-6">
+          <div className="flex flex-wrap items-center gap-5">
             <a
               href={homePath}
               onClick={(e) => {
@@ -1151,6 +1183,46 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
               className="text-slate-300 hover:text-white transition-colors whitespace-nowrap"
             >
               Home
+            </a>
+            <a
+              href="/products"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/products');
+              }}
+              className="text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              Products
+            </a>
+            <a
+              href="/shop"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/shop');
+              }}
+              className="text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              Shop
+            </a>
+            <a
+              href="/our-story"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/our-story');
+              }}
+              className="text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              Our Story
+            </a>
+            <a
+              href="/faqs"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/faqs');
+              }}
+              className="text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              FAQ
             </a>
             <a
               href="/privacy-policy"
@@ -1175,6 +1247,21 @@ export function LegalPolicyPage({ policyType, onNavigate }: LegalPolicyPageProps
           </div>
         </div>
       </footer>
+
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <AuthPanel
+            isModal
+            onClose={() => setShowAuthModal(false)}
+            onSuccess={(resolvedRole) => {
+              setShowAuthModal(false);
+              if (resolvedRole === 'super_admin') onNavigate('/super-admin');
+              else if (resolvedRole === 'admin') onNavigate('/admin');
+              else onNavigate('/dashboard');
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
