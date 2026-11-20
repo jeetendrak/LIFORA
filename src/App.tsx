@@ -139,6 +139,22 @@ function RouterOutlet() {
 
   // Public QR / NFC routes (always accessible immediately without auth or session loading)
   const publicRoute = parsePublicRoute(pathname, search, hash);
+  const homeTarget =
+    role === 'super_admin' ? '/super-admin' : role === 'admin' ? '/admin' : '/dashboard';
+  const forcePublicSite = new URLSearchParams(search).get('site') === '1';
+
+  useEffect(() => {
+    if (
+      !loading &&
+      firebaseUser &&
+      !publicRoute.isPublicRoute &&
+      !forcePublicSite &&
+      (pathname === '/' || pathname === '/index.html')
+    ) {
+      window.history.replaceState({}, '', homeTarget);
+    }
+  }, [loading, firebaseUser, publicRoute.isPublicRoute, forcePublicSite, pathname, homeTarget]);
+
   if (publicRoute.isPublicRoute) {
     return (
       <PublicProfileView
@@ -150,6 +166,11 @@ function RouterOutlet() {
   }
 
   if (pathname === '/' || pathname === '/index.html') {
+    if (!loading && firebaseUser && !forcePublicSite) {
+      if (role === 'super_admin') return <SuperAdminPanel onNavigate={navigate} initialTab="overview" />;
+      if (role === 'admin') return <AdminDashboard onNavigate={navigate} workspaceMode="admin" />;
+      return <CustomerDashboard onNavigate={navigate} />;
+    }
     return <LandingPage onNavigate={navigate} />;
   }
 
@@ -236,8 +257,10 @@ function RouterOutlet() {
     return <UnauthorizedView attemptedPath="/restricted" onNavigate={navigate} />;
   }
 
-  // Fallback to role landing or public home
-  return <LandingPage onNavigate={navigate} />;
+  // Fallback to logged-in role dashboard or public home
+  if (role === 'super_admin') return <SuperAdminPanel onNavigate={navigate} initialTab="overview" />;
+  if (role === 'admin') return <AdminDashboard onNavigate={navigate} workspaceMode="admin" />;
+  return <CustomerDashboard onNavigate={navigate} />;
 }
 
 export default function App() {

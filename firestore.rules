@@ -210,7 +210,9 @@ service cloud.firestore {
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
         && data.amount is number && data.amount >= 0
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
-        && data.paymentMethod in ['online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
+        && data.paymentMethod in ['razorpay', 'google_pay', 'upi_id', 'online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
+        && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
+        && (!('upiRequestStatus' in data) || data.upiRequestStatus in ['requested', 'verified', 'expired'])
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
         && data.status in ['pending', 'approved', 'rejected', 'refunded']
         && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
@@ -617,7 +619,7 @@ service cloud.firestore {
 
       allow create: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().keys().hasAll(['id', 'userId', 'customerEmail', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'userId', 'customerEmail', 'customerName', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'transactionRef', 'status', 'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'userId', 'customerEmail', 'customerName', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'upiId', 'upiRequestStatus', 'transactionRef', 'status', 'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'])
         && incoming().id == orderId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -625,7 +627,7 @@ service cloud.firestore {
         && (
           (incoming().userId == request.auth.uid
             && incoming().status == 'pending'
-            && incoming().paymentMethod in ['online', 'offline_upi', 'bank_transfer']
+            && incoming().paymentMethod in ['razorpay', 'google_pay', 'upi_id']
           ) ||
           hasPermission('paymentManagement')
         );
@@ -720,7 +722,7 @@ service cloud.firestore {
     // Application Settings (Split operational vs system scope)
     match /app_settings/{settingId} {
       allow get: if isValidId(settingId) && (
-        settingId in ['card_footer', 'website_content', 'branding', 'translations', 'form_policies', 'global'] ||
+        settingId in ['card_footer', 'website_content', 'branding', 'translations', 'form_policies', 'global', 'payment_config'] ||
         isAdmin()
       );
       allow list: if isAdmin();
@@ -732,6 +734,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (incoming().scope == 'operational' && (
+            hasPermission('paymentManagement') ||
             hasPermission('websiteManagement') ||
             hasPermission('brandingManagement') ||
             hasPermission('translationManagement') ||
@@ -747,6 +750,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (existing().scope == 'operational' && (
+            hasPermission('paymentManagement') ||
             hasPermission('websiteManagement') ||
             hasPermission('brandingManagement') ||
             hasPermission('translationManagement') ||

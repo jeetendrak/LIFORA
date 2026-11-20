@@ -59,7 +59,7 @@ export function ApprovedCardsPanel({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [printTargetIds, setPrintTargetIds] = useState<string[] | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora.health';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora-care.in';
 
   const approvedPatients = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -205,8 +205,8 @@ export function ApprovedCardsPanel({
             );
       const filename =
         side === 'both'
-          ? `${item.patient.cardSerial}-front-back-side-by-side-1013x638each.png`
-          : `${item.patient.cardSerial}-${side}-${CR80_CARD_SPEC.pxWidth300Dpi}x${CR80_CARD_SPEC.pxHeight300Dpi}.png`;
+          ? `${item.patient.cardSerial}-front-back.png`
+          : `${item.patient.cardSerial}-${side}.png`;
       triggerFileDownload(blob, filename);
       await writeAuditLog({
         actorRole: role,
@@ -215,11 +215,7 @@ export function ApprovedCardsPanel({
         resourceId: item.patient.id,
         updatedValue: filename,
       });
-      onNotify(
-        side === 'both'
-          ? `Downloaded ${filename} (Front + Back side by side, 1013 × 638 px each @ 300 DPI)`
-          : `Downloaded ${filename} (${CR80_CARD_SPEC.pxWidth300Dpi} × ${CR80_CARD_SPEC.pxHeight300Dpi} px @ 300 DPI)`
-      );
+      onNotify(`Downloaded ${filename}`);
     } finally {
       setBusyAction(null);
     }
@@ -234,8 +230,8 @@ export function ApprovedCardsPanel({
           : toExactCr80Svg(side === 'front' ? item.frontSvg : item.backSvg);
       const filename =
         side === 'both'
-          ? `${item.patient.cardSerial}-front-back-side-by-side-cr80.svg`
-          : `${item.patient.cardSerial}-${side}-85.60x53.98mm.svg`;
+          ? `${item.patient.cardSerial}-front-back.svg`
+          : `${item.patient.cardSerial}-${side}.svg`;
       triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), filename);
       await writeAuditLog({
         actorRole: role,
@@ -244,7 +240,7 @@ export function ApprovedCardsPanel({
         resourceId: item.patient.id,
         updatedValue: filename,
       });
-      onNotify(`Downloaded ${filename} (CR80 85.60 × 53.98 mm per face)`);
+      onNotify(`Downloaded ${filename}`);
     } finally {
       setBusyAction(null);
     }
@@ -271,8 +267,8 @@ export function ApprovedCardsPanel({
             });
       const filename =
         side === 'both'
-          ? `${item.patient.cardSerial}-front-back-side-by-side-cr80.pdf`
-          : `${item.patient.cardSerial}-${side}-cr80-85.60x53.98mm.pdf`;
+          ? `${item.patient.cardSerial}-front-back.pdf`
+          : `${item.patient.cardSerial}-${side}.pdf`;
       triggerFileDownload(blob, filename);
       await writeAuditLog({
         actorRole: role,
@@ -281,7 +277,7 @@ export function ApprovedCardsPanel({
         resourceId: item.patient.id,
         updatedValue: filename,
       });
-      onNotify(`Downloaded ${filename} (85.60 × 53.98 mm / 3.375 × 2.125 in)`);
+      onNotify(`Downloaded ${filename}`);
     } finally {
       setBusyAction(null);
     }
@@ -298,8 +294,8 @@ export function ApprovedCardsPanel({
               svg: side === 'front' ? item.frontSvg : item.backSvg,
             }));
       const blob = await generateExactCr80CardPdf({ svgs });
-      const modeSlug = side === 'both' ? 'front-back-duplex' : side;
-      const filename = `lifora-approved-${scope}-${modeSlug}-cr80-85.60x53.98mm.pdf`;
+      const modeSlug = side === 'both' ? 'front-back' : side;
+      const filename = `lifora-approved-${scope}-${modeSlug}.pdf`;
       triggerFileDownload(blob, filename);
       await writeAuditLog({
         actorRole: role,
@@ -869,35 +865,23 @@ export function ApprovedCardsPanel({
         </div>
       )}
 
-      {/* Print-Only Exact CR80 Grid (85.60mm x 53.98mm per card face) */}
+      {/* Print-Only Exact CR80 Grid (cards only, no extra labels or size info) */}
       <div className="hidden print-only-sheet p-2">
-        <div className="mb-3 border-b border-slate-300 pb-2">
-          <p className="text-xs font-bold text-slate-900">
-            LIFORA Approved {side === 'both' ? 'FRONT & BACK (SIDE BY SIDE)' : side.toUpperCase()} Cards ({cardsToPrint.length}) — ISO/IEC 7810 ID-1 (CR80: 85.60 × 53.98 mm · 3.375 × 2.125 in · 8.56 × 5.40 cm)
-          </p>
-        </div>
-
         {side === 'both' ? (
           <div className="space-y-4">
             {cardsToPrint.map((item) => (
               <div key={`print-pair-${item.patient.id}`} className="cr80-print-pair">
                 <div className="cr80-print-item">
                   <div
-                    className="cr80-print-card border border-slate-300"
+                    className="cr80-print-card"
                     dangerouslySetInnerHTML={{ __html: item.frontSvg }}
                   />
-                  <p className="mt-1 text-[9px] font-mono text-slate-700">
-                    {item.patient.fullName} · {item.patient.cardSerial} (FRONT)
-                  </p>
                 </div>
                 <div className="cr80-print-item">
                   <div
-                    className="cr80-print-card border border-slate-300"
+                    className="cr80-print-card"
                     dangerouslySetInnerHTML={{ __html: item.backSvg }}
                   />
-                  <p className="mt-1 text-[9px] font-mono text-slate-700">
-                    {item.patient.fullName} · {item.patient.cardSerial} (BACK)
-                  </p>
                 </div>
               </div>
             ))}
@@ -909,12 +893,9 @@ export function ApprovedCardsPanel({
               return (
                 <div key={`print-${item.patient.id}`} className="cr80-print-item">
                   <div
-                    className="cr80-print-card border border-slate-300"
+                    className="cr80-print-card"
                     dangerouslySetInnerHTML={{ __html: activeSvg }}
                   />
-                  <p className="mt-1 text-[9px] font-mono text-slate-700">
-                    {item.patient.fullName} · {item.patient.cardSerial} ({side.toUpperCase()})
-                  </p>
                 </div>
               );
             })}

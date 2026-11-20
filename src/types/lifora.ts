@@ -321,7 +321,17 @@ export interface OrderRecord {
   productName: string;
   amount: number;
   currency: string;
-  paymentMethod: 'online' | 'offline_upi' | 'bank_transfer' | 'complimentary' | 'trial';
+  paymentMethod:
+    | 'razorpay'
+    | 'google_pay'
+    | 'upi_id'
+    | 'online'
+    | 'offline_upi'
+    | 'bank_transfer'
+    | 'complimentary'
+    | 'trial';
+  upiId?: string;
+  upiRequestStatus?: 'requested' | 'verified' | 'expired';
   transactionRef?: string;
   status: 'pending' | 'approved' | 'rejected' | 'refunded';
   reviewedBy?: string;
@@ -431,6 +441,16 @@ export interface GlobalSystemConfig {
     cardProductionStudio: boolean;
     replacementRequests: boolean;
   };
+}
+
+export interface PaymentMethodsConfig {
+  razorpayEnabled: boolean;
+  razorpayKeyId: string;
+  razorpayKeySecretSet: boolean;
+  googlePayEnabled: boolean;
+  googlePayUpiId: string;
+  upiIdEnabled: boolean;
+  merchantUpiName: string;
 }
 
 export interface SupportTicketMessage {
@@ -550,8 +570,8 @@ export interface MedicalFile {
 }
 
 export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
-  websiteUrl: 'https://lifora.health',
-  contactNumber: '+91 1800-543-6721',
+  websiteUrl: 'https://lifora-care.in',
+  contactNumber: '+91 84850 88836',
   promoMessage: 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD',
   footerVisible: true,
   websiteVisible: true,
@@ -562,7 +582,7 @@ export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
 
 export const DEFAULT_BRANDING: BrandingConfig = {
   brandName: 'LIFORA',
-  tagline: 'Tap to Access Medical Information',
+  tagline: 'Tap or Scan to Access Medical Information',
   logoUrl: '/assets/aistudio/lifora-logo_c905edd0.png',
   primaryColor: '#11126B',
   accentColor: '#354BFF',
@@ -571,8 +591,8 @@ export const DEFAULT_BRANDING: BrandingConfig = {
 export const DEFAULT_WEBSITE_CONTENT: WebsiteContentConfig = {
   heroTitle: 'Instant emergency medical identity, one tap away.',
   heroSubtitle: 'LIFORA equips patients with encrypted NFC and QR Health ID cards so paramedics, doctors, and hospitals can access critical medical records in seconds.',
-  supportEmail: 'support@lifora.health',
-  supportPhone: '+91 1800-543-6721',
+  supportEmail: 'support@lifora-care.in',
+  supportPhone: '+91 84850 88836',
   faqs: [
     { q: 'How do first responders open a LIFORA Health ID?', a: 'Any smartphone can tap the NFC card or scan the printed QR code to view authorized emergency medical details immediately without installing an app.' },
     { q: 'Who can edit my medical information?', a: 'Only the verified account owner and authorized LIFORA patient support administrators can update medical records.' },
@@ -613,6 +633,16 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalSystemConfig = {
     cardProductionStudio: true,
     replacementRequests: true,
   },
+};
+
+export const DEFAULT_PAYMENT_CONFIG: PaymentMethodsConfig = {
+  razorpayEnabled: true,
+  razorpayKeyId: '',
+  razorpayKeySecretSet: false,
+  googlePayEnabled: true,
+  googlePayUpiId: '',
+  upiIdEnabled: true,
+  merchantUpiName: 'LIFORA Health',
 };
 
 export const DEFAULT_PRODUCTS: ProductItem[] = [
@@ -659,6 +689,33 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
 ];
 
 export const TRIAL_DURATION_DAYS = 3;
+
+export function formatPaymentMethodLabel(method?: string): string {
+  switch (method) {
+    case 'razorpay':
+      return 'Razorpay';
+    case 'google_pay':
+      return 'Google Pay';
+    case 'upi_id':
+      return 'UPI ID Request';
+    case 'offline_upi':
+      return 'UPI (Legacy)';
+    case 'bank_transfer':
+      return 'Bank Transfer (Legacy)';
+    case 'online':
+      return 'Online Gateway (Legacy)';
+    case 'complimentary':
+      return 'Complimentary';
+    case 'trial':
+      return '3-Day Trial';
+    default:
+      return method || '—';
+  }
+}
+
+export function isValidUpiId(raw: string): boolean {
+  return /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z0-9]{2,}$/.test(raw.trim());
+}
 
 export function isTrialProductOrOrder(
   productName?: string,

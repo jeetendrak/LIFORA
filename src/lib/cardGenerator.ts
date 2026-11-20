@@ -312,14 +312,14 @@ export async function generateCardFrontSvg(params: {
     <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
 
     <!-- Top-Left LIFORA Logo & Tagline -->
-    <g transform="translate(50, 24)">
+    <g transform="translate(42, 22)">
       <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#sigNavy)" />
       <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M58 10 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.4" fill="none" stroke-linecap="round" />
       <path d="M58 2 a24 24 0 0 1 24 24" stroke="#56DFFF" stroke-width="3" fill="none" stroke-linecap="round" />
-      <text x="92" y="50" font-family="Plus Jakarta Sans, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
-      <text x="266" y="25" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800">TM</text>
-      <text x="92" y="76" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="15.5" font-weight="700">Tap to Access Medical Information</text>
+      <text x="84" y="48" font-family="Plus Jakarta Sans, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
+      <text x="258" y="23" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800">TM</text>
+      <text x="84" y="79" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
     </g>
 
     <!-- Circular Blue-Ringed Patient Photo (Auto-Fitted) -->
@@ -431,7 +431,7 @@ export async function generateCardFrontSvg(params: {
 
     <!-- Navy Bottom Footer Bar -->
     ${footer.footerVisible ? (() => {
-      const displaySite = sigWebsite || 'lifora.health';
+      const displaySite = sigWebsite || 'lifora-care.in';
       const footerPlainText = `Need a LIFORA Card? Get yours at: ${displaySite}${sigPhone ? `  |  ☎ ${sigPhone}` : ''}`;
       const sigFooterFontSize = footerPlainText.length > 80 ? 19 : footerPlainText.length > 72 ? 21 : 22.5;
       return `
@@ -511,20 +511,20 @@ export async function generateCardFrontSvg(params: {
     </g>` : ''}
 
     <!-- Signature Brand Diagonal Sash (Top-Right) -->
-    <polygon points="485,0 515,0 450,144 420,144" fill="url(#cyanVioletGrad)" />
-    <polygon points="515,0 1011,0 1011,144 450,144" fill="url(#sashGrad)" />
-    <text x="955" y="64" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.5">EMERGENCY HEALTH ID</text>
-    <text x="955" y="100" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700" letter-spacing="1.4">ENCRYPTED NFC · QR CREDENTIAL</text>
+    <polygon points="535,0 565,0 500,144 470,144" fill="url(#cyanVioletGrad)" />
+    <polygon points="565,0 1011,0 1011,144 500,144" fill="url(#sashGrad)" />
+    <text x="955" y="64" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1.4">EMERGENCY HEALTH ID</text>
+    <text x="955" y="100" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" letter-spacing="1.2">ENCRYPTED NFC · QR CREDENTIAL</text>
 
     <!-- Pure-White Top-Left Brand Mark & Full LIFORA Wordmark -->
-    <g transform="translate(54, 32)">
+    <g transform="translate(44, 24)">
       <path d="M20 8 a6 6 0 0 1 6 -6 h12 a6 6 0 0 1 6 6 v12 h12 a6 6 0 0 1 6 6 v12 a6 6 0 0 1 -6 6 h-12 v12 a6 6 0 0 1 -6 6 h-12 a6 6 0 0 1 -6 -6 v-12 h-12 a6 6 0 0 1 -6 -6 v-12 a6 6 0 0 1 6 -6 h12 z" fill="url(#sashGrad)" />
       <path d="M8 32 h12 l4 -11 l6 22 l5 -16 l3 5 h14" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M54 8 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.2" fill="none" stroke-linecap="round" />
       <path d="M54 1 a23 23 0 0 1 23 23" stroke="#56DFFF" stroke-width="2.8" fill="none" stroke-linecap="round" />
-      <text x="86" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="42" font-weight="800" letter-spacing="1"><tspan fill="#11126B">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#11126B">RA</tspan></text>
-      <text x="252" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">TM</text>
-      <text x="86" y="74" fill="#3E56DF" font-family="DM Sans, sans-serif" font-size="15.5" font-weight="700">Tap to Access Medical Information</text>
+      <text x="80" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="42" font-weight="800" letter-spacing="1"><tspan fill="#11126B">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#11126B">RA</tspan></text>
+      <text x="246" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">TM</text>
+      <text x="80" y="77" fill="#1E3A8A" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
     </g>
 
     <!-- Cardholder Identity Block -->
@@ -591,7 +591,7 @@ export async function generateCardFrontSvg(params: {
     ${footer.footerVisible ? `
     <rect x="0" y="568" width="1011" height="70" fill="#11126B" />
     <rect x="0" y="568" width="1011" height="4" fill="url(#cyanVioletGrad)" />
-    <text x="54" y="612" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="700">${footerItems.join(' · ') || 'https://lifora.health'}</text>
+    <text x="54" y="612" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="700">${footerItems.join(' · ') || 'https://lifora-care.in'}</text>
     <text x="957" y="612" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="17.5" font-weight="800">EMERGENCY MEDICAL PASS</text>
     ` : ''}
 
@@ -629,7 +629,7 @@ export async function generateCardBackSvg(params: {
     if (footer.websiteVisible && footer.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
     if (footer.contactVisible && footer.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
-  const backFooterLeft = footerItems.join(' · ') || 'https://lifora.health';
+  const backFooterLeft = footerItems.join(' · ') || 'https://lifora-care.in';
 
   const primaryContactText = primaryContact
     ? `${primaryContact.name || 'Emergency Contact'}${
@@ -907,36 +907,15 @@ export async function generatePrintReadyCardPdf(params: {
     blobToDataUrl(backPng),
   ]);
 
-  // CR80 side-by-side print sheet (A4 portrait with Front + Back side by side at exact 85.60mm x 53.98mm each)
+  // CR80 side-by-side cards on A4 with zero extra labels or size text
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const marginLeft = 14;
   const gapX = 10.8;
   const xBack = marginLeft + CR80_CARD_SPEC.widthMm + gapX;
+  const yCard = 20;
 
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(13);
-  pdf.text(`LIFORA Production Print Sheet — ${params.patient.fullName}`, marginLeft, 20);
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  pdf.text(
-    `Card Serial: ${params.patient.cardSerial}   |   ISO/IEC 7810 ID-1: 85.60 × 53.98 mm (3.375 × 2.125 in · 1013 × 638 px @ 300 DPI)`,
-    marginLeft,
-    27
-  );
-
-  pdf.setFontSize(9.5);
-  pdf.text('FRONT ARTWORK (85.60 × 53.98 mm)', marginLeft, 40);
-  pdf.addImage(frontData, 'PNG', marginLeft, 44, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
-  pdf.rect(marginLeft, 44, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
-
-  pdf.text('BACK ARTWORK (85.60 × 53.98 mm)', xBack, 40);
-  pdf.addImage(backData, 'PNG', xBack, 44, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
-  pdf.rect(xBack, 44, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
-
-  // Proof magnification (side by side)
-  pdf.text('HIGH-RES SIDE-BY-SIDE PROOF', marginLeft, 118);
-  pdf.addImage(frontData, 'PNG', marginLeft, 122, 88, 55.49);
-  pdf.addImage(backData, 'PNG', marginLeft + 94, 122, 88, 55.49);
+  pdf.addImage(frontData, 'PNG', marginLeft, yCard, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
+  pdf.addImage(backData, 'PNG', xBack, yCard, CR80_CARD_SPEC.widthMm, CR80_CARD_SPEC.heightMm);
 
   return pdf.output('blob');
 }
@@ -1046,15 +1025,6 @@ export async function generateSideBySidePngBlob(params: {
   ctx.drawImage(frontImg, 0, 0, cardW, cardH);
   ctx.drawImage(backImg, cardW + gapPx, 0, cardW, cardH);
 
-  // Subtle cut guide line in center gap
-  ctx.strokeStyle = '#CBD5E1';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([8, 8]);
-  ctx.beginPath();
-  ctx.moveTo(cardW + gapPx / 2, 16);
-  ctx.lineTo(cardW + gapPx / 2, cardH - 16);
-  ctx.stroke();
-
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
@@ -1071,43 +1041,17 @@ export async function generateApprovedCardsSheetPdf(params: {
   const cardW = CR80_CARD_SPEC.widthMm; // 85.60 mm
   const cardH = CR80_CARD_SPEC.heightMm; // 53.98 mm
   const marginLeft = 14;
-  const marginTop = 26;
+  const marginTop = 18;
   const gapX = 10.8; // 14 + 85.60 + 10.8 + 85.60 + 14 = 210mm exact A4 width
-  const gapY = 10;
-
-  const sideLabel =
-    params.side === 'both'
-      ? 'FRONT & BACK (SIDE BY SIDE)'
-      : params.side.toUpperCase();
-
-  const drawPageHeader = (pageIndex: number, totalPages: number) => {
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(12);
-    pdf.text(
-      `LIFORA Approved ${sideLabel} Cards — CR80 Production Sheet`,
-      marginLeft,
-      14
-    );
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8.5);
-    pdf.text(
-      `ISO/IEC 7810 ID-1 Exact Scale: 85.60 × 53.98 mm (3.375 × 2.125 in | 8.56 × 5.40 cm | 1013 × 638 px @ 300 DPI) · Page ${pageIndex + 1} of ${totalPages}`,
-      marginLeft,
-      20
-    );
-  };
+  const gapY = 12;
 
   if (params.side === 'both') {
     const rowsPerPage = 4;
-    const totalPages = Math.max(1, Math.ceil(params.cards.length / rowsPerPage));
-    drawPageHeader(0, totalPages);
 
     for (let i = 0; i < params.cards.length; i++) {
-      const pageIdx = Math.floor(i / rowsPerPage);
       const row = i % rowsPerPage;
       if (i > 0 && row === 0) {
         pdf.addPage('a4', 'portrait');
-        drawPageHeader(pageIdx, totalPages);
       }
 
       const xFront = marginLeft;
@@ -1133,15 +1077,6 @@ export async function generateApprovedCardsSheetPdf(params: {
 
       pdf.addImage(frontData, 'PNG', xFront, y, cardW, cardH);
       pdf.addImage(backData, 'PNG', xBack, y, cardW, cardH);
-      pdf.setDrawColor(148, 163, 184);
-      pdf.setLineWidth(0.2);
-      pdf.rect(xFront, y, cardW, cardH);
-      pdf.rect(xBack, y, cardW, cardH);
-
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(7);
-      pdf.text(`${params.cards[i].fullName} · ${params.cards[i].serial} — FRONT`, xFront, y + cardH + 3.5);
-      pdf.text(`${params.cards[i].fullName} · ${params.cards[i].serial} — BACK`, xBack, y + cardH + 3.5);
     }
 
     return pdf.output('blob');
@@ -1150,15 +1085,11 @@ export async function generateApprovedCardsSheetPdf(params: {
   const cols = 2;
   const rows = 4;
   const perPage = cols * rows;
-  const totalPages = Math.max(1, Math.ceil(params.cards.length / perPage));
-  drawPageHeader(0, totalPages);
 
   for (let i = 0; i < params.cards.length; i++) {
-    const pageIdx = Math.floor(i / perPage);
     const idxOnPage = i % perPage;
     if (i > 0 && idxOnPage === 0) {
       pdf.addPage('a4', 'portrait');
-      drawPageHeader(pageIdx, totalPages);
     }
 
     const col = idxOnPage % cols;
@@ -1173,13 +1104,6 @@ export async function generateApprovedCardsSheetPdf(params: {
     );
     const dataUrl = await blobToDataUrl(png);
     pdf.addImage(dataUrl, 'PNG', x, y, cardW, cardH);
-    pdf.setDrawColor(148, 163, 184);
-    pdf.setLineWidth(0.2);
-    pdf.rect(x, y, cardW, cardH);
-
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7);
-    pdf.text(`${params.cards[i].fullName} · ${params.cards[i].serial}`, x, y + cardH + 3.5);
   }
 
   return pdf.output('blob');

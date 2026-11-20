@@ -67,11 +67,13 @@ import {
   type AdminForcedVisibility,
   type AuditLogEntry,
   type CardFooterConfig,
+  formatPaymentMethodLabel,
   type CardRecord,
   type CardTemplate,
   type OrderRecord,
   type PatientProfile,
   type PatientVisibilitySettings,
+  type PaymentMethodsConfig,
   type PermissionKey,
   type ProductItem,
   type SupportTicket,
@@ -139,6 +141,7 @@ export function AdminDashboard({
     branding,
     websiteContent,
     formPolicies,
+    paymentConfig,
     translations,
     products,
     templates,
@@ -211,6 +214,10 @@ export function AdminDashboard({
   const ticketExpandInitRef = useRef<string | null>(null);
   const [websiteDraft, setWebsiteDraft] = useState(websiteContent);
   const [formPolicyDraft, setFormPolicyDraft] = useState(formPolicies);
+  const [paymentDraft, setPaymentDraft] = useState<PaymentMethodsConfig>(paymentConfig);
+  const [razorpaySecretInput, setRazorpaySecretInput] = useState('');
+  const [razorpaySecretMasked, setRazorpaySecretMasked] = useState('');
+  const [savingPaymentConfig, setSavingPaymentConfig] = useState(false);
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
   const [translationDraft, setTranslationDraft] = useState(translations);
 
@@ -229,7 +236,38 @@ export function AdminDashboard({
   useEffect(() => { setBrandingDraft(branding); }, [branding]);
   useEffect(() => { setWebsiteDraft(websiteContent); }, [websiteContent]);
   useEffect(() => { setFormPolicyDraft(formPolicies); }, [formPolicies]);
+  useEffect(() => { setPaymentDraft(paymentConfig); }, [paymentConfig]);
   useEffect(() => { setTranslationDraft(translations); }, [translations]);
+
+  useEffect(() => {
+    if (!firebaseUser || !hasPermission('paymentManagement')) return;
+    let active = true;
+    (async () => {
+      try {
+        const token = await getIdToken();
+        if (!token) return;
+        const resp = await fetch('/api/admin/payments/razorpay-status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!resp.ok || !active) return;
+        const data = (await resp.json()) as { keySecretSet?: boolean; keySecretMasked?: string };
+        if (active) {
+          setRazorpaySecretMasked(data.keySecretMasked || '');
+          if (typeof data.keySecretSet === 'boolean') {
+            setPaymentDraft((prev) => ({
+              ...prev,
+              razorpayKeySecretSet: Boolean(data.keySecretSet),
+            }));
+          }
+        }
+      } catch {
+        // Ignore if server offline
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser?.uid, role]);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -634,7 +672,8 @@ export function AdminDashboard({
       Product: o.productName,
       Amount: o.amount,
       Currency: o.currency,
-      Method: o.paymentMethod,
+      Method: formatPaymentMethodLabel(o.paymentMethod),
+      UPI_ID: o.upiId || '',
       Status: o.status,
       Reference: o.transactionRef || '',
     }));
@@ -858,7 +897,7 @@ export function AdminDashboard({
             )}
             <button
               type="button"
-              onClick={() => onNavigate('/')}
+              onClick={() => onNavigate('/?site=1')}
               className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"
             >
               Public Site
@@ -1411,10 +1450,227 @@ export function AdminDashboard({
 
           {/* 4 & 5. ORDERS & PAYMENTS */}
           {(activeTab === 'orders' || activeTab === 'payments') && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
-              <h2 className="text-sm font-bold text-slate-900">
-                {activeTab === 'payments' ? 'Payment Approvals & Transactions' : 'All Customer Orders'} ({orders.length})
-              </h2>
+            <div className="space-y-6">
+              {activeTab === 'payments' && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setSavingPaymentConfig(true);
+                    try {
+                      let nextSecretSet = paymentDraft.razorpayKeySecretSet;
+                      if (paymentDraft.razorpayEnabled || razorpaySecretInput.trim()) {
+                        const token = await getIdToken();
+                        if (token) {
+                          const resp = await fetch('/api/admin/payments/razorpay-secret', {
+                            method: 'POST',
+                            headers: {
+                              Authorization: `Bearer ${token}`,
+                              'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                              keyId: paymentDraft.razorpayKeyId.trim(),
+                              keySecret: razorpaySecretInput.trim() || undefined,
+                            }),
+                          });
+                          if (resp.ok) {
+                            const data = (await resp.json()) as {
+                              keySecretSet?: boolean;
+                              keySecretMasked?: string;
+                            };
+                            nextSecretSet = Boolean(data.keySecretSet);
+                            if (data.keySecretMasked) setRazorpaySecretMasked(data.keySecretMasked);
+                          }
+                        }
+                      }
+                      const cleanPayload: PaymentMethodsConfig = {
+                        ...paymentDraft,
+                        razorpayKeyId: paymentDraft.razorpayKeyId.trim(),
+                        razorpayKeySecretSet: nextSecretSet,
+                        googlePayUpiId: paymentDraft.googlePayUpiId.trim(),
+                        merchantUpiName: paymentDraft.merchantUpiName.trim() || 'LIFORA Health',
+                      };
+                      await saveOperationalSetting('payment_config', cleanPayload, role);
+                      setPaymentDraft(cleanPayload);
+                      setRazorpaySecretInput('');
+                      notify('Payment methods & gateway configuration saved.');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Failed to save payment configuration.');
+                    } finally {
+                      setSavingPaymentConfig(false);
+                    }
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <CreditCard className="w-4 h-4 text-[#354BFF]" />
+                        Configure Customer Payment Methods
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Enable or disable payment methods shown on the customer checkout page and configure Razorpay credentials.
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingPaymentConfig}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] disabled:opacity-50 rounded-lg"
+                    >
+                      {savingPaymentConfig ? 'Saving...' : 'Save Payment Settings'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    {/* Razorpay */}
+                    <div
+                      className={`border rounded-xl p-4 space-y-3 ${
+                        paymentDraft.razorpayEnabled ? 'border-[#354BFF]/50 bg-indigo-50/30' : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between gap-2 font-bold text-slate-900 cursor-pointer">
+                        <span>Razorpay Gateway</span>
+                        <input
+                          type="checkbox"
+                          checked={paymentDraft.razorpayEnabled}
+                          onChange={(e) =>
+                            setPaymentDraft((prev) => ({ ...prev, razorpayEnabled: e.target.checked }))
+                          }
+                          className="h-4 w-4 accent-[#354BFF]"
+                        />
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Accept Cards, NetBanking, Wallets, and UPI via Razorpay Checkout.
+                      </p>
+                      {paymentDraft.razorpayEnabled && (
+                        <div className="space-y-2.5 pt-2 border-t border-indigo-100">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Razorpay Key ID *
+                            </label>
+                            <input
+                              type="text"
+                              value={paymentDraft.razorpayKeyId}
+                              onChange={(e) =>
+                                setPaymentDraft((prev) => ({ ...prev, razorpayKeyId: e.target.value }))
+                              }
+                              placeholder="rzp_live_... or rzp_test_..."
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <label className="text-[11px] font-semibold text-slate-700">
+                                Razorpay Key Secret
+                              </label>
+                              {paymentDraft.razorpayKeySecretSet && (
+                                <span className="text-[10px] font-semibold text-emerald-700">
+                                  Active ({razorpaySecretMasked || 'Saved'})
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="password"
+                              value={razorpaySecretInput}
+                              onChange={(e) => setRazorpaySecretInput(e.target.value)}
+                              placeholder={
+                                paymentDraft.razorpayKeySecretSet
+                                  ? 'Leave blank to keep existing secret'
+                                  : 'Enter Razorpay Key Secret'
+                              }
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Google Pay */}
+                    <div
+                      className={`border rounded-xl p-4 space-y-3 ${
+                        paymentDraft.googlePayEnabled ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between gap-2 font-bold text-slate-900 cursor-pointer">
+                        <span>Google Pay (GPay)</span>
+                        <input
+                          type="checkbox"
+                          checked={paymentDraft.googlePayEnabled}
+                          onChange={(e) =>
+                            setPaymentDraft((prev) => ({ ...prev, googlePayEnabled: e.target.checked }))
+                          }
+                          className="h-4 w-4 accent-[#354BFF]"
+                        />
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Allow customers to pay via Google Pay UPI and submit transaction UTR.
+                      </p>
+                      {paymentDraft.googlePayEnabled && (
+                        <div className="space-y-2.5 pt-2 border-t border-emerald-100">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Merchant Google Pay UPI ID (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={paymentDraft.googlePayUpiId}
+                              onChange={(e) =>
+                                setPaymentDraft((prev) => ({ ...prev, googlePayUpiId: e.target.value }))
+                              }
+                              placeholder="lifora@okicici"
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* UPI ID Collect Request */}
+                    <div
+                      className={`border rounded-xl p-4 space-y-3 ${
+                        paymentDraft.upiIdEnabled ? 'border-blue-300 bg-blue-50/20' : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between gap-2 font-bold text-slate-900 cursor-pointer">
+                        <span>UPI ID (Payment Request)</span>
+                        <input
+                          type="checkbox"
+                          checked={paymentDraft.upiIdEnabled}
+                          onChange={(e) =>
+                            setPaymentDraft((prev) => ({ ...prev, upiIdEnabled: e.target.checked }))
+                          }
+                          className="h-4 w-4 accent-[#354BFF]"
+                        />
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Customer enters their UPI ID and receives a payment collect request in their UPI app.
+                      </p>
+                      {paymentDraft.upiIdEnabled && (
+                        <div className="space-y-2.5 pt-2 border-t border-blue-100">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Merchant Display Name
+                            </label>
+                            <input
+                              type="text"
+                              value={paymentDraft.merchantUpiName}
+                              onChange={(e) =>
+                                setPaymentDraft((prev) => ({ ...prev, merchantUpiName: e.target.value }))
+                              }
+                              placeholder="LIFORA Health"
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-x-auto">
+                <h2 className="text-sm font-bold text-slate-900">
+                  {activeTab === 'payments' ? 'Payment Approvals & Transactions' : 'All Customer Orders'} ({orders.length})
+                </h2>
 
               <SearchFilterBar
                 searchValue={orderSearch}
@@ -1441,9 +1697,9 @@ export function AdminDashboard({
                     onChange: setOrderMethodFilter,
                     options: [
                       { value: 'all', label: 'All Methods' },
-                      { value: 'offline_upi', label: 'Offline UPI' },
-                      { value: 'bank_transfer', label: 'Bank Transfer' },
-                      { value: 'online', label: 'Online' },
+                      { value: 'razorpay', label: 'Razorpay' },
+                      { value: 'google_pay', label: 'Google Pay' },
+                      { value: 'upi_id', label: 'UPI ID' },
                     ],
                   },
                 ]}
@@ -1478,7 +1734,10 @@ export function AdminDashboard({
                         <td className="py-2.5 pr-3">{ord.customerEmail}</td>
                         <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
                         <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
-                        <td className="py-2.5 pr-3 font-mono">{ord.paymentMethod} · {ord.transactionRef || '—'}</td>
+                        <td className="py-2.5 pr-3 font-mono">
+                          {formatPaymentMethodLabel(ord.paymentMethod)}
+                          {ord.upiId ? ` (${ord.upiId})` : ''} · {ord.transactionRef || '—'}
+                        </td>
                         <td className="py-2.5 pr-3 font-semibold capitalize">{ord.status}</td>
                         <td className="py-2.5 flex flex-wrap gap-1.5">
                           <button
@@ -1534,6 +1793,7 @@ export function AdminDashboard({
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 

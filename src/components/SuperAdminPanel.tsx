@@ -369,7 +369,7 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   type="email"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="admin@lifora.health"
+                  placeholder="admin@lifora-care.in"
                   className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
@@ -678,7 +678,7 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   checked={globalDraft.offlinePaymentsEnabled}
                   onChange={(e) => setGlobalDraft({ ...globalDraft, offlinePaymentsEnabled: e.target.checked })}
                 />
-                Enable Offline UPI / Bank Payments
+                Enable UPI ID / Direct Payment Verification
               </label>
               <label className="flex items-center gap-2">
                 <input

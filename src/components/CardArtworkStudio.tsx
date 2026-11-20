@@ -90,7 +90,7 @@ export function CardArtworkStudio({
     isApproved !== undefined ? Boolean(isApproved) : patient.cardStatus !== 'pending_payment';
   const watermarked = isCustomerMode && !isPaymentApproved;
   const canExportAndShare = !isCustomerMode || isPaymentApproved;
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora.health';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lifora-care.in';
   const publicUrl = `${origin}/p/${patient.publicSlug}`;
   const nfcUrl = `${origin}/nfc/${patient.cardSerial}`;
   const whatsappShareText = `Emergency Medical Profile for ${patient.fullName} (LIFORA ID: ${patient.cardSerial}): ${publicUrl}`;
@@ -307,10 +307,10 @@ export function CardArtworkStudio({
       const res = await fetch(dataUrl);
       triggerFileDownload(await res.blob(), filename);
     } else if (assetType === 'card-front-svg') {
-      filename = `${patient.cardSerial}-front-85.60x53.98mm.svg`;
+      filename = `${patient.cardSerial}-front.svg`;
       triggerFileDownload(new Blob([toExactCr80Svg(frontSvg)], { type: 'image/svg+xml' }), filename);
     } else {
-      filename = `${patient.cardSerial}-back-85.60x53.98mm.svg`;
+      filename = `${patient.cardSerial}-back.svg`;
       triggerFileDownload(new Blob([toExactCr80Svg(backSvg)], { type: 'image/svg+xml' }), filename);
     }
     setFeedback(`Downloaded ${filename}`);
@@ -383,14 +383,10 @@ export function CardArtworkStudio({
             );
       const filename =
         side === 'both'
-          ? `${patient.cardSerial}-front-back-side-by-side-1013x638each.png`
-          : `${patient.cardSerial}-${targetSide}-${CR80_CARD_SPEC.pxWidth300Dpi}x${CR80_CARD_SPEC.pxHeight300Dpi}.png`;
+          ? `${patient.cardSerial}-front-back.png`
+          : `${patient.cardSerial}-${targetSide}.png`;
       triggerFileDownload(blob, filename);
-      setFeedback(
-        side === 'both'
-          ? `Downloaded ${filename} (Front + Back side by side, 1013 × 638 px each @ 300 DPI)`
-          : `Downloaded ${filename} (1013 × 638 px @ 300 DPI)`
-      );
+      setFeedback(`Downloaded ${filename}`);
       await writeAuditLog({
         actorRole: role,
         action: 'CARD_PNG_DOWNLOADED',
@@ -409,9 +405,9 @@ export function CardArtworkStudio({
     setFeedback(null);
     try {
       const blob = await generateSideBySidePngBlob({ frontSvg, backSvg });
-      const filename = `${patient.cardSerial}-front-back-side-by-side-1013x638each.png`;
+      const filename = `${patient.cardSerial}-front-back.png`;
       triggerFileDownload(blob, filename);
-      setFeedback(`Downloaded ${filename} (Front + Back side by side, 1013 × 638 px each @ 300 DPI)`);
+      setFeedback(`Downloaded ${filename}`);
       await writeAuditLog({
         actorRole: role,
         action: 'CARD_SIDE_BY_SIDE_PNG_DOWNLOADED',
@@ -430,9 +426,9 @@ export function CardArtworkStudio({
     setFeedback(null);
     try {
       const combined = toSideBySideCr80Svg({ frontSvg, backSvg });
-      const filename = `${patient.cardSerial}-front-back-side-by-side-cr80.svg`;
+      const filename = `${patient.cardSerial}-front-back.svg`;
       triggerFileDownload(new Blob([combined], { type: 'image/svg+xml;charset=utf-8' }), filename);
-      setFeedback(`Downloaded ${filename} (Front + Back side by side, 85.60 × 53.98 mm each)`);
+      setFeedback(`Downloaded ${filename}`);
       await writeAuditLog({
         actorRole: role,
         action: 'CARD_SIDE_BY_SIDE_SVG_DOWNLOADED',
@@ -453,9 +449,9 @@ export function CardArtworkStudio({
       const pdfBlob = await generateExactCr80CardPdf({
         svgs: [{ svg: frontSvg }, { svg: backSvg }],
       });
-      const filename = `${patient.cardSerial}-cr80-85.60x53.98mm.pdf`;
+      const filename = `${patient.cardSerial}-card.pdf`;
       triggerFileDownload(pdfBlob, filename);
-      setFeedback(`Downloaded ${filename} (85.60 × 53.98 mm / 3.370 × 2.125 in)`);
+      setFeedback(`Downloaded ${filename}`);
       await writeAuditLog({
         actorRole: role,
         action: 'CARD_CR80_PDF_DOWNLOADED',
@@ -1076,26 +1072,20 @@ export function CardArtworkStudio({
         </div>
       )}
 
-      {/* Print-Only Production Sheet (Admins OR Paid Customers) */}
+      {/* Print-Only Card Artwork (no extra text, labels, or dimensions) */}
       {canExportAndShare && (
-        <div className="hidden print-only-sheet p-4 space-y-4">
-          <div className="border-b border-slate-300 pb-2">
-            <h2 className="text-sm font-bold text-slate-900">
-              LIFORA Official Card Production Sheet — {patient.fullName}
-            </h2>
-            <p className="text-[11px] font-mono text-slate-600">
-              Serial: {patient.cardSerial} · Public Slug: {patient.publicSlug} · ISO/IEC 7810 ID-1 CR80: 85.60 × 53.98 mm (3.375 × 2.125 in · 1013 × 638 px)
-            </p>
-          </div>
+        <div className="hidden print-only-sheet p-2">
           <div className="cr80-print-pair">
-            <div className="cr80-print-item">
-              <p className="text-[10px] font-semibold text-slate-600 mb-1">FRONT (85.60 × 53.98 mm)</p>
-              <div className="cr80-print-card border border-slate-300" dangerouslySetInnerHTML={{ __html: toExactCr80Svg(frontSvg) }} />
-            </div>
-            <div className="cr80-print-item">
-              <p className="text-[10px] font-semibold text-slate-600 mb-1">BACK (85.60 × 53.98 mm)</p>
-              <div className="cr80-print-card border border-slate-300" dangerouslySetInnerHTML={{ __html: toExactCr80Svg(backSvg) }} />
-            </div>
+            {(side === 'both' || side === 'front') && (
+              <div className="cr80-print-item">
+                <div className="cr80-print-card" dangerouslySetInnerHTML={{ __html: toExactCr80Svg(frontSvg) }} />
+              </div>
+            )}
+            {(side === 'both' || side === 'back') && (
+              <div className="cr80-print-item">
+                <div className="cr80-print-card" dangerouslySetInnerHTML={{ __html: toExactCr80Svg(backSvg) }} />
+              </div>
+            )}
           </div>
         </div>
       )}

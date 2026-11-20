@@ -608,14 +608,14 @@ async function buildServerCardFrontSvg(
     </g>
     <text x="704" y="61" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
     <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="27" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
-    <g transform="translate(52, 26)">
+    <g transform="translate(42, 22)">
       <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#srvSigNavy)" />
       <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M58 10 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.4" fill="none" stroke-linecap="round" />
       <path d="M58 2 a24 24 0 0 1 24 24" stroke="#56DFFF" stroke-width="3" fill="none" stroke-linecap="round" />
-      <text x="92" y="50" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#srvCyanViolet)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
-      <text x="266" y="25" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11" font-weight="800">TM</text>
-      <text x="118" y="72" fill="#1E293B" font-family="DM Sans, Arial, sans-serif" font-size="12.5" font-weight="600">Tap to Access Medical Information</text>
+      <text x="84" y="48" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#srvCyanViolet)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
+      <text x="258" y="23" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="800">TM</text>
+      <text x="84" y="79" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
     </g>
     <circle cx="158" cy="272" r="91" fill="#FFFFFF" stroke="url(#srvSigRing)" stroke-width="6" />
     <circle cx="158" cy="272" r="85" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
@@ -658,7 +658,7 @@ async function buildServerCardFrontSvg(
     ${buildServerTapOrScanBadgeSvg(800, 458, showNfcIcon, showTapOrScanText)}
     ${footer?.footerVisible !== false ? `
     <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
-    <text x="74" y="611" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14.5" font-weight="600" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${sigWebsite || 'lifora.health'}</tspan>${sigPhone ? `   |   ☎ ${sigPhone}` : ''}</text>
+    <text x="74" y="611" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${sigWebsite || 'lifora-care.in'}</tspan>${sigPhone ? `   |   ☎ ${sigPhone}` : ''}</text>
     ` : ''}
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
   </g>
@@ -689,16 +689,16 @@ async function buildServerCardFrontSvg(
   </defs>
   <g clip-path="url(#srvCardClip)">
     <rect width="1011" height="638" fill="url(#srvBg)" />
-    <polygon points="485,0 515,0 450,144 420,144" fill="url(#srvCyanViolet)" />
-    <polygon points="515,0 1011,0 1011,144 450,144" fill="url(#srvHeader)" />
-    <text x="955" y="66" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="27" font-weight="800" letter-spacing="1.5">EMERGENCY HEALTH ID</text>
-    <text x="955" y="98" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" letter-spacing="1.8">ENCRYPTED NFC · QR CREDENTIAL</text>
-    <g transform="translate(54, 34)">
+    <polygon points="535,0 565,0 500,144 470,144" fill="url(#srvCyanViolet)" />
+    <polygon points="565,0 1011,0 1011,144 500,144" fill="url(#srvHeader)" />
+    <text x="955" y="66" text-anchor="end" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="800" letter-spacing="1.4">EMERGENCY HEALTH ID</text>
+    <text x="955" y="98" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" letter-spacing="1.5">ENCRYPTED NFC · QR CREDENTIAL</text>
+    <g transform="translate(44, 24)">
       <path d="M20 8 a6 6 0 0 1 6 -6 h12 a6 6 0 0 1 6 6 v12 h12 a6 6 0 0 1 6 6 v12 a6 6 0 0 1 -6 6 h-12 v12 a6 6 0 0 1 -6 6 h-12 a6 6 0 0 1 -6 -6 v-12 h-12 a6 6 0 0 1 -6 -6 v-12 a6 6 0 0 1 6 -6 h12 z" fill="url(#srvHeader)" />
       <path d="M8 32 h12 l4 -11 l6 22 l5 -16 l3 5 h14" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <text x="80" y="45" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="1"><tspan fill="#11126B">LIF</tspan><tspan fill="url(#srvCyanViolet)">O</tspan><tspan fill="#11126B">RA</tspan></text>
-      <text x="242" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11" font-weight="700">TM</text>
-      <text x="80" y="70" fill="#3E56DF" font-family="DM Sans, Arial, sans-serif" font-size="13" font-weight="600">Tap to Access Medical Information</text>
+      <text x="246" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="11" font-weight="700">TM</text>
+      <text x="80" y="77" fill="#1E3A8A" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
     </g>
     <text x="56" y="182" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">CARDHOLDER</text>
     <text x="56" y="224" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${nameSize}" font-weight="800">${escapeXml(fullName.slice(0, hasPhoto ? 24 : 32))}</text>
@@ -722,7 +722,7 @@ async function buildServerCardFrontSvg(
     ${buildServerTapOrScanBadgeSvg(800, 472, showNfcIcon, showTapOrScanText)}
     <rect x="0" y="574" width="1011" height="64" fill="#11126B" />
     <rect x="0" y="574" width="1011" height="4" fill="url(#srvCyanViolet)" />
-    <text x="56" y="612" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="14">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
+    <text x="56" y="612" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="14">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora-care.in'}</text>
     <text x="955" y="612" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">EMERGENCY MEDICAL PASS</text>
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
   </g>
@@ -811,7 +811,7 @@ async function buildServerCardBackSvg(
     <text x="74" y="394" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12" font-weight="800">PRIMARY EMERGENCY CONTACT</text>
     <text x="74" y="423" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="21" font-weight="800">${contact ? escapeXml(`${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`) : 'Not specified'}</text>
     <rect x="0" y="572" width="1011" height="66" fill="#0C236B" />
-    <text x="56" y="611" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
+    <text x="56" y="611" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora-care.in'}</text>
     <text x="955" y="611" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12.5" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
   </g>
@@ -847,7 +847,7 @@ async function buildServerCardBackSvg(
     <text x="56" y="438" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="700">EMERGENCY CONTACT</text>
     <text x="56" y="468" fill="#050505" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="20" font-weight="700">${contact ? escapeXml(`${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`) : 'Not specified'}</text>
     <rect x="0" y="578" width="1011" height="60" fill="#EEF2FF" />
-    <text x="56" y="614" fill="#11126B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora.health'}</text>
+    <text x="56" y="614" fill="#11126B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">${footerItems.length > 0 ? footerItems.join('   ·   ') : 'https://lifora-care.in'}</text>
     <text x="955" y="614" text-anchor="end" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="12.5" font-weight="700">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
     <rect x="1" y="1" width="1009" height="636" rx="34" fill="none" stroke="#9CAAF6" stroke-width="2" />
   </g>
@@ -970,7 +970,18 @@ async function startServer() {
         }
 
         const footerSetting = await firestoreGetDoc('app_settings/card_footer', caller.idToken).catch(() => null);
-        const footer = footerSetting?.payload || {};
+        const rawFooter = (footerSetting?.payload || {}) as Record<string, any>;
+        const footer = {
+          ...rawFooter,
+          websiteUrl:
+            !rawFooter.websiteUrl || /^https?:\/\/(www\.)?lifora\.health\/?$/i.test(String(rawFooter.websiteUrl).trim())
+              ? 'https://lifora-care.in'
+              : rawFooter.websiteUrl,
+          contactNumber:
+            !rawFooter.contactNumber || String(rawFooter.contactNumber).trim() === '+91 1800-543-6721'
+              ? '+91 84850 88836'
+              : rawFooter.contactNumber,
+        };
         const template =
           (patient.templateId
             ? await firestoreGetDoc(`card_templates/${patient.templateId}`, caller.idToken).catch(() => null)
@@ -1368,6 +1379,229 @@ async function startServer() {
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete vault file' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Payment Gateway Configuration & Razorpay Live Checkout APIs
+  // ---------------------------------------------------------------------------
+  const RAZORPAY_SECRET_FILE = path.join(VAULT_ROOT, '.razorpay_gateway.enc.json');
+
+  function encryptSecretText(plain: string): string {
+    const key = crypto.createHash('sha256').update(`${SIGNING_SECRET}:razorpay`).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return JSON.stringify({
+      iv: iv.toString('base64url'),
+      tag: tag.toString('base64url'),
+      data: enc.toString('base64url'),
+    });
+  }
+
+  function decryptSecretText(blob: string): string {
+    const parsed = JSON.parse(blob) as { iv: string; tag: string; data: string };
+    const key = crypto.createHash('sha256').update(`${SIGNING_SECRET}:razorpay`).digest();
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      key,
+      Buffer.from(parsed.iv, 'base64url')
+    );
+    decipher.setAuthTag(Buffer.from(parsed.tag, 'base64url'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(parsed.data, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+  }
+
+  function readServerRazorpayCreds(): { keyId: string; keySecret: string } {
+    let fileCreds = { keyId: '', keySecret: '' };
+    try {
+      if (fs.existsSync(RAZORPAY_SECRET_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(RAZORPAY_SECRET_FILE, 'utf8')) as {
+          keyId?: string;
+          encSecret?: string;
+        };
+        fileCreds = {
+          keyId: String(raw.keyId || '').trim(),
+          keySecret: raw.encSecret ? decryptSecretText(raw.encSecret) : '',
+        };
+      }
+    } catch {
+      fileCreds = { keyId: '', keySecret: '' };
+    }
+    return {
+      keyId: fileCreds.keyId || String(process.env.RAZORPAY_KEY_ID || '').trim(),
+      keySecret: fileCreds.keySecret || String(process.env.RAZORPAY_KEY_SECRET || '').trim(),
+    };
+  }
+
+  app.get('/api/admin/payments/razorpay-status', requireAuth, async (req: AuthedRequest, res) => {
+    const caller = req.caller!;
+    if (caller.role !== 'super_admin' && !caller.permissions.paymentManagement) {
+      res.status(403).json({ error: 'Forbidden: paymentManagement permission required' });
+      return;
+    }
+    const creds = readServerRazorpayCreds();
+    res.json({
+      keyId: creds.keyId,
+      keySecretSet: Boolean(creds.keySecret),
+      keySecretMasked: creds.keySecret
+        ? `${'•'.repeat(Math.max(4, creds.keySecret.length - 4))}${creds.keySecret.slice(-4)}`
+        : '',
+    });
+  });
+
+  app.post('/api/admin/payments/razorpay-secret', requireAuth, async (req: AuthedRequest, res) => {
+    try {
+      const caller = req.caller!;
+      if (caller.role !== 'super_admin' && !caller.permissions.paymentManagement) {
+        res.status(403).json({ error: 'Forbidden: paymentManagement permission required' });
+        return;
+      }
+      const { keyId, keySecret, clearSecret } = req.body as {
+        keyId?: string;
+        keySecret?: string;
+        clearSecret?: boolean;
+      };
+      const existing = readServerRazorpayCreds();
+      const nextKeyId = typeof keyId === 'string' ? keyId.trim().slice(0, 120) : existing.keyId;
+      let nextKeySecret = existing.keySecret;
+      if (clearSecret) {
+        nextKeySecret = '';
+      } else if (typeof keySecret === 'string' && keySecret.trim()) {
+        nextKeySecret = keySecret.trim().slice(0, 160);
+      }
+
+      fs.mkdirSync(VAULT_ROOT, { recursive: true });
+      fs.writeFileSync(
+        RAZORPAY_SECRET_FILE,
+        JSON.stringify(
+          {
+            keyId: nextKeyId,
+            encSecret: nextKeySecret ? encryptSecretText(nextKeySecret) : '',
+            updatedBy: caller.uid,
+            updatedAt: new Date().toISOString(),
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
+      res.json({
+        ok: true,
+        keyId: nextKeyId,
+        keySecretSet: Boolean(nextKeySecret),
+        keySecretMasked: nextKeySecret
+          ? `${'•'.repeat(Math.max(4, nextKeySecret.length - 4))}${nextKeySecret.slice(-4)}`
+          : '',
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to store Razorpay settings' });
+    }
+  });
+
+  app.post('/api/payments/razorpay/create-order', requireAuth, async (req: AuthedRequest, res) => {
+    try {
+      const { amount, currency, receipt, notes, fallbackKeyId } = req.body as {
+        amount?: number;
+        currency?: string;
+        receipt?: string;
+        notes?: Record<string, string>;
+        fallbackKeyId?: string;
+      };
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+        res.status(400).json({ error: 'Valid positive payment amount is required' });
+        return;
+      }
+      const creds = readServerRazorpayCreds();
+      const activeKeyId = creds.keyId || String(fallbackKeyId || '').trim();
+      if (!activeKeyId) {
+        res.status(400).json({ error: 'Razorpay Key ID is not configured by the administrator.' });
+        return;
+      }
+      if (!creds.keySecret) {
+        // Key ID configured without server Key Secret -> allow client-only Razorpay Checkout mode
+        res.json({
+          mode: 'client_only',
+          keyId: activeKeyId,
+          orderId: null,
+          amountPaise: Math.round(amount * 100),
+          currency: (currency || 'INR').toUpperCase(),
+        });
+        return;
+      }
+
+      const authHeader = Buffer.from(`${activeKeyId}:${creds.keySecret}`).toString('base64');
+      const rzpResp = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: Math.round(amount * 100),
+          currency: (currency || 'INR').toUpperCase(),
+          receipt: (receipt || `lifora_${Date.now()}`).slice(0, 40),
+          notes: notes || {},
+        }),
+      });
+      const rzpBody = (await rzpResp.json().catch(() => ({}))) as {
+        id?: string;
+        amount?: number;
+        currency?: string;
+        error?: { description?: string };
+      };
+      if (!rzpResp.ok || !rzpBody.id) {
+        res.status(502).json({
+          error: rzpBody.error?.description || `Razorpay order creation failed (${rzpResp.status})`,
+        });
+        return;
+      }
+      res.json({
+        mode: 'server_order',
+        keyId: activeKeyId,
+        orderId: rzpBody.id,
+        amountPaise: rzpBody.amount || Math.round(amount * 100),
+        currency: rzpBody.currency || (currency || 'INR').toUpperCase(),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Razorpay order error' });
+    }
+  });
+
+  app.post('/api/payments/razorpay/verify', requireAuth, async (req: AuthedRequest, res) => {
+    try {
+      const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body as {
+        razorpay_order_id?: string;
+        razorpay_payment_id?: string;
+        razorpay_signature?: string;
+      };
+      if (!razorpay_payment_id) {
+        res.status(400).json({ error: 'Missing razorpay_payment_id' });
+        return;
+      }
+      const creds = readServerRazorpayCreds();
+      if (!creds.keySecret || !razorpay_order_id || !razorpay_signature) {
+        res.json({ verified: false, paymentId: razorpay_payment_id });
+        return;
+      }
+      const expectedSig = crypto
+        .createHmac('sha256', creds.keySecret)
+        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+        .digest('hex');
+      const verified =
+        expectedSig.length === razorpay_signature.length &&
+        crypto.timingSafeEqual(Buffer.from(expectedSig), Buffer.from(razorpay_signature));
+      if (!verified) {
+        res.status(400).json({ verified: false, error: 'Invalid Razorpay payment signature' });
+        return;
+      }
+      res.json({ verified: true, paymentId: razorpay_payment_id, orderId: razorpay_order_id });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Razorpay verification failed' });
     }
   });
 

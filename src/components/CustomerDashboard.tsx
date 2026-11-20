@@ -17,10 +17,13 @@ import {
   Power,
   Printer,
   QrCode,
+  Send,
   Share2,
   Shield,
   ShieldAlert,
+  Smartphone,
   Trash2,
+  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -51,9 +54,11 @@ import {
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   VISIBILITY_FIELD_LABELS,
+  formatPaymentMethodLabel,
   getTrialRemainingLabel,
   isPatientPlanActive,
   isPatientTrialExpired,
+  isValidUpiId,
   type CardRecord,
   type EmergencyContact,
   type OrderRecord,
@@ -89,9 +94,28 @@ function joinCsvEntries(items: string[]): string {
     .slice(0, 1000);
 }
 
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as unknown as { Razorpay?: unknown }).Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const { firebaseUser, userProfile, role, getIdToken, signOut } = useAuth();
-  const { branding, products, formPolicies } = useSettings();
+  const { branding, products, formPolicies, paymentConfig } = useSettings();
   const [tab, setTab] = useState<CustomerTab>('overview');
   const [patients, setPatients] = useState<PatientProfile[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
@@ -104,6 +128,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [profilePendingDelete, setProfilePendingDelete] = useState<PatientProfile | null>(null);
   const [showProfilePhotoEditor, setShowProfilePhotoEditor] = useState(false);
+  const [rawUploadedPhotoUrl, setRawUploadedPhotoUrl] = useState<string>('');
+  const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const autoDisabledPatientsRef = useRef<Set<string>>(new Set());
 
   // Patient form state
@@ -136,8 +162,37 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   // Order form state
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || 'prod_nfc_pvc');
-  const [paymentMethod, setPaymentMethod] = useState<'online' | 'offline_upi' | 'bank_transfer'>('offline_upi');
+  const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'google_pay' | 'upi_id'>('razorpay');
   const [transactionRef, setTransactionRef] = useState('');
+  const [upiIdInput, setUpiIdInput] = useState('');
+  const [upiRequestError, setUpiRequestError] = useState<string | null>(null);
+  const [upiRequestSent, setUpiRequestSent] = useState<{
+    upiId: string;
+    requestRef: string;
+    amount: number;
+    currency: string;
+  } | null>(null);
+
+  const enabledPaymentMethods = useMemo(() => {
+    const list: Array<{ id: 'razorpay' | 'google_pay' | 'upi_id'; label: string; sub: string }> = [];
+    if (paymentConfig.razorpayEnabled) {
+      list.push({ id: 'razorpay', label: 'Razorpay', sub: 'Cards, UPI & NetBanking' });
+    }
+    if (paymentConfig.googlePayEnabled) {
+      list.push({ id: 'google_pay', label: 'Google Pay', sub: 'Instant GPay UPI' });
+    }
+    if (paymentConfig.upiIdEnabled) {
+      list.push({ id: 'upi_id', label: 'UPI ID', sub: 'Send collect request' });
+    }
+    return list;
+  }, [paymentConfig.razorpayEnabled, paymentConfig.googlePayEnabled, paymentConfig.upiIdEnabled]);
+
+  useEffect(() => {
+    if (enabledPaymentMethods.length === 0) return;
+    if (!enabledPaymentMethods.some((m) => m.id === paymentMethod)) {
+      setPaymentMethod(enabledPaymentMethods[0].id);
+    }
+  }, [enabledPaymentMethods, paymentMethod]);
   const [showAllPatientOrders, setShowAllPatientOrders] = useState(false);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<'url' | 'whatsapp' | null>(null);
@@ -307,10 +362,33 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           : [{ name: '', relation: '', phone: '' }],
       visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS, ...(activePatient.visibilitySettings || {}) },
     });
+    setRawUploadedPhotoUrl('');
     setAllergyItems(splitCsvEntries(activePatient.allergies));
     setConditionItems(splitCsvEntries(activePatient.conditions));
     setMedicationItems(splitCsvEntries(activePatient.medications));
   }, [activePatient?.id, activePatient?.publicVisible]);
+
+  const buildAutoFitSquareDataUrl = (img: HTMLImageElement): string => {
+    const size = 380;
+    const scale = Math.min(size / img.width, size / img.height);
+    const drawW = Math.max(1, Math.round(img.width * scale));
+    const drawH = Math.max(1, Math.round(img.height * scale));
+    const dx = Math.round((size - drawW) / 2);
+    const dy = Math.round((size - drawH) / 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    if (dataUrl.length > 180000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    }
+    return dataUrl;
+  };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -318,26 +396,38 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      const rawDataUrl = String(reader.result);
       const img = new Image();
       img.onload = () => {
-        const maxDim = 320;
-        const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
-        const targetWidth = Math.max(1, Math.round(img.width * scale));
-        const targetHeight = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, targetWidth, targetHeight);
-          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-          setFormState((prev) => ({ ...prev, photoUrl: canvas.toDataURL('image/jpeg', 0.88) }));
+        const autoFitted = buildAutoFitSquareDataUrl(img);
+        if (autoFitted) {
+          setRawUploadedPhotoUrl(rawDataUrl);
+          setFormState((prev) => ({ ...prev, photoUrl: autoFitted }));
+          setStatusMsg(
+            'Photo uploaded and auto-fitted! Use "Adjust Size / Move / Crop" to resize, reposition, or crop.'
+          );
         }
       };
-      img.src = String(reader.result);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleResetPhotoToAutoFit = () => {
+    const source = rawUploadedPhotoUrl || formState.photoUrl;
+    if (!source) return;
+    const img = new Image();
+    if (!source.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      const autoFitted = buildAutoFitSquareDataUrl(img);
+      if (autoFitted) {
+        setFormState((prev) => ({ ...prev, photoUrl: autoFitted }));
+        setStatusMsg('Photo reset to default Auto-Fit.');
+      }
+    };
+    img.src = source;
   };
 
   const handleCopyOverviewLink = async (kind: 'url' | 'whatsapp') => {
@@ -536,15 +626,225 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   };
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendUpiCollectRequest = () => {
+    const product = products.find((p) => p.id === selectedProductId) || products[0];
+    if (!product) return null;
+    const cleanUpi = upiIdInput.trim();
+    if (!isValidUpiId(cleanUpi)) {
+      setUpiRequestError('Please enter a valid UPI ID (e.g. name@okicici or 9876543210@ybl).');
+      return null;
+    }
+    const requestRef = `UPI-REQ-${Date.now().toString().slice(-6)}`;
+    setUpiRequestError(null);
+    const payload = {
+      upiId: cleanUpi,
+      requestRef,
+      amount: product.price,
+      currency: product.currency,
+    };
+    setUpiRequestSent(payload);
+    if (!transactionRef.trim()) {
+      setTransactionRef(requestRef);
+    }
+    return payload;
+  };
+
+  const handleRazorpayCheckout = async () => {
     if (!firebaseUser || !activePatient) return;
     const product = products.find((p) => p.id === selectedProductId) || products[0];
     if (!product) return;
+    if (!paymentConfig.razorpayEnabled) {
+      setStatusMsg('Razorpay checkout is currently disabled by the administrator.');
+      return;
+    }
+    if (product.price <= 0) {
+      setBusy(true);
+      setStatusMsg(null);
+      try {
+        const orderId = makeId('ord');
+        await createOrderAndCard({
+          order: {
+            id: orderId,
+            userId: firebaseUser.uid,
+            customerEmail: firebaseUser.email || '',
+            customerName: userProfile?.displayName || firebaseUser.displayName || '',
+            patientId: activePatient.id,
+            productId: product.id,
+            productName: product.name,
+            amount: product.price,
+            currency: product.currency,
+            paymentMethod: 'razorpay',
+            transactionRef: `FREE-${Date.now()}`,
+            status: 'pending',
+          },
+          patient: activePatient,
+          origin: window.location.origin,
+        });
+        setStatusMsg('Complimentary order submitted for administrator activation.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
+      const orderId = makeId('ord');
+      const createResp = await fetch('/api/payments/razorpay/create-order', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: product.price,
+          currency: product.currency,
+          receipt: orderId,
+          notes: {
+            patientId: activePatient.id,
+            productId: product.id,
+          },
+          fallbackKeyId: paymentConfig.razorpayKeyId,
+        }),
+      });
+      const createData = (await createResp.json().catch(() => ({}))) as {
+        mode?: 'server_order' | 'client_only';
+        keyId?: string;
+        orderId?: string | null;
+        amountPaise?: number;
+        currency?: string;
+        error?: string;
+      };
+      if (!createResp.ok || !createData.keyId) {
+        throw new Error(createData.error || 'Unable to initialize Razorpay checkout.');
+      }
+
+      const loaded = await loadRazorpayCheckoutScript();
+      const RazorpayCtor = (window as unknown as {
+        Razorpay?: new (opts: Record<string, unknown>) => { open: () => void };
+      }).Razorpay;
+      if (!loaded || !RazorpayCtor) {
+        throw new Error('Could not load Razorpay Checkout script. Please check your network or enter Payment ID manually.');
+      }
+
+      const rzp = new RazorpayCtor({
+        key: createData.keyId,
+        amount: createData.amountPaise || Math.round(product.price * 100),
+        currency: createData.currency || product.currency || 'INR',
+        name: branding.brandName || 'LIFORA Health ID',
+        description: `${product.name} — ${activePatient.fullName}`,
+        ...(createData.orderId ? { order_id: createData.orderId } : {}),
+        prefill: {
+          name: activePatient.fullName || userProfile?.displayName || firebaseUser.displayName || '',
+          email: firebaseUser.email || '',
+        },
+        theme: { color: branding.primaryColor || '#11126B' },
+        handler: async (rzpRes: {
+          razorpay_payment_id: string;
+          razorpay_order_id?: string;
+          razorpay_signature?: string;
+        }) => {
+          try {
+            let verifiedLabel = '';
+            if (rzpRes.razorpay_order_id && rzpRes.razorpay_signature) {
+              const verifyResp = await fetch('/api/payments/razorpay/verify', {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(rzpRes),
+              });
+              const verifyData = (await verifyResp.json().catch(() => ({}))) as {
+                verified?: boolean;
+                error?: string;
+              };
+              if (!verifyResp.ok && verifyData.error) {
+                throw new Error(verifyData.error);
+              }
+              if (verifyData.verified) {
+                verifiedLabel = ' (Signature Verified)';
+              }
+            }
+            await createOrderAndCard({
+              order: {
+                id: orderId,
+                userId: firebaseUser.uid,
+                customerEmail: firebaseUser.email || '',
+                customerName: userProfile?.displayName || firebaseUser.displayName || '',
+                patientId: activePatient.id,
+                productId: product.id,
+                productName: product.name,
+                amount: product.price,
+                currency: product.currency,
+                paymentMethod: 'razorpay',
+                transactionRef: rzpRes.razorpay_payment_id,
+                status: 'pending',
+              },
+              patient: activePatient,
+              origin: window.location.origin,
+            });
+            setTransactionRef('');
+            setStatusMsg(
+              `Razorpay payment ${rzpRes.razorpay_payment_id}${verifiedLabel} recorded! Your order is queued for admin confirmation.`
+            );
+          } catch (err) {
+            setStatusMsg(err instanceof Error ? err.message : 'Razorpay payment verification failed.');
+          } finally {
+            setBusy(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setBusy(false);
+          },
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Razorpay initialization failed.');
+      setBusy(false);
+    }
+  };
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !activePatient) return;
+    if (enabledPaymentMethods.length === 0) {
+      setStatusMsg('All payment methods are currently disabled by the administrator.');
+      return;
+    }
+    if (!enabledPaymentMethods.some((m) => m.id === paymentMethod)) {
+      setStatusMsg('The selected payment method is not enabled.');
+      return;
+    }
+    const product = products.find((p) => p.id === selectedProductId) || products[0];
+    if (!product) return;
+
+    let cleanUpiId = '';
+    let collectRef = '';
+    if (paymentMethod === 'upi_id') {
+      cleanUpiId = upiIdInput.trim();
+      if (!isValidUpiId(cleanUpiId)) {
+        setUpiRequestError('Please enter a valid UPI ID (e.g. name@okicici or 9876543210@ybl).');
+        return;
+      }
+      const req = upiRequestSent && upiRequestSent.upiId === cleanUpiId
+        ? upiRequestSent
+        : handleSendUpiCollectRequest();
+      if (!req) return;
+      collectRef = req.requestRef;
+    }
+
     setBusy(true);
     setStatusMsg(null);
     try {
       const orderId = makeId('ord');
+      const fallbackPrefix =
+        paymentMethod === 'razorpay' ? 'RZP' : paymentMethod === 'google_pay' ? 'GPAY' : 'UPI-REQ';
       await createOrderAndCard({
         order: {
           id: orderId,
@@ -557,14 +857,25 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           amount: product.price,
           currency: product.currency,
           paymentMethod,
-          transactionRef: transactionRef.trim() || `TXN-${Date.now()}`,
+          ...(paymentMethod === 'upi_id'
+            ? { upiId: cleanUpiId, upiRequestStatus: 'requested' as const }
+            : {}),
+          transactionRef: transactionRef.trim() || collectRef || `${fallbackPrefix}-${Date.now()}`,
           status: 'pending',
         },
         patient: activePatient,
         origin: window.location.origin,
       });
       setTransactionRef('');
-      setStatusMsg('Order submitted! Payment verification is pending administrator approval.');
+      if (paymentMethod === 'upi_id') {
+        setStatusMsg(
+          `Payment request sent to UPI ID ${cleanUpiId} (${product.currency} ${product.price}). Approve it in your UPI app; your order is queued for verification.`
+        );
+      } else {
+        setStatusMsg(
+          `${formatPaymentMethodLabel(paymentMethod)} order submitted! Payment verification is pending administrator approval.`
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -1428,65 +1739,95 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Patient Photograph (Auto-Fit)</label>
-                <div className="flex items-center gap-3">
+              <div className="md:col-span-2 bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-900">
+                      Patient Photograph (Auto-Fit by Default)
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Uploaded photos are automatically auto-fitted. Adjust size, move left/right/top/bottom, or crop anytime.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
                   {formState.photoUrl ? (
                     <img
                       src={formState.photoUrl}
                       alt="Patient preview"
-                      className="w-16 h-16 rounded-xl object-contain bg-slate-50 p-0.5 border border-slate-200 shrink-0"
+                      className={`w-20 h-20 object-contain bg-white p-0.5 border-2 border-[#354BFF]/30 shrink-0 shadow-xs ${
+                        !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                          ? 'rounded-full'
+                          : 'rounded-xl'
+                      }`}
                     />
                   ) : (
-                    <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-semibold text-slate-400 shrink-0">
+                    <div
+                      className={`w-20 h-20 bg-white border-2 border-dashed border-slate-300 flex items-center justify-center text-[11px] font-semibold text-slate-400 shrink-0 ${
+                        !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                          ? 'rounded-full'
+                          : 'rounded-xl'
+                      }`}
+                    >
                       No Photo
                     </div>
                   )}
-                  <div className="flex-1 min-w-0 space-y-1.5">
+
+                  <div className="flex-1 min-w-[220px] flex flex-wrap items-center gap-2">
                     <input
+                      ref={profilePhotoInputRef}
                       type="file"
                       accept="image/*"
                       onChange={handlePhotoUpload}
-                      className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:font-semibold"
+                      className="hidden"
                     />
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500">
-                        Automatically scaled proportionally to fit card &amp; public profile without cropping.
-                      </span>
-                      {formState.photoUrl ? (
-                        <div className="flex items-center gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => profilePhotoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {formState.photoUrl ? 'Upload New Photo' : 'Upload User Photo'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowProfilePhotoEditor(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#354BFF] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors"
+                    >
+                      <Crop className="w-3.5 h-3.5" />
+                      Adjust Size / Move / Crop
+                    </button>
+
+                    {formState.photoUrl && (
+                      <>
+                        {rawUploadedPhotoUrl && (
                           <button
                             type="button"
-                            onClick={() => setShowProfilePhotoEditor(true)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#354BFF] hover:underline"
+                            onClick={handleResetPhotoToAutoFit}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
                           >
-                            <Crop className="w-3 h-3" />
-                            Edit / Crop / Resize
+                            Auto-Fit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setFormState((s) => ({ ...s, photoUrl: '' }))}
-                            className="text-[11px] font-semibold text-red-600 hover:underline"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ) : (
+                        )}
                         <button
                           type="button"
-                          onClick={() => setShowProfilePhotoEditor(true)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#354BFF] hover:underline shrink-0"
+                          onClick={() => {
+                            setFormState((s) => ({ ...s, photoUrl: '' }));
+                            setRawUploadedPhotoUrl('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg"
                         >
-                          <Crop className="w-3 h-3" />
-                          Open Photo Editor
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Remove
                         </button>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
                 <CardPhotoEditorModal
                   isOpen={showProfilePhotoEditor}
-                  initialPhotoUrl={formState.photoUrl}
+                  initialPhotoUrl={rawUploadedPhotoUrl || formState.photoUrl}
                   frameShape={
                     !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
                       ? 'circle'
@@ -1496,7 +1837,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   onSave={(croppedDataUrl) => {
                     setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));
                     setShowProfilePhotoEditor(false);
-                    setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to persist changes.');
+                    setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to save your changes.');
                   }}
                 />
               </div>
@@ -2154,41 +2495,202 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       </div>
                     )}
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Payment Method</label>
-                      <select
-                        value={paymentMethod}
-                        onChange={(e) =>
-                          setPaymentMethod(e.target.value as 'online' | 'offline_upi' | 'bank_transfer')
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                      >
-                        <option value="offline_upi">Offline UPI Verification</option>
-                        <option value="bank_transfer">Bank Transfer (NEFT / IMPS)</option>
-                        <option value="online">Online Gateway Checkout</option>
-                      </select>
+                    <div className="space-y-2">
+                      <label className="block text-xs font-medium text-slate-700">Payment Method</label>
+                      {enabledPaymentMethods.length === 0 ? (
+                        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                          All payment methods are temporarily disabled by the administrator. Please check back soon or contact support.
+                        </div>
+                      ) : (
+                        <div
+                          className={`grid grid-cols-1 gap-2 ${
+                            enabledPaymentMethods.length === 3
+                              ? 'sm:grid-cols-3'
+                              : enabledPaymentMethods.length === 2
+                                ? 'sm:grid-cols-2'
+                                : ''
+                          }`}
+                        >
+                          {enabledPaymentMethods.map((m) => {
+                            const active = paymentMethod === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  setPaymentMethod(m.id);
+                                  setUpiRequestError(null);
+                                }}
+                                className={`text-left p-2.5 rounded-lg border transition-all ${
+                                  active
+                                    ? 'border-[#354BFF] bg-indigo-50/70 ring-1 ring-[#354BFF]'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                                }`}
+                              >
+                                <p className={`text-xs font-bold ${active ? 'text-[#11126B]' : 'text-slate-900'}`}>
+                                  {m.label}
+                                </p>
+                                <p className="text-[10px] text-slate-500 mt-0.5">{m.sub}</p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Transaction Reference / UTR
-                      </label>
-                      <input
-                        type="text"
-                        value={transactionRef}
-                        onChange={(e) => setTransactionRef(e.target.value)}
-                        placeholder="UTR or Payment Reference"
-                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                      />
-                    </div>
+                    {enabledPaymentMethods.length > 0 && (
+                      <>
+                        {paymentMethod === 'upi_id' && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                            <label className="block text-xs font-semibold text-slate-800">
+                              Enter Your UPI ID to Receive Payment Request
+                              {paymentConfig.merchantUpiName ? ` from ${paymentConfig.merchantUpiName}` : ''}
+                            </label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={upiIdInput}
+                                onChange={(e) => {
+                                  setUpiIdInput(e.target.value);
+                                  setUpiRequestError(null);
+                                }}
+                                placeholder="yourname@okicici or 9876543210@ybl"
+                                className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleSendUpiCollectRequest}
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] rounded-lg shrink-0"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                Send Request
+                              </button>
+                            </div>
+                            {upiRequestError && (
+                              <p className="text-[11px] font-medium text-red-600">{upiRequestError}</p>
+                            )}
+                            {upiRequestSent && (
+                              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 space-y-1">
+                                <p className="font-semibold flex items-center gap-1.5">
+                                  <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
+                                  Payment Request Sent to {upiRequestSent.upiId}
+                                </p>
+                                <p className="text-emerald-800">
+                                  Amount: <span className="font-mono font-semibold">{upiRequestSent.currency} {upiRequestSent.amount}</span> · Request Ref: <span className="font-mono font-semibold">{upiRequestSent.requestRef}</span>. Approve the prompt in your UPI app, then click Confirm &amp; Submit Order below.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="w-full py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
-                    >
-                      {busy ? 'Submitting Order...' : 'Submit Payment Order'}
-                    </button>
+                        {paymentMethod === 'google_pay' && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-2">
+                            <p className="font-semibold text-slate-900">Google Pay (GPay) Checkout</p>
+                            <p className="text-[11px] text-slate-600">
+                              Complete your payment of{' '}
+                              <span className="font-mono font-semibold">
+                                {selectedProduct?.currency || 'INR'} {selectedProduct?.price ?? 0}
+                              </span>{' '}
+                              via Google Pay and enter your Google Pay UPI Transaction ID / UTR below.
+                            </p>
+                            {paymentConfig.googlePayUpiId && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                                <div className="text-[11px]">
+                                  <span className="text-slate-500">Payee UPI ID: </span>
+                                  <span className="font-mono font-bold text-slate-900">
+                                    {paymentConfig.googlePayUpiId}
+                                  </span>
+                                </div>
+                                {selectedProduct && selectedProduct.price > 0 && (
+                                  <a
+                                    href={`upi://pay?pa=${encodeURIComponent(paymentConfig.googlePayUpiId)}&pn=${encodeURIComponent(paymentConfig.merchantUpiName || branding.brandName || 'LIFORA')}&am=${encodeURIComponent(String(selectedProduct.price))}&cu=${encodeURIComponent(selectedProduct.currency || 'INR')}&tn=${encodeURIComponent(selectedProduct.name)}`}
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md"
+                                  >
+                                    Open UPI / GPay App
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {paymentMethod === 'razorpay' && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-semibold text-slate-900">Razorpay Secure Checkout</p>
+                              {paymentConfig.razorpayKeyId && (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                  Gateway Active
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-600">
+                              Pay{' '}
+                              <span className="font-mono font-semibold">
+                                {selectedProduct?.currency || 'INR'} {selectedProduct?.price ?? 0}
+                              </span>{' '}
+                              via Razorpay (Cards, NetBanking, Wallets, UPI).
+                            </p>
+                            {paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={handleRazorpayCheckout}
+                                className="w-full py-2.5 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-2"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                {busy ? 'Opening Razorpay...' : `Pay ${selectedProduct?.currency || 'INR'} ${selectedProduct?.price ?? 0} with Razorpay`}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            {paymentMethod === 'razorpay'
+                              ? 'Razorpay Payment ID / Reference (Optional)'
+                              : paymentMethod === 'google_pay'
+                                ? 'Google Pay UPI Transaction ID / UTR (Optional)'
+                                : 'UPI Collect Reference / UTR (Optional)'}
+                          </label>
+                          <input
+                            type="text"
+                            value={transactionRef}
+                            onChange={(e) => setTransactionRef(e.target.value)}
+                            placeholder={
+                              paymentMethod === 'razorpay'
+                                ? 'pay_... or payment reference'
+                                : paymentMethod === 'google_pay'
+                                  ? 'GPay UPI Ref / 12-digit UTR'
+                                  : 'Auto-filled on Send Request or enter UTR'
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className={`w-full py-2.5 text-xs font-semibold rounded-lg ${
+                            paymentMethod === 'razorpay' && paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
+                              ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300'
+                              : 'text-white bg-blue-700 hover:bg-blue-800'
+                          }`}
+                        >
+                          {busy
+                            ? 'Submitting Order...'
+                            : paymentMethod === 'razorpay'
+                              ? paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
+                                ? 'Or Submit Manual Razorpay Payment ID'
+                                : 'Submit Razorpay Order'
+                              : paymentMethod === 'google_pay'
+                                ? 'Submit Google Pay Order'
+                                : upiRequestSent
+                                  ? 'Confirm & Submit UPI Order'
+                                  : 'Send UPI Request & Submit Order'}
+                        </button>
+                      </>
+                    )}
                   </>
                 )}
               </form>
@@ -2270,9 +2772,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             onChange: setOrderMethodFilter,
                             options: [
                               { value: 'all', label: 'All Methods' },
-                              { value: 'offline_upi', label: 'Offline UPI' },
-                              { value: 'bank_transfer', label: 'Bank Transfer' },
-                              { value: 'online', label: 'Online' },
+                              { value: 'razorpay', label: 'Razorpay' },
+                              { value: 'google_pay', label: 'Google Pay' },
+                              { value: 'upi_id', label: 'UPI ID' },
                             ],
                           },
                         ]}
@@ -2317,7 +2819,12 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                                     <td className="py-2.5 pr-3 font-mono tabular-nums whitespace-nowrap">
                                       {o.currency} {o.amount}
                                     </td>
-                                    <td className="py-2.5 pr-3">{o.paymentMethod}</td>
+                                    <td className="py-2.5 pr-3">
+                                      <span>{formatPaymentMethodLabel(o.paymentMethod)}</span>
+                                      {o.upiId && (
+                                        <p className="text-[11px] font-mono text-slate-500">{o.upiId}</p>
+                                      )}
+                                    </td>
                                     <td className="py-2.5 pr-3 font-mono">{o.transactionRef || '—'}</td>
                                     <td className="py-2.5 pr-3 font-semibold capitalize">
                                       <span
