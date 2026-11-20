@@ -602,7 +602,7 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'expiresAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'expiresAt', 'updatedAt'])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))

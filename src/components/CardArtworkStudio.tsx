@@ -258,7 +258,13 @@ export function CardArtworkStudio({
       }
       setFeedback(`Card template updated to "${tpl.name}".`);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to save selected card template.');
+      console.error('Template selection failed:', err);
+      const raw = err instanceof Error ? err.message : '';
+      setFeedback(
+        raw && !raw.trim().startsWith('{')
+          ? raw
+          : 'Unable to save selected card template. Please try again.'
+      );
     } finally {
       setSelectingTemplateId(null);
     }
@@ -304,7 +310,13 @@ export function CardArtworkStudio({
           : 'Approval request withdrawn.'
       );
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to send card for approval.');
+      console.error('Send card for approval failed:', err);
+      const raw = err instanceof Error ? err.message : '';
+      setFeedback(
+        raw && !raw.trim().startsWith('{')
+          ? raw
+          : 'Unable to send card for approval right now. Please try again.'
+      );
     } finally {
       setApprovingCard(false);
     }
@@ -346,7 +358,13 @@ export function CardArtworkStudio({
           : 'Card approval withdrawn.'
       );
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to update card approval.');
+      console.error('Approve card for print failed:', err);
+      const raw = err instanceof Error ? err.message : '';
+      setFeedback(
+        raw && !raw.trim().startsWith('{')
+          ? raw
+          : 'Unable to update card approval right now. Please try again.'
+      );
     } finally {
       setApprovingCard(false);
     }
@@ -375,7 +393,13 @@ export function CardArtworkStudio({
       setShowPhotoEditor(false);
       setFeedback('Card photo updated and saved.');
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Failed to update card photo.');
+      console.error('Card photo save failed:', err);
+      const raw = err instanceof Error ? err.message : '';
+      setFeedback(
+        raw && !raw.trim().startsWith('{')
+          ? raw
+          : 'Failed to update card photo. Please try again.'
+      );
     } finally {
       setSavingPhoto(false);
     }
