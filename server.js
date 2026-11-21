@@ -377,8 +377,9 @@ function buildServerTapOrScanBadgeSvg(centerX, y, showNfcIcon, showTapOrScanText
 }
 async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
   const accent = template?.accentColor && template.accentColor !== "#0EA5E9" ? template.accentColor : "#354BFF";
-  const secondary = template?.secondaryColor && template.secondaryColor !== "#10B981" ? template.secondaryColor : "#11126B";
-  const isSignatureTemplate = template?.backgroundStyle === "signature_emergency" || patient.templateId === "tpl_lifora_signature";
+  const secondary = template?.secondaryColor && template.secondaryColor !== "#10B981" ? template.secondaryColor : "#0C236B";
+  const isSignatureTemplate = template?.backgroundStyle !== "clean_pearl" || patient.templateId === "tpl_lifora_signature";
+  const customFrontUrl = String(template?.frontImageUrl || "").trim();
   const showNfcIcon = footer?.showNfcIcon !== false;
   const showTapOrScanText = footer?.showTapOrScanText !== false;
   const qrRenderSize = isSignatureTemplate ? 210 : 230;
@@ -423,17 +424,17 @@ async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
       <stop offset="100%" stop-color="#E7F1FF" />
     </linearGradient>
     <linearGradient id="srvSigNavy" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0C236B" />
+      <stop offset="0%" stop-color="${escapeXml(secondary)}" />
       <stop offset="100%" stop-color="#17389A" />
     </linearGradient>
     <linearGradient id="srvCyanViolet" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#56DFFF" />
-      <stop offset="52%" stop-color="#354BFF" />
+      <stop offset="52%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#8B3FF2" />
     </linearGradient>
     <linearGradient id="srvSigBar" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0C236B" />
-      <stop offset="52%" stop-color="#2948EC" />
+      <stop offset="0%" stop-color="${escapeXml(secondary)}" />
+      <stop offset="52%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#903DF2" />
     </linearGradient>
     <linearGradient id="srvSigRing" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -451,6 +452,10 @@ async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
   </defs>
   <g clip-path="url(#srvCardClip)">
     <rect width="1011" height="638" fill="url(#srvSigBg)" />
+    ${customFrontUrl ? `
+    <image href="${escapeXml(customFrontUrl)}" xlink:href="${escapeXml(customFrontUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
+    <rect x="28" y="138" width="955" height="414" rx="24" fill="#FFFFFF" opacity="0.72" />
+    ` : `
     <polygon points="552,0 606,0 526,136 472,136" fill="url(#srvCyanViolet)" opacity="0.88" />
     <polygon points="606,0 1011,0 1011,136 526,136" fill="url(#srvSigNavy)" />
     <g transform="translate(642, 34)">
@@ -459,6 +464,7 @@ async function buildServerCardFrontSvg(patient, footer, template, publicUrl) {
     </g>
     <text x="704" y="61" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
     <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="27" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
+    `}
     <g transform="translate(42, 22)">
       <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#srvSigNavy)" />
       <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
@@ -610,7 +616,10 @@ async function buildServerCardBackSvg(patient, footer, template = {}) {
     if (footer?.websiteVisible !== false && footer?.websiteUrl) footerItems.push(escapeXml(footer.websiteUrl));
     if (footer?.contactVisible === true && footer?.contactNumber) footerItems.push(escapeXml(footer.contactNumber));
   }
-  const isSignatureTemplate = template?.backgroundStyle === "signature_emergency" || patient.templateId === "tpl_lifora_signature";
+  const secondary = template?.secondaryColor && template.secondaryColor !== "#10B981" ? template.secondaryColor : "#0C236B";
+  const accent = template?.accentColor && template.accentColor !== "#0EA5E9" ? template.accentColor : "#354BFF";
+  const isSignatureTemplate = template?.backgroundStyle !== "clean_pearl" || patient.templateId === "tpl_lifora_signature";
+  const customBackUrl = String(template?.backImageUrl || "").trim();
   const dobLine = buildServerBackDobLine(patient);
   if (isSignatureTemplate) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
@@ -622,14 +631,17 @@ async function buildServerCardBackSvg(patient, footer, template = {}) {
     </linearGradient>
     <linearGradient id="srvBackStripe" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#56DFFF" />
-      <stop offset="50%" stop-color="#354BFF" />
+      <stop offset="50%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#8B3FF2" />
     </linearGradient>
     <clipPath id="srvBackClip"><rect x="0" y="0" width="1011" height="638" rx="34" /></clipPath>
   </defs>
   <g clip-path="url(#srvBackClip)">
     <rect width="1011" height="638" fill="url(#srvSigBackBg)" />
-    <rect x="0" y="0" width="1011" height="92" fill="#0C236B" />
+    ${customBackUrl ? `
+    <image href="${escapeXml(customBackUrl)}" xlink:href="${escapeXml(customBackUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
+    ` : ""}
+    <rect x="0" y="0" width="1011" height="92" fill="${escapeXml(secondary)}" opacity="${customBackUrl ? "0.88" : "1"}" />
     <rect x="0" y="88" width="1011" height="5" fill="url(#srvBackStripe)" />
     <text x="56" y="55" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="800">LIFORA\u2122 SIGNATURE MEDICAL SUMMARY</text>
     <text x="955" y="55" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">${escapeXml(patient.cardSerial)}</text>
@@ -694,6 +706,7 @@ async function buildServerCardBackSvg(patient, footer, template = {}) {
 var VAULT_ROOT = path.resolve(__dirname, ".lifora_vault");
 fs.mkdirSync(VAULT_ROOT, { recursive: true });
 var MAX_VAULT_FILE_BYTES = 5 * 1024 * 1024;
+var VAULT_CHUNK_CHAR_SIZE = 7e5;
 var vaultReadTokens = /* @__PURE__ */ new Map();
 function pruneVaultReadTokens() {
   const now = Date.now();
@@ -717,9 +730,111 @@ function safeVaultResolve(ownerId, patientId, fileId) {
   }
   return resolved;
 }
+async function persistVaultChunksToFirestore(params) {
+  const b64 = params.buf.toString("base64");
+  const chunkCount = Math.max(1, Math.ceil(b64.length / VAULT_CHUNK_CHAR_SIZE));
+  if (chunkCount > 20) {
+    throw new Error("File exceeds persistent chunk limit");
+  }
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents:commit`;
+  const writes = [];
+  for (let idx = 0; idx < chunkCount; idx += 1) {
+    const chunkId = `${params.fileId}__${idx}`;
+    const chunkData = b64.slice(idx * VAULT_CHUNK_CHAR_SIZE, (idx + 1) * VAULT_CHUNK_CHAR_SIZE);
+    writes.push({
+      update: {
+        name: `projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents/vault_blobs/${chunkId}`,
+        fields: {
+          id: { stringValue: chunkId },
+          fileId: { stringValue: params.fileId },
+          ownerId: { stringValue: params.ownerId },
+          patientId: { stringValue: params.patientId },
+          publicSlug: { stringValue: params.publicSlug },
+          docKind: { stringValue: params.docKind },
+          chunkIndex: { integerValue: String(idx) },
+          chunkCount: { integerValue: String(chunkCount) },
+          mimeType: { stringValue: params.mimeType.slice(0, 100) },
+          fileName: { stringValue: params.fileName.slice(0, 180) },
+          data: { stringValue: chunkData }
+        }
+      },
+      updateTransforms: [
+        {
+          fieldPath: "createdAt",
+          setToServerValue: "REQUEST_TIME"
+        }
+      ]
+    });
+  }
+  for (let i = 0; i < writes.length; i += 5) {
+    const batch = writes.slice(i, i + 5);
+    const resp = await fetch(commitUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ writes: batch })
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(`Firestore vault blob commit failed (${resp.status}): ${errText}`);
+    }
+  }
+}
+async function hydrateVaultFileFromFirestore(fileId, diskPath, idToken) {
+  const firstChunk = await firestoreGetDoc(`vault_blobs/${fileId}__0`, idToken).catch(() => null);
+  if (!firstChunk || typeof firstChunk.data !== "string" || !firstChunk.data) {
+    return null;
+  }
+  const chunkCount = Math.max(1, Number(firstChunk.chunkCount || 1));
+  if (chunkCount > 20) return null;
+  const chunks = [firstChunk.data];
+  if (chunkCount > 1) {
+    const rest = await Promise.all(
+      Array.from(
+        { length: chunkCount - 1 },
+        (_, i) => firestoreGetDoc(`vault_blobs/${fileId}__${i + 1}`, idToken).catch(() => null)
+      )
+    );
+    for (const chunk of rest) {
+      if (!chunk || typeof chunk.data !== "string" || !chunk.data) {
+        return null;
+      }
+      chunks.push(chunk.data);
+    }
+  }
+  const buf = Buffer.from(chunks.join(""), "base64");
+  if (buf.length === 0) return null;
+  if (diskPath) {
+    try {
+      fs.mkdirSync(path.dirname(diskPath), { recursive: true });
+      fs.writeFileSync(diskPath, buf);
+    } catch {
+    }
+  }
+  return buf;
+}
+async function deleteVaultChunksFromFirestore(fileId, idToken) {
+  const firstChunk = await firestoreGetDoc(`vault_blobs/${fileId}__0`, idToken).catch(() => null);
+  if (!firstChunk) return;
+  const chunkCount = Math.max(1, Math.min(20, Number(firstChunk.chunkCount || 1)));
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents:commit`;
+  const writes = Array.from({ length: chunkCount }, (_, idx) => ({
+    delete: `projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents/vault_blobs/${fileId}__${idx}`
+  }));
+  await fetch(commitUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ writes })
+  }).catch(() => null);
+}
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({ limit: "12mb" }));
   app.get("/api/health", (_req, res) => {
     res.json({
       status: "ok",
@@ -975,7 +1090,7 @@ async function startServer() {
   app.post("/api/vault/upload", requireAuth, async (req, res) => {
     try {
       const caller = req.caller;
-      const { fileId, patientId, fileName, mimeType, base64Data } = req.body;
+      const { fileId, patientId, fileName, mimeType, base64Data, docKind } = req.body;
       if (!fileId || !patientId || !fileName || !mimeType || !base64Data) {
         res.status(400).json({ error: "Missing required vault upload fields" });
         return;
@@ -1011,8 +1126,23 @@ async function startServer() {
         return;
       }
       const targetPath = safeVaultResolve(patient.ownerId, patientId, fileId);
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      fs.writeFileSync(targetPath, buf);
+      try {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, buf);
+      } catch {
+      }
+      const resolvedDocKind = docKind === "aadhaar" || docKind === "pan" ? docKind : "vault";
+      await persistVaultChunksToFirestore({
+        fileId,
+        ownerId: String(patient.ownerId),
+        patientId,
+        publicSlug: String(patient.publicSlug || ""),
+        docKind: resolvedDocKind,
+        mimeType,
+        fileName,
+        buf,
+        idToken: caller.idToken
+      });
       const storagePath = `server_vault/${patient.ownerId}/${patientId}/${fileId}`;
       res.json({
         ok: true,
@@ -1054,14 +1184,22 @@ async function startServer() {
           return;
         }
         const diskPath2 = safeVaultResolve(patient.ownerId, patientId, fileId);
+        let hydratedBuffer2;
         if (!fs.existsSync(diskPath2)) {
-          res.status(404).json({ error: "Identity document binary not found in server vault" });
-          return;
+          const restored = await hydrateVaultFileFromFirestore(fileId, diskPath2, caller.idToken);
+          if (!restored) {
+            res.status(404).json({
+              error: "Document file is unavailable. Please re-upload this document to save a permanent copy."
+            });
+            return;
+          }
+          hydratedBuffer2 = restored;
         }
         const nonce2 = crypto.randomBytes(16).toString("hex");
         const expiresAt2 = Date.now() + 12e4;
         vaultReadTokens.set(nonce2, {
           filePath: diskPath2,
+          buffer: hydratedBuffer2,
           fileName: String(docMeta.fileName || `${docType}-card`),
           mimeType: String(docMeta.mimeType || "application/octet-stream"),
           disposition: disposition === "attachment" ? "attachment" : "inline",
@@ -1085,14 +1223,22 @@ async function startServer() {
         return;
       }
       const diskPath = safeVaultResolve(fileDoc.ownerId, fileDoc.patientId, fileId);
+      let hydratedBuffer;
       if (!fs.existsSync(diskPath)) {
-        res.status(404).json({ error: "Medical file binary not found in server vault" });
-        return;
+        const restored = await hydrateVaultFileFromFirestore(fileId, diskPath, caller.idToken);
+        if (!restored) {
+          res.status(404).json({
+            error: "Document file is unavailable. Please re-upload this document to save a permanent copy."
+          });
+          return;
+        }
+        hydratedBuffer = restored;
       }
       const nonce = crypto.randomBytes(16).toString("hex");
       const expiresAt = Date.now() + 12e4;
       vaultReadTokens.set(nonce, {
         filePath: diskPath,
+        buffer: hydratedBuffer,
         fileName: String(fileDoc.fileName || "medical-record"),
         mimeType: String(fileDoc.mimeType || "application/octet-stream"),
         disposition: disposition === "attachment" ? "attachment" : "inline",
@@ -1116,15 +1262,19 @@ async function startServer() {
       return;
     }
     const meta = vaultReadTokens.get(verified.nonce);
-    if (!meta || !fs.existsSync(meta.filePath)) {
-      res.status(404).json({ error: "Medical file token expired or file missing" });
+    if (!meta || !meta.buffer && !fs.existsSync(meta.filePath)) {
+      res.status(404).json({ error: "Medical file token expired or file unavailable" });
       return;
     }
     const safeName = meta.fileName.replace(/["\r\n]/g, "_");
     res.setHeader("Content-Type", meta.mimeType);
     res.setHeader("Content-Disposition", `${meta.disposition}; filename="${safeName}"`);
     res.setHeader("Cache-Control", "no-store");
-    fs.createReadStream(meta.filePath).pipe(res);
+    if (meta.buffer) {
+      res.send(meta.buffer);
+    } else {
+      fs.createReadStream(meta.filePath).pipe(res);
+    }
   });
   app.delete("/api/vault/file/:fileId", requireAuth, async (req, res) => {
     try {
@@ -1144,6 +1294,7 @@ async function startServer() {
       if (fs.existsSync(diskPath)) {
         fs.unlinkSync(diskPath);
       }
+      await deleteVaultChunksFromFirestore(fileId, caller.idToken);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Failed to delete vault file" });
@@ -1326,6 +1477,239 @@ async function startServer() {
       res.status(500).json({ error: err instanceof Error ? err.message : "Razorpay verification failed" });
     }
   });
+  const CASHFREE_SECRET_FILE = path.join(VAULT_ROOT, ".cashfree_gateway.enc.json");
+  const CASHFREE_API_VERSION = "2023-08-01";
+  function getCashfreeBaseUrl(env) {
+    return env === "production" ? "https://api.cashfree.com/pg" : "https://sandbox.cashfree.com/pg";
+  }
+  function normalizeCashfreeEnv(raw) {
+    return String(raw || "").toLowerCase() === "production" ? "production" : "sandbox";
+  }
+  function readServerCashfreeCreds() {
+    let fileCreds = {
+      appId: "",
+      secretKey: "",
+      environment: "sandbox"
+    };
+    try {
+      if (fs.existsSync(CASHFREE_SECRET_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(CASHFREE_SECRET_FILE, "utf8"));
+        fileCreds = {
+          appId: String(raw.appId || "").trim(),
+          secretKey: raw.encSecret ? decryptSecretText(raw.encSecret) : "",
+          environment: normalizeCashfreeEnv(raw.environment)
+        };
+      }
+    } catch {
+      fileCreds = { appId: "", secretKey: "", environment: "sandbox" };
+    }
+    const envAppId = String(process.env.CASHFREE_APP_ID || "").trim();
+    const envSecret = String(process.env.CASHFREE_SECRET_KEY || "").trim();
+    const envMode = process.env.CASHFREE_ENV ? normalizeCashfreeEnv(process.env.CASHFREE_ENV) : void 0;
+    return {
+      appId: fileCreds.appId || envAppId,
+      secretKey: fileCreds.secretKey || envSecret,
+      environment: fileCreds.appId ? fileCreds.environment : envMode || "sandbox"
+    };
+  }
+  app.get("/api/admin/payments/cashfree-status", requireAuth, async (req, res) => {
+    const caller = req.caller;
+    if (caller.role !== "super_admin" && !caller.permissions.paymentManagement) {
+      res.status(403).json({ error: "Forbidden: paymentManagement permission required" });
+      return;
+    }
+    const creds = readServerCashfreeCreds();
+    res.json({
+      appId: creds.appId,
+      environment: creds.environment,
+      secretSet: Boolean(creds.secretKey),
+      secretMasked: creds.secretKey ? `${"\u2022".repeat(Math.max(4, creds.secretKey.length - 4))}${creds.secretKey.slice(-4)}` : ""
+    });
+  });
+  app.post("/api/admin/payments/cashfree-secret", requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller;
+      if (caller.role !== "super_admin" && !caller.permissions.paymentManagement) {
+        res.status(403).json({ error: "Forbidden: paymentManagement permission required" });
+        return;
+      }
+      const { appId, secretKey, environment, clearSecret } = req.body;
+      const existing = readServerCashfreeCreds();
+      const nextAppId = typeof appId === "string" ? appId.trim().slice(0, 120) : existing.appId;
+      const nextEnv = typeof environment === "string" ? normalizeCashfreeEnv(environment) : existing.environment;
+      let nextSecretKey = existing.secretKey;
+      if (clearSecret) {
+        nextSecretKey = "";
+      } else if (typeof secretKey === "string" && secretKey.trim()) {
+        nextSecretKey = secretKey.trim().slice(0, 200);
+      }
+      fs.mkdirSync(VAULT_ROOT, { recursive: true });
+      fs.writeFileSync(
+        CASHFREE_SECRET_FILE,
+        JSON.stringify(
+          {
+            appId: nextAppId,
+            environment: nextEnv,
+            encSecret: nextSecretKey ? encryptSecretText(nextSecretKey) : "",
+            updatedBy: caller.uid,
+            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+      res.json({
+        ok: true,
+        appId: nextAppId,
+        environment: nextEnv,
+        secretSet: Boolean(nextSecretKey),
+        secretMasked: nextSecretKey ? `${"\u2022".repeat(Math.max(4, nextSecretKey.length - 4))}${nextSecretKey.slice(-4)}` : ""
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to store Cashfree settings" });
+    }
+  });
+  app.post("/api/payments/cashfree/create-order", requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller;
+      const {
+        orderId,
+        amount,
+        currency,
+        patientId,
+        productName,
+        customerName,
+        customerEmail,
+        customerPhone,
+        fallbackAppId,
+        fallbackEnvironment
+      } = req.body;
+      if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0 || amount > 1e6) {
+        res.status(400).json({ error: "Valid positive payment amount is required" });
+        return;
+      }
+      const rawOrderId = String(orderId || `cf_${Date.now()}`).trim();
+      if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
+        res.status(400).json({ error: "Invalid Cashfree order ID format" });
+        return;
+      }
+      const creds = readServerCashfreeCreds();
+      const activeAppId = creds.appId || String(fallbackAppId || "").trim();
+      const activeEnv = creds.appId ? creds.environment : normalizeCashfreeEnv(fallbackEnvironment || creds.environment);
+      if (!activeAppId || !creds.secretKey) {
+        res.status(400).json({
+          error: "Cashfree App ID and Secret Key must be saved by an Administrator in Payment Settings before processing online Cashfree checkout."
+        });
+        return;
+      }
+      const digitsOnlyPhone = String(customerPhone || "").replace(/\D/g, "").slice(-10);
+      const cleanPhone = digitsOnlyPhone.length === 10 ? digitsOnlyPhone : "9999999999";
+      const reqOrigin = String(req.headers.origin || process.env.APP_URL || "").trim();
+      const safeReturnOrigin = /^https:\/\/[a-zA-Z0-9.\-:]+$/.test(reqOrigin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin) ? reqOrigin : "https://lifora-care.in";
+      const cfBase = getCashfreeBaseUrl(activeEnv);
+      const cfResp = await fetch(`${cfBase}/orders`, {
+        method: "POST",
+        headers: {
+          "x-client-id": activeAppId,
+          "x-client-secret": creds.secretKey,
+          "x-api-version": CASHFREE_API_VERSION,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          order_id: rawOrderId,
+          order_amount: Number(amount.toFixed(2)),
+          order_currency: String(currency || "INR").toUpperCase().slice(0, 5),
+          customer_details: {
+            customer_id: caller.uid.replace(/[^a-zA-Z0-9_\-]/g, "").slice(0, 50) || "lifora_user",
+            customer_email: String(customerEmail || caller.email || "patient@lifora-care.in").slice(0, 120),
+            customer_phone: cleanPhone,
+            customer_name: String(customerName || "LIFORA Customer").slice(0, 80)
+          },
+          order_meta: {
+            return_url: `${safeReturnOrigin}/dashboard?cashfree_order_id={order_id}`
+          },
+          order_note: `${String(productName || "LIFORA Health ID").slice(0, 120)} (${String(patientId || "").slice(0, 50)})`
+        })
+      });
+      const cfBody = await cfResp.json().catch(() => ({}));
+      if (!cfResp.ok || !cfBody.payment_session_id) {
+        res.status(502).json({
+          error: cfBody.message || `Cashfree order creation failed (${cfResp.status})`
+        });
+        return;
+      }
+      res.json({
+        orderId: cfBody.order_id || rawOrderId,
+        cfOrderId: cfBody.cf_order_id ? String(cfBody.cf_order_id) : "",
+        paymentSessionId: cfBody.payment_session_id,
+        environment: activeEnv
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Cashfree order creation error" });
+    }
+  });
+  app.post("/api/payments/cashfree/verify", requireAuth, async (req, res) => {
+    try {
+      const { orderId } = req.body;
+      const rawOrderId = String(orderId || "").trim();
+      if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
+        res.status(400).json({ error: "Valid Cashfree orderId is required" });
+        return;
+      }
+      const creds = readServerCashfreeCreds();
+      if (!creds.appId || !creds.secretKey) {
+        res.status(400).json({ error: "Cashfree gateway credentials are not configured on server." });
+        return;
+      }
+      const cfBase = getCashfreeBaseUrl(creds.environment);
+      const cfHeaders = {
+        "x-client-id": creds.appId,
+        "x-client-secret": creds.secretKey,
+        "x-api-version": CASHFREE_API_VERSION
+      };
+      const orderResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}`, {
+        method: "GET",
+        headers: cfHeaders
+      });
+      const orderData = await orderResp.json().catch(() => ({}));
+      if (!orderResp.ok) {
+        res.status(502).json({
+          verified: false,
+          error: orderData.message || `Cashfree status lookup failed (${orderResp.status})`
+        });
+        return;
+      }
+      const orderStatus = String(orderData.order_status || "").toUpperCase();
+      let paymentId = "";
+      if (orderStatus === "PAID") {
+        const payResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}/payments`, {
+          method: "GET",
+          headers: cfHeaders
+        }).catch(() => null);
+        if (payResp && payResp.ok) {
+          const paymentsList = await payResp.json().catch(() => []);
+          if (Array.isArray(paymentsList)) {
+            const successPay = paymentsList.find((p) => String(p.payment_status || "").toUpperCase() === "SUCCESS") || paymentsList[0];
+            if (successPay?.cf_payment_id) {
+              paymentId = String(successPay.cf_payment_id);
+            } else if (successPay?.bank_reference) {
+              paymentId = String(successPay.bank_reference);
+            }
+          }
+        }
+      }
+      res.json({
+        verified: orderStatus === "PAID",
+        orderStatus,
+        orderId: orderData.order_id || rawOrderId,
+        cfOrderId: orderData.cf_order_id ? String(orderData.cf_order_id) : "",
+        paymentId: paymentId || rawOrderId
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Cashfree verification failed" });
+    }
+  });
   const isExpiredTimestamp = (expiresAt) => {
     if (typeof expiresAt !== "string" || !expiresAt.trim()) return false;
     const trimmed = expiresAt.trim();
@@ -1393,14 +1777,22 @@ async function startServer() {
         resolvedMime = String(sharedFile.mimeType || "application/octet-stream");
       }
       const diskPath = safeVaultResolve(profile.ownerId, profile.patientId, fileId);
+      let hydratedBuffer;
       if (!fs.existsSync(diskPath)) {
-        res.status(404).json({ error: "Shared document binary not found in server vault" });
-        return;
+        const restored = await hydrateVaultFileFromFirestore(fileId, diskPath);
+        if (!restored) {
+          res.status(404).json({
+            error: "Document file is unavailable on the server. Please ask the profile owner to re-upload this document in their Medical Profile / Vault."
+          });
+          return;
+        }
+        hydratedBuffer = restored;
       }
       const nonce = crypto.randomBytes(16).toString("hex");
       const expiresAt = Date.now() + 12e4;
       vaultReadTokens.set(nonce, {
         filePath: diskPath,
+        buffer: hydratedBuffer,
         fileName: resolvedName,
         mimeType: resolvedMime,
         disposition: disposition === "attachment" ? "attachment" : "inline",

@@ -326,6 +326,7 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
         fileName: file.name,
         mimeType,
         base64Data,
+        docKind: 'vault',
       }),
     });
     const data = (await resp.json().catch(() => ({}))) as {
@@ -366,14 +367,14 @@ export function MedicalVaultPanel({ patient, isAdminView = false }: MedicalVault
         storageBackend: 'firebase_storage' | 'server_vault';
       };
 
-      // Prefer Firebase Storage, fall back cleanly to authenticated Express vault if bucket/CORS is unavailable
+      // Prefer Firebase Storage, fall back quickly to persistent Express + Firestore vault if bucket/CORS is unavailable
       try {
         const storagePath = `medical_vault/${patient.ownerId}/${patient.id}/${fileId}_${safeFileName.replace(/[^a-zA-Z0-9._\-]/g, '_')}`;
         const storageRef = ref(storage, storagePath);
         await Promise.race([
           uploadBytes(storageRef, selectedFile, { contentType: mimeType }),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('Firebase Storage upload timed out')), 7000)
+            setTimeout(() => reject(new Error('Firebase Storage upload timed out')), 2500)
           ),
         ]);
         const url = await getDownloadURL(storageRef);

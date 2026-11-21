@@ -104,7 +104,7 @@ export function CardArtworkStudio({
   );
 
   const orderedTemplates = React.useMemo(() => {
-    const priorityOrder = ['tpl_lifora_signature', 'tpl_clinical_emerald'];
+    const priorityOrder = ['tpl_lifora_signature'];
     const pool = isCustomerMode ? templates.filter((t) => t.enabled !== false) : templates;
     const effectivePool = pool.length > 0 ? pool : templates.slice(0, 1);
     return [...effectivePool].sort((a, b) => {
@@ -1209,7 +1209,10 @@ export function CardArtworkStudio({
                     <div>
                       <p className="text-sm font-bold text-slate-900">{tpl.name}</p>
                       <p className="text-[11px] font-mono text-slate-500">
-                        Layout: {tpl.backgroundStyle === 'signature_emergency' ? 'Signature Emergency (Circle Photo & Contact Pill)' : 'Classic LIFORA Sash Layout'}
+                        Layout:{' '}
+                        {tpl.frontImageUrl || tpl.backImageUrl
+                          ? 'Custom Uploaded Card Template'
+                          : 'Signature Emergency (Circle Photo & Contact Pill)'}
                       </p>
                     </div>
                     <button
@@ -1288,11 +1291,7 @@ export function CardArtworkStudio({
       <CardPhotoEditorModal
         isOpen={showPhotoEditor}
         initialPhotoUrl={patient.photoUrl}
-        frameShape={
-          activeTemplate?.backgroundStyle === 'signature_emergency' || activeTemplate?.id === 'tpl_lifora_signature'
-            ? 'circle'
-            : 'rounded'
-        }
+        frameShape={activeTemplate?.backgroundStyle === 'clean_pearl' ? 'rounded' : 'circle'}
         saving={savingPhoto}
         onClose={() => setShowPhotoEditor(false)}
         onSave={handleSaveEditedPhoto}

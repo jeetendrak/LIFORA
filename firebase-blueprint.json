@@ -145,6 +145,7 @@
         "publicVaultEnabled": { "type": "boolean" },
         "publicVaultFolders": { "type": "array" },
         "publicVaultFiles": { "type": "array" },
+        "publicVaultFileIds": { "type": "array" },
         "expiresAt": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -164,7 +165,7 @@
         "productName": { "type": "string", "maxLength": 120 },
         "amount": { "type": "number" },
         "currency": { "type": "string", "maxLength": 10 },
-        "paymentMethod": { "type": "string", "enum": ["razorpay", "google_pay", "upi_id", "online", "offline_upi", "bank_transfer", "complimentary", "trial"] },
+        "paymentMethod": { "type": "string", "enum": ["razorpay", "cashfree", "google_pay", "upi_id", "online", "offline_upi", "bank_transfer", "complimentary", "trial"] },
         "upiId": { "type": "string", "maxLength": 120 },
         "upiRequestStatus": { "type": "string", "enum": ["requested", "verified", "expired"] },
         "transactionRef": { "type": "string", "maxLength": 120 },
@@ -225,6 +226,9 @@
         "accentColor": { "type": "string", "maxLength": 20 },
         "secondaryColor": { "type": "string", "maxLength": 20 },
         "backgroundStyle": { "type": "string", "maxLength": 40 },
+        "frontImageUrl": { "type": "string", "maxLength": 400000 },
+        "backImageUrl": { "type": "string", "maxLength": 400000 },
+        "isCustomUpload": { "type": "boolean" },
         "showCaduceus": { "type": "boolean" },
         "showHexPattern": { "type": "boolean" },
         "showPlusPattern": { "type": "boolean" },
@@ -341,6 +345,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "patientId", "folderId", "fileName", "mimeType", "fileSize", "category", "storagePath", "storageBackend", "createdAt", "updatedAt"]
+    },
+    "VaultBlobChunk": {
+      "title": "VaultBlobChunk",
+      "description": "Chunked persistent binary storage for medical vault and identity documents (max 750 KB base64 per chunk).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publicSlug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docKind": { "type": "string", "enum": ["vault", "aadhaar", "pan"] },
+        "chunkIndex": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "data": { "type": "string", "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileId", "ownerId", "patientId", "publicSlug", "docKind", "chunkIndex", "chunkCount", "mimeType", "fileName", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -403,6 +427,10 @@
     "/medical_files/{fileId}": {
       "schema": { "$ref": "#/entities/MedicalFile" },
       "description": "Metadata for uploaded medical files (prescriptions, records, lab tests, x-rays) max 5 MB."
+    },
+    "/vault_blobs/{chunkId}": {
+      "schema": { "$ref": "#/entities/VaultBlobChunk" },
+      "description": "Chunked persistent binary storage backing Medical Vault and Identity Document uploads across server restarts."
     }
   }
 }

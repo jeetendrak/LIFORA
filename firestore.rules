@@ -220,6 +220,7 @@ service cloud.firestore {
         && (!('publicVaultEnabled' in data) || data.publicVaultEnabled is bool)
         && (!('publicVaultFolders' in data) || (data.publicVaultFolders is list && data.publicVaultFolders.size() <= 40 && (data.publicVaultFolders.size() == 0 || data.publicVaultFolders[0] is map)))
         && (!('publicVaultFiles' in data) || (data.publicVaultFiles is list && data.publicVaultFiles.size() <= 120 && (data.publicVaultFiles.size() == 0 || data.publicVaultFiles[0] is map)))
+        && (!('publicVaultFileIds' in data) || (data.publicVaultFileIds is list && data.publicVaultFileIds.size() <= 120 && (data.publicVaultFileIds.size() == 0 || data.publicVaultFileIds[0] is string)))
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
         && data.updatedAt is timestamp;
     }
@@ -234,7 +235,7 @@ service cloud.firestore {
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
         && data.amount is number && data.amount >= 0
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
-        && data.paymentMethod in ['razorpay', 'google_pay', 'upi_id', 'online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
+        && data.paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id', 'online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
         && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
         && (!('upiRequestStatus' in data) || data.upiRequestStatus in ['requested', 'verified', 'expired'])
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
@@ -280,6 +281,9 @@ service cloud.firestore {
         && data.accentColor is string && data.accentColor.size() >= 3 && data.accentColor.size() <= 20
         && data.secondaryColor is string && data.secondaryColor.size() >= 3 && data.secondaryColor.size() <= 20
         && (!('backgroundStyle' in data) || (data.backgroundStyle is string && data.backgroundStyle.size() <= 40))
+        && (!('frontImageUrl' in data) || (data.frontImageUrl is string && data.frontImageUrl.size() <= 400000))
+        && (!('backImageUrl' in data) || (data.backImageUrl is string && data.backImageUrl.size() <= 400000))
+        && (!('isCustomUpload' in data) || data.isCustomUpload is bool)
         && (!('showCaduceus' in data) || data.showCaduceus is bool)
         && (!('showHexPattern' in data) || data.showHexPattern is bool)
         && (!('showPlusPattern' in data) || data.showPlusPattern is bool)
@@ -375,6 +379,22 @@ service cloud.firestore {
         && data.storageBackend in ['firebase_storage', 'server_vault']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidVaultBlob(data) {
+      return data.id is string && isValidId(data.id)
+        && data.fileId is string && isValidId(data.fileId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.patientId is string && isValidId(data.patientId)
+        && data.publicSlug is string && data.publicSlug.size() >= 3 && data.publicSlug.size() <= 64 && data.publicSlug.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.docKind in ['vault', 'aadhaar', 'pan']
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 20
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 20
+        && data.chunkIndex < data.chunkCount
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
+        && data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -602,7 +622,7 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'expiresAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'publicVaultFileIds', 'expiresAt', 'updatedAt'])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
@@ -656,7 +676,7 @@ service cloud.firestore {
         && (
           (incoming().userId == request.auth.uid
             && incoming().status == 'pending'
-            && incoming().paymentMethod in ['razorpay', 'google_pay', 'upi_id']
+            && incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id']
           ) ||
           hasPermission('paymentManagement')
         );
@@ -737,7 +757,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
         && incoming().keys().hasAll(['id', 'name', 'accentColor', 'secondaryColor', 'isDefault', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'enabled', 'isDefault', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'frontImageUrl', 'backImageUrl', 'isCustomUpload', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'enabled', 'isDefault', 'updatedAt'])
         && incoming().id == templateId
         && incoming().updatedAt == request.time
         && (hasPermission('cardProduction') || hasPermission('brandingManagement'));
@@ -745,7 +765,9 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
         && (hasPermission('cardProduction') || hasPermission('brandingManagement'));
-      allow delete: if isValidId(templateId) && isSuperAdmin();
+      allow delete: if isValidId(templateId)
+        && templateId != 'tpl_lifora_signature'
+        && (isSuperAdmin() || hasPermission('cardProduction') || hasPermission('brandingManagement'));
     }
 
     // Application Settings (Split operational vs system scope)
@@ -941,6 +963,58 @@ service cloud.firestore {
         && ((isSignedIn() && existing().ownerId == request.auth.uid) || hasPermission('patientManagement'));
 
       allow delete: if isValidId(fileId) && (
+        (isCustomerAuth() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement')
+      );
+    }
+
+    // Persistent Chunked Binary Storage for Medical Vault & Identity Documents
+    match /vault_blobs/{chunkId} {
+      allow get: if isValidId(chunkId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        hasPermission('patientManagement') ||
+        (
+          exists(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)) &&
+          get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.isActive == true &&
+          get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.patientId == existing().patientId &&
+          (
+            (existing().docKind == 'aadhaar'
+              && get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicAadhaarDoc != null
+              && get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicAadhaarDoc.fileId == existing().fileId
+            ) ||
+            (existing().docKind == 'pan'
+              && get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicPanDoc != null
+              && get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicPanDoc.fileId == existing().fileId
+            ) ||
+            (existing().docKind == 'vault'
+              && get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicVaultEnabled == true
+              && ('publicVaultFileIds' in get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data)
+              && existing().fileId in get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.publicVaultFileIds
+            )
+          )
+        )
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        hasPermission('patientManagement')
+      );
+
+      allow create: if isCustomerAuth() && isValidId(chunkId) && isValidVaultBlob(incoming())
+        && incoming().keys().hasAll(['id', 'fileId', 'ownerId', 'patientId', 'publicSlug', 'docKind', 'chunkIndex', 'chunkCount', 'mimeType', 'fileName', 'data', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'fileId', 'ownerId', 'patientId', 'publicSlug', 'docKind', 'chunkIndex', 'chunkCount', 'mimeType', 'fileName', 'data', 'createdAt'])
+        && incoming().id == chunkId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.publicSlug == incoming().publicSlug
+        && (
+          (incoming().ownerId == request.auth.uid && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid) ||
+          hasPermission('patientManagement')
+        );
+
+      allow update: if false;
+
+      allow delete: if isValidId(chunkId) && (
         (isCustomerAuth() && existing().ownerId == request.auth.uid) ||
         hasPermission('patientManagement')
       );

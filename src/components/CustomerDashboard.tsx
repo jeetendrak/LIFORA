@@ -142,6 +142,25 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
   });
 }
 
+function loadCashfreeCheckoutScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as unknown as { Cashfree?: unknown }).Cashfree) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src="https://sdk.cashfree.com/js/v3/cashfree.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 function isAllowedIdentityFile(file: File): boolean {
   const mime = (file.type || '').toLowerCase();
   if (mime.startsWith('image/') || mime === 'application/pdf') return true;
@@ -197,7 +216,7 @@ function createEmptyInsurancePolicy(): HealthInsurancePolicy {
 
 export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const { firebaseUser, userProfile, role, getIdToken, signOut } = useAuth();
-  const { branding, products, formPolicies, paymentConfig } = useSettings();
+  const { branding, products, templates, formPolicies, paymentConfig } = useSettings();
   const [tab, setTab] = useState<CustomerTab>('overview');
   const [patients, setPatients] = useState<PatientProfile[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
@@ -261,7 +280,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   // Order form state
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || 'prod_nfc_pvc');
-  const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'google_pay' | 'upi_id'>('razorpay');
+  const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'cashfree' | 'google_pay' | 'upi_id'>('razorpay');
   const [transactionRef, setTransactionRef] = useState('');
   const [upiIdInput, setUpiIdInput] = useState('');
   const [upiRequestError, setUpiRequestError] = useState<string | null>(null);
@@ -273,9 +292,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   } | null>(null);
 
   const enabledPaymentMethods = useMemo(() => {
-    const list: Array<{ id: 'razorpay' | 'google_pay' | 'upi_id'; label: string; sub: string }> = [];
+    const list: Array<{
+      id: 'razorpay' | 'cashfree' | 'google_pay' | 'upi_id';
+      label: string;
+      sub: string;
+    }> = [];
     if (paymentConfig.razorpayEnabled) {
       list.push({ id: 'razorpay', label: 'Razorpay', sub: 'Cards, UPI & NetBanking' });
+    }
+    if (paymentConfig.cashfreeEnabled) {
+      list.push({ id: 'cashfree', label: 'Cashfree', sub: 'UPI, Cards & NetBanking' });
     }
     if (paymentConfig.googlePayEnabled) {
       list.push({ id: 'google_pay', label: 'Google Pay', sub: 'Instant GPay UPI' });
@@ -284,7 +310,12 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       list.push({ id: 'upi_id', label: 'UPI ID', sub: 'Send collect request' });
     }
     return list;
-  }, [paymentConfig.razorpayEnabled, paymentConfig.googlePayEnabled, paymentConfig.upiIdEnabled]);
+  }, [
+    paymentConfig.razorpayEnabled,
+    paymentConfig.cashfreeEnabled,
+    paymentConfig.googlePayEnabled,
+    paymentConfig.upiIdEnabled,
+  ]);
 
   useEffect(() => {
     if (enabledPaymentMethods.length === 0) return;
@@ -681,7 +712,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         publicVaultFolderIds: formState.publicVaultFolderIds,
         publicVisible: formState.publicVisible,
         cardStatus: 'pending_payment',
-        templateId: 'tpl_clinical_emerald',
+        templateId: 'tpl_lifora_signature',
         approvalRequested: false,
         visibilitySettings: formState.visibilitySettings,
         adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
@@ -732,7 +763,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         await Promise.race([
           uploadBytes(storageRef, file, { contentType: mimeType }),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('Firebase Storage upload timed out')), 7000)
+            setTimeout(() => reject(new Error('Firebase Storage upload timed out')), 2500)
           ),
         ]);
         downloadUrl = await getDownloadURL(storageRef);
@@ -753,6 +784,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             fileName: safeName,
             mimeType,
             base64Data,
+            docKind: docType,
           }),
         });
         const data = (await resp.json().catch(() => ({}))) as {
@@ -765,6 +797,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         storagePath = data.storagePath;
         downloadUrl = '';
         storageBackend = 'server_vault';
+      }
+
+      const previousDoc = docType === 'aadhaar' ? targetPatient.aadhaarDoc : targetPatient.panDoc;
+      if (previousDoc?.fileId && previousDoc.storageBackend === 'server_vault') {
+        const token = await getIdToken().catch(() => null);
+        if (token) {
+          fetch(`/api/vault/file/${encodeURIComponent(previousDoc.fileId)}`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ownerId: targetPatient.ownerId, patientId: targetPatient.id }),
+          }).catch(() => null);
+        }
       }
 
       const docMeta: IdentityDocMeta = {
@@ -865,6 +912,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     try {
       if (docMeta.storageBackend === 'firebase_storage' && docMeta.storagePath) {
         await deleteObject(ref(storage, docMeta.storagePath)).catch(() => null);
+      } else if (docMeta.storageBackend === 'server_vault' && activePatient) {
+        const token = await getIdToken().catch(() => null);
+        if (token) {
+          await fetch(`/api/vault/file/${encodeURIComponent(docMeta.fileId)}`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ownerId: activePatient.ownerId, patientId: activePatient.id }),
+          }).catch(() => null);
+        }
       }
       setFormState((prev) => ({
         ...prev,
@@ -926,7 +985,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           publicVaultFolderIds: [],
           publicVisible: true,
           cardStatus: 'pending_payment',
-          templateId: 'tpl_clinical_emerald',
+          templateId: 'tpl_lifora_signature',
           approvalRequested: false,
           visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
           adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
@@ -1063,7 +1122,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             healthInsurances: cleanInsurances,
             emergencyContacts: cleanContacts,
             cardStatus: 'pending_payment',
-            templateId: 'tpl_clinical_emerald',
+            templateId: 'tpl_lifora_signature',
             approvalRequested: false,
             adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
           },
@@ -1281,6 +1340,157 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   };
 
+  const handleCashfreeCheckout = async () => {
+    if (!firebaseUser || !activePatient) return;
+    const product = products.find((p) => p.id === selectedProductId) || products[0];
+    if (!product) return;
+    if (!paymentConfig.cashfreeEnabled) {
+      setStatusMsg('Cashfree checkout is currently disabled by the administrator.');
+      return;
+    }
+    if (product.price <= 0) {
+      setBusy(true);
+      setStatusMsg(null);
+      try {
+        const orderId = makeId('ord');
+        await createOrderAndCard({
+          order: {
+            id: orderId,
+            userId: firebaseUser.uid,
+            customerEmail: firebaseUser.email || '',
+            customerName: userProfile?.displayName || firebaseUser.displayName || '',
+            patientId: activePatient.id,
+            productId: product.id,
+            productName: product.name,
+            amount: product.price,
+            currency: product.currency,
+            paymentMethod: 'cashfree',
+            transactionRef: `FREE-${Date.now()}`,
+            status: 'pending',
+          },
+          patient: activePatient,
+          origin: window.location.origin,
+        });
+        setStatusMsg('Complimentary order submitted for administrator activation.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
+      const orderId = makeId('ord');
+      const createResp = await fetch('/api/payments/cashfree/create-order', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          orderId,
+          amount: product.price,
+          currency: product.currency,
+          patientId: activePatient.id,
+          productName: product.name,
+          customerName: activePatient.fullName || userProfile?.displayName || firebaseUser.displayName || '',
+          customerEmail: firebaseUser.email || '',
+          customerPhone: activePatient.emergencyContacts?.[0]?.phone || '',
+          fallbackAppId: paymentConfig.cashfreeAppId,
+          fallbackEnvironment: paymentConfig.cashfreeEnvironment,
+        }),
+      });
+      const createData = (await createResp.json().catch(() => ({}))) as {
+        orderId?: string;
+        cfOrderId?: string;
+        paymentSessionId?: string;
+        environment?: 'sandbox' | 'production';
+        error?: string;
+      };
+      if (!createResp.ok || !createData.paymentSessionId || !createData.orderId) {
+        throw new Error(createData.error || 'Unable to initialize Cashfree checkout.');
+      }
+
+      const loaded = await loadCashfreeCheckoutScript();
+      const CashfreeFn = (window as unknown as {
+        Cashfree?: (opts: { mode: 'sandbox' | 'production' }) => {
+          checkout: (opts: {
+            paymentSessionId: string;
+            redirectTarget: '_modal' | '_self' | '_blank';
+          }) => Promise<{ error?: { message?: string }; paymentDetails?: unknown }>;
+        };
+      }).Cashfree;
+      if (!loaded || !CashfreeFn) {
+        throw new Error(
+          'Could not load Cashfree Checkout script. Please check your network or enter your Cashfree Reference manually.'
+        );
+      }
+
+      const cashfree = CashfreeFn({
+        mode: createData.environment === 'production' ? 'production' : 'sandbox',
+      });
+      const checkoutResult = await cashfree.checkout({
+        paymentSessionId: createData.paymentSessionId,
+        redirectTarget: '_modal',
+      });
+
+      if (checkoutResult?.error) {
+        throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed.');
+      }
+
+      const verifyResp = await fetch('/api/payments/cashfree/verify', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ orderId: createData.orderId }),
+      });
+      const verifyData = (await verifyResp.json().catch(() => ({}))) as {
+        verified?: boolean;
+        orderStatus?: string;
+        paymentId?: string;
+        error?: string;
+      };
+      if (!verifyResp.ok) {
+        throw new Error(verifyData.error || 'Cashfree verification lookup failed.');
+      }
+
+      const txRef = verifyData.paymentId || createData.orderId;
+      await createOrderAndCard({
+        order: {
+          id: orderId,
+          userId: firebaseUser.uid,
+          customerEmail: firebaseUser.email || '',
+          customerName: userProfile?.displayName || firebaseUser.displayName || '',
+          patientId: activePatient.id,
+          productId: product.id,
+          productName: product.name,
+          amount: product.price,
+          currency: product.currency,
+          paymentMethod: 'cashfree',
+          transactionRef: txRef,
+          status: 'pending',
+        },
+        patient: activePatient,
+        origin: window.location.origin,
+      });
+      setTransactionRef('');
+      setStatusMsg(
+        verifyData.verified
+          ? `Cashfree payment ${txRef} verified! Your order is queued for administrator confirmation.`
+          : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. An administrator will verify and activate your card.`
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Cashfree initialization failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser || !activePatient) return;
@@ -1315,7 +1525,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     try {
       const orderId = makeId('ord');
       const fallbackPrefix =
-        paymentMethod === 'razorpay' ? 'RZP' : paymentMethod === 'google_pay' ? 'GPAY' : 'UPI-REQ';
+        paymentMethod === 'razorpay'
+          ? 'RZP'
+          : paymentMethod === 'cashfree'
+            ? 'CF'
+            : paymentMethod === 'google_pay'
+              ? 'GPAY'
+              : 'UPI-REQ';
       await createOrderAndCard({
         order: {
           id: orderId,
@@ -2084,7 +2300,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     src={formState.photoUrl}
                     alt="Patient preview"
                     className={`w-20 h-20 object-contain bg-white p-0.5 border-2 border-[#354BFF]/30 shrink-0 shadow-xs ${
-                      !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                      (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
+                        'signature_emergency') !== 'clean_pearl'
                         ? 'rounded-full'
                         : 'rounded-xl'
                     }`}
@@ -2092,7 +2309,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 ) : (
                   <div
                     className={`w-20 h-20 bg-white border-2 border-dashed border-slate-300 flex items-center justify-center text-[11px] font-semibold text-slate-400 shrink-0 ${
-                      !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                      (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
+                        'signature_emergency') !== 'clean_pearl'
                         ? 'rounded-full'
                         : 'rounded-xl'
                     }`}
@@ -2157,7 +2375,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 isOpen={showProfilePhotoEditor}
                 initialPhotoUrl={rawUploadedPhotoUrl || formState.photoUrl}
                 frameShape={
-                  !activePatient?.templateId || activePatient?.templateId === 'tpl_lifora_signature'
+                  (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
+                    'signature_emergency') !== 'clean_pearl'
                     ? 'circle'
                     : 'rounded'
                 }
@@ -3650,11 +3869,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                       ) : (
                         <div
                           className={`grid grid-cols-1 gap-2 ${
-                            enabledPaymentMethods.length === 3
-                              ? 'sm:grid-cols-3'
-                              : enabledPaymentMethods.length === 2
-                                ? 'sm:grid-cols-2'
-                                : ''
+                            enabledPaymentMethods.length >= 4
+                              ? 'sm:grid-cols-2'
+                              : enabledPaymentMethods.length === 3
+                                ? 'sm:grid-cols-3'
+                                : enabledPaymentMethods.length === 2
+                                  ? 'sm:grid-cols-2'
+                                  : ''
                           }`}
                         >
                           {enabledPaymentMethods.map((m) => {
@@ -3791,13 +4012,50 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           </div>
                         )}
 
+                        {paymentMethod === 'cashfree' && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-semibold text-slate-900">Cashfree Secure Checkout</p>
+                              {paymentConfig.cashfreeAppId && (
+                                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                                  {paymentConfig.cashfreeEnvironment === 'production'
+                                    ? 'Live Gateway'
+                                    : 'Sandbox Gateway'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-600">
+                              Pay{' '}
+                              <span className="font-mono font-semibold">
+                                {selectedProduct?.currency || 'INR'} {selectedProduct?.price ?? 0}
+                              </span>{' '}
+                              via Cashfree (UPI, Cards, NetBanking, Wallets).
+                            </p>
+                            {paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={handleCashfreeCheckout}
+                                className="w-full py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-2"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                {busy
+                                  ? 'Opening Cashfree...'
+                                  : `Pay ${selectedProduct?.currency || 'INR'} ${selectedProduct?.price ?? 0} with Cashfree`}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
                         <div>
                           <label className="block text-xs font-medium text-slate-700 mb-1">
                             {paymentMethod === 'razorpay'
                               ? 'Razorpay Payment ID / Reference (Optional)'
-                              : paymentMethod === 'google_pay'
-                                ? 'Google Pay UPI Transaction ID / UTR (Optional)'
-                                : 'UPI Collect Reference / UTR (Optional)'}
+                              : paymentMethod === 'cashfree'
+                                ? 'Cashfree Payment / Order ID Reference (Optional)'
+                                : paymentMethod === 'google_pay'
+                                  ? 'Google Pay UPI Transaction ID / UTR (Optional)'
+                                  : 'UPI Collect Reference / UTR (Optional)'}
                           </label>
                           <input
                             type="text"
@@ -3806,9 +4064,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             placeholder={
                               paymentMethod === 'razorpay'
                                 ? 'pay_... or payment reference'
-                                : paymentMethod === 'google_pay'
-                                  ? 'GPay UPI Ref / 12-digit UTR'
-                                  : 'Auto-filled on Send Request or enter UTR'
+                                : paymentMethod === 'cashfree'
+                                  ? 'cf_... or Cashfree order reference'
+                                  : paymentMethod === 'google_pay'
+                                    ? 'GPay UPI Ref / 12-digit UTR'
+                                    : 'Auto-filled on Send Request or enter UTR'
                             }
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
@@ -3818,7 +4078,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           type="submit"
                           disabled={busy}
                           className={`w-full py-2.5 text-xs font-semibold rounded-lg ${
-                            paymentMethod === 'razorpay' && paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
+                            ((paymentMethod === 'razorpay' && paymentConfig.razorpayKeyId) ||
+                              (paymentMethod === 'cashfree' && paymentConfig.cashfreeAppId)) &&
+                            (selectedProduct?.price ?? 0) > 0
                               ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300'
                               : 'text-white bg-blue-700 hover:bg-blue-800'
                           }`}
@@ -3829,11 +4091,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               ? paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
                                 ? 'Or Submit Manual Razorpay Payment ID'
                                 : 'Submit Razorpay Order'
-                              : paymentMethod === 'google_pay'
-                                ? 'Submit Google Pay Order'
-                                : upiRequestSent
-                                  ? 'Confirm & Submit UPI Order'
-                                  : 'Send UPI Request & Submit Order'}
+                              : paymentMethod === 'cashfree'
+                                ? paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0
+                                  ? 'Or Submit Manual Cashfree Reference'
+                                  : 'Submit Cashfree Order'
+                                : paymentMethod === 'google_pay'
+                                  ? 'Submit Google Pay Order'
+                                  : upiRequestSent
+                                    ? 'Confirm & Submit UPI Order'
+                                    : 'Send UPI Request & Submit Order'}
                         </button>
                       </>
                     )}
@@ -3927,6 +4193,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             options: [
                               { value: 'all', label: 'All Methods' },
                               { value: 'razorpay', label: 'Razorpay' },
+                              { value: 'cashfree', label: 'Cashfree' },
                               { value: 'google_pay', label: 'Google Pay' },
                               { value: 'upi_id', label: 'UPI ID' },
                             ],

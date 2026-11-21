@@ -30,6 +30,7 @@ import {
   parseExpiryMs,
   type PublicIdentityDocSummary,
   type PublicProfileDoc,
+  type PublicVaultFileSummary,
   type SupportedLanguage,
 } from '../types/lifora';
 
@@ -69,12 +70,23 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
   const [busyIdentityDoc, setBusyIdentityDoc] = useState<'aadhaar' | 'pan' | null>(null);
   const [identityDocError, setIdentityDocError] = useState<string | null>(null);
 
+  const formatUnavailableDocError = (raw?: string) => {
+    const msg = String(raw || '').trim();
+    if (!msg || /not found in server vault|binary not found/i.test(msg)) {
+      return 'Document file is unavailable on the server. Please ask the profile owner to re-upload this document in their Medical Profile / Vault.';
+    }
+    return msg;
+  };
+
   const resolvePublicIdentityUrl = async (
     docMeta: PublicIdentityDocSummary,
     docType: 'aadhaar' | 'pan',
     disposition: 'inline' | 'attachment'
   ): Promise<string> => {
-    if (docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl) {
+    if (
+      docMeta.downloadUrl &&
+      (docMeta.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(docMeta.downloadUrl))
+    ) {
       return docMeta.downloadUrl;
     }
     if (!profile?.slug) {
@@ -92,7 +104,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     });
     const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
     if (!resp.ok || !data.url) {
-      throw new Error(data.error || 'Unable to open shared identity document');
+      throw new Error(formatUnavailableDocError(data.error));
     }
     return data.url;
   };
@@ -119,7 +131,9 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
       a.remove();
     } catch (err) {
       setIdentityDocError(
-        err instanceof Error ? err.message : 'Unable to access shared identity document.'
+        formatUnavailableDocError(
+          err instanceof Error ? err.message : 'Unable to access shared identity document.'
+        )
       );
     } finally {
       setBusyIdentityDoc(null);
@@ -127,41 +141,49 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
   };
 
   const handleOpenSharedVaultFile = async (
-    fileId: string,
-    fileName: string,
+    file: PublicVaultFileSummary,
     disposition: 'inline' | 'attachment'
   ) => {
     if (!profile?.slug) return;
-    setBusyFileId(fileId);
+    setBusyFileId(file.id);
     setVaultError(null);
     try {
-      const resp = await fetch('/api/public/vault/sign-read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: profile.slug, fileId, disposition }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
-      if (!resp.ok || !data.url) {
-        throw new Error(data.error || 'Unable to open shared document');
-      }
-      if (disposition === 'attachment') {
-        const a = document.createElement('a');
-        a.href = data.url;
-        a.download = fileName || 'medical-document';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+      let targetUrl = '';
+      if (
+        file.downloadUrl &&
+        (file.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(file.downloadUrl))
+      ) {
+        targetUrl = file.downloadUrl;
       } else {
-        const a = document.createElement('a');
-        a.href = data.url;
+        const resp = await fetch('/api/public/vault/sign-read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: profile.slug, fileId: file.id, disposition }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!resp.ok || !data.url) {
+          throw new Error(formatUnavailableDocError(data.error));
+        }
+        targetUrl = data.url;
+      }
+
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      if (disposition === 'attachment') {
+        a.download = file.fileName || 'medical-document';
+      } else {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
       }
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Unable to access shared document.');
+      setVaultError(
+        formatUnavailableDocError(
+          err instanceof Error ? err.message : 'Unable to access shared document.'
+        )
+      );
     } finally {
       setBusyFileId(null);
     }
@@ -282,21 +304,28 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     ) => {
       if (!docMeta || !docMeta.mimeType?.startsWith('image/')) return;
       try {
-        const url =
-          docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl
-            ? docMeta.downloadUrl
-            : await fetch('/api/public/vault/sign-read', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  slug: profile.slug,
-                  fileId: docMeta.fileId,
-                  docType,
-                  disposition: 'inline',
-                }),
-              })
-                .then((r) => r.json())
-                .then((d: { url?: string }) => d.url || '');
+        let url = '';
+        if (
+          docMeta.downloadUrl &&
+          (docMeta.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(docMeta.downloadUrl))
+        ) {
+          url = docMeta.downloadUrl;
+        } else {
+          const resp = await fetch('/api/public/vault/sign-read', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              slug: profile.slug,
+              fileId: docMeta.fileId,
+              docType,
+              disposition: 'inline',
+            }),
+          });
+          if (resp.ok) {
+            const d = (await resp.json().catch(() => ({}))) as { url?: string };
+            url = d.url || '';
+          }
+        }
         if (!cancelled && url) {
           setPublicIdentityUrls((prev) => ({ ...prev, [docType]: url }));
         }
@@ -314,7 +343,9 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     profile?.isActive,
     profile?.slug,
     profile?.publicAadhaarDoc?.fileId,
+    profile?.publicAadhaarDoc?.downloadUrl,
     profile?.publicPanDoc?.fileId,
+    profile?.publicPanDoc?.downloadUrl,
   ]);
 
   return (
@@ -726,9 +757,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                                     <button
                                       type="button"
                                       disabled={busyFileId === file.id}
-                                      onClick={() =>
-                                        handleOpenSharedVaultFile(file.id, file.fileName, 'inline')
-                                      }
+                                      onClick={() => handleOpenSharedVaultFile(file, 'inline')}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
                                     >
                                       <Eye className="w-3 h-3" />
@@ -737,9 +766,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
                                     <button
                                       type="button"
                                       disabled={busyFileId === file.id}
-                                      onClick={() =>
-                                        handleOpenSharedVaultFile(file.id, file.fileName, 'attachment')
-                                      }
+                                      onClick={() => handleOpenSharedVaultFile(file, 'attachment')}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
                                     >
                                       <Download className="w-3 h-3" />

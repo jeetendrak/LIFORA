@@ -205,6 +205,8 @@ export interface PublicVaultFileSummary {
   mimeType: string;
   category: MedicalFileCategory;
   recordDate?: string;
+  downloadUrl?: string;
+  storageBackend?: 'firebase_storage' | 'server_vault';
 }
 
 export interface PublicIdentityDocSummary {
@@ -386,6 +388,7 @@ export interface PublicProfileDoc {
   publicVaultEnabled?: boolean;
   publicVaultFolders?: PublicVaultFolderSummary[];
   publicVaultFiles?: PublicVaultFileSummary[];
+  publicVaultFileIds?: string[];
   expiresAt?: string;
   updatedAt?: unknown;
 }
@@ -417,6 +420,7 @@ export interface OrderRecord {
   currency: string;
   paymentMethod:
     | 'razorpay'
+    | 'cashfree'
     | 'google_pay'
     | 'upi_id'
     | 'online'
@@ -469,6 +473,9 @@ export interface CardTemplate {
   accentColor: string;
   secondaryColor: string;
   backgroundStyle?: string;
+  frontImageUrl?: string;
+  backImageUrl?: string;
+  isCustomUpload?: boolean;
   showCaduceus?: boolean;
   showHexPattern?: boolean;
   showPlusPattern?: boolean;
@@ -583,6 +590,10 @@ export interface PaymentMethodsConfig {
   razorpayEnabled: boolean;
   razorpayKeyId: string;
   razorpayKeySecretSet: boolean;
+  cashfreeEnabled: boolean;
+  cashfreeAppId: string;
+  cashfreeSecretSet: boolean;
+  cashfreeEnvironment: 'sandbox' | 'production';
   googlePayEnabled: boolean;
   googlePayUpiId: string;
   upiIdEnabled: boolean;
@@ -793,6 +804,10 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentMethodsConfig = {
   razorpayEnabled: true,
   razorpayKeyId: '',
   razorpayKeySecretSet: false,
+  cashfreeEnabled: false,
+  cashfreeAppId: '',
+  cashfreeSecretSet: false,
+  cashfreeEnvironment: 'sandbox',
   googlePayEnabled: true,
   googlePayUpiId: '',
   upiIdEnabled: true,
@@ -863,6 +878,8 @@ export function formatPaymentMethodLabel(method?: string): string {
   switch (method) {
     case 'razorpay':
       return 'Razorpay';
+    case 'cashfree':
+      return 'Cashfree';
     case 'google_pay':
       return 'Google Pay';
     case 'upi_id':
@@ -981,19 +998,19 @@ export function getTrialRemainingLabel(
   return `${days} day(s) left in 3-day trial`;
 }
 
+export const DEFAULT_CARD_TEMPLATE_ID = 'tpl_lifora_signature';
+
+export const LEGACY_BUILT_IN_TEMPLATE_IDS = new Set([
+  'tpl_clinical_emerald',
+  'tpl_lifora_navy',
+  'tpl_vivid_cyan',
+  'tpl_emergency_crimson',
+  'tpl_navy_minimal',
+  'tpl_crimson_response',
+  'tpl_obsidian_elite',
+]);
+
 export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
-  {
-    id: 'tpl_clinical_emerald',
-    name: 'Classic Brand Card (Indigo & Electric Blue)',
-    accentColor: '#354BFF',
-    secondaryColor: '#11126B',
-    backgroundStyle: 'clean_pearl',
-    showCaduceus: true,
-    showHexPattern: true,
-    showPlusPattern: true,
-    enabled: true,
-    isDefault: true,
-  },
   {
     id: 'tpl_lifora_signature',
     name: 'Signature Emergency Card (Circle Photo & Emergency Bar)',
@@ -1004,43 +1021,7 @@ export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
     showHexPattern: true,
     showPlusPattern: true,
     enabled: true,
-    isDefault: false,
-  },
-  {
-    id: 'tpl_lifora_navy',
-    name: 'Royal Indigo & Neon Violet',
-    accentColor: '#8B3FF2',
-    secondaryColor: '#2826A2',
-    backgroundStyle: 'clinical_white',
-    showCaduceus: true,
-    showHexPattern: false,
-    showPlusPattern: true,
-    enabled: true,
-    isDefault: false,
-  },
-  {
-    id: 'tpl_vivid_cyan',
-    name: 'Vivid Blue & Cyan Glow',
-    accentColor: '#56DFFF',
-    secondaryColor: '#3E56DF',
-    backgroundStyle: 'clean_pearl',
-    showCaduceus: true,
-    showHexPattern: true,
-    showPlusPattern: true,
-    enabled: true,
-    isDefault: false,
-  },
-  {
-    id: 'tpl_emergency_crimson',
-    name: 'Emergency Alert & Deep Indigo',
-    accentColor: '#DC2626',
-    secondaryColor: '#11126B',
-    backgroundStyle: 'clean_pearl',
-    showCaduceus: true,
-    showHexPattern: true,
-    showPlusPattern: false,
-    enabled: true,
-    isDefault: false,
+    isDefault: true,
   },
 ];
 

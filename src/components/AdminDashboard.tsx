@@ -41,6 +41,7 @@ import {
   adminReplaceLostCard,
   adminReviewOrder,
   adminUpdateCardProduction,
+  deleteCardTemplate,
   deletePatientProfilePermanently,
   deleteUserByRetentionPolicy,
   getLatestTicketMessage,
@@ -92,6 +93,56 @@ import { CardArtworkStudio } from './CardArtworkStudio';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
 import { SearchFilterBar } from './SearchFilterBar';
 import { SupportTicketThread } from './SupportTicketThread';
+
+async function compressTemplateArtwork(file: File): Promise<string> {
+  const mime = (file.type || '').toLowerCase();
+  const isImage =
+    mime.startsWith('image/') || /\.(png|jpe?g|webp|svg)$/i.test(file.name || '');
+  if (!isImage) {
+    throw new Error('Please upload a PNG, JPG, WebP, or SVG template artwork file.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Template artwork file must be under 10 MB.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected artwork file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode image artwork.'));
+    el.src = rawDataUrl;
+  });
+
+  const attempts = [
+    { w: 1011, h: 638, q: 0.86 },
+    { w: 1011, h: 638, q: 0.72 },
+    { w: 856, h: 540, q: 0.72 },
+    { w: 720, h: 454, q: 0.65 },
+  ];
+
+  for (const { w, h, q } of attempts) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable.');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const webp = canvas.toDataURL('image/webp', q);
+    if (webp.length <= 350000) return webp;
+    const jpeg = canvas.toDataURL('image/jpeg', q);
+    if (jpeg.length <= 350000) return jpeg;
+  }
+
+  throw new Error('Template artwork is still too large after compression. Please use a simpler image.');
+}
 
 export interface ExtraTabItem {
   id: string;
@@ -227,6 +278,8 @@ export function AdminDashboard({
   const [paymentDraft, setPaymentDraft] = useState<PaymentMethodsConfig>(paymentConfig);
   const [razorpaySecretInput, setRazorpaySecretInput] = useState('');
   const [razorpaySecretMasked, setRazorpaySecretMasked] = useState('');
+  const [cashfreeSecretInput, setCashfreeSecretInput] = useState('');
+  const [cashfreeSecretMasked, setCashfreeSecretMasked] = useState('');
   const [savingPaymentConfig, setSavingPaymentConfig] = useState(false);
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
   const [translationDraft, setTranslationDraft] = useState(translations);
@@ -238,9 +291,15 @@ export function AdminDashboard({
   const [prodFulfillment, setProdFulfillment] = useState<'self_print' | 'dispatched'>('dispatched');
 
   // Template editor
-  const [tplName, setTplName] = useState('LIFORA Brand Theme');
+  const [tplName, setTplName] = useState('Custom Brand Card Template');
   const [tplAccent, setTplAccent] = useState('#354BFF');
   const [tplSecondary, setTplSecondary] = useState('#11126B');
+  const [tplFrontImageUrl, setTplFrontImageUrl] = useState('');
+  const [tplBackImageUrl, setTplBackImageUrl] = useState('');
+  const [tplUploadBusy, setTplUploadBusy] = useState(false);
+  const [tplUploadError, setTplUploadError] = useState<string | null>(null);
+  const tplFrontInputRef = useRef<HTMLInputElement | null>(null);
+  const tplBackInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
   useEffect(() => { setFooterDraft(cardFooter); }, [cardFooter]);
@@ -257,19 +316,42 @@ export function AdminDashboard({
       try {
         const token = await getIdToken();
         if (!token) return;
-        const resp = await fetch('/api/admin/payments/razorpay-status', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!resp.ok || !active) return;
-        const data = (await resp.json()) as { keySecretSet?: boolean; keySecretMasked?: string };
-        if (active) {
-          setRazorpaySecretMasked(data.keySecretMasked || '');
-          if (typeof data.keySecretSet === 'boolean') {
-            setPaymentDraft((prev) => ({
-              ...prev,
-              razorpayKeySecretSet: Boolean(data.keySecretSet),
-            }));
+        const [rzpResp, cfResp] = await Promise.all([
+          fetch('/api/admin/payments/razorpay-status', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/admin/payments/cashfree-status', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
+        if (!active) return;
+
+        let nextRzpSet: boolean | undefined;
+        let nextCfSet: boolean | undefined;
+
+        if (rzpResp.ok) {
+          const data = (await rzpResp.json()) as { keySecretSet?: boolean; keySecretMasked?: string };
+          if (active) {
+            setRazorpaySecretMasked(data.keySecretMasked || '');
+            if (typeof data.keySecretSet === 'boolean') nextRzpSet = Boolean(data.keySecretSet);
           }
+        }
+        if (cfResp.ok) {
+          const cfData = (await cfResp.json()) as {
+            secretKeySet?: boolean;
+            secretKeyMasked?: string;
+          };
+          if (active) {
+            setCashfreeSecretMasked(cfData.secretKeyMasked || '');
+            if (typeof cfData.secretKeySet === 'boolean') nextCfSet = Boolean(cfData.secretKeySet);
+          }
+        }
+        if (active && (typeof nextRzpSet === 'boolean' || typeof nextCfSet === 'boolean')) {
+          setPaymentDraft((prev) => ({
+            ...prev,
+            ...(typeof nextRzpSet === 'boolean' ? { razorpayKeySecretSet: nextRzpSet } : {}),
+            ...(typeof nextCfSet === 'boolean' ? { cashfreeSecretSet: nextCfSet } : {}),
+          }));
         }
       } catch {
         // Ignore if server offline
@@ -622,43 +704,46 @@ export function AdminDashboard({
   ) => {
     const docMeta = docType === 'aadhaar' ? pat.aadhaarDoc : pat.panDoc;
     if (!docMeta) return;
+    let targetUrl = '';
     if (docMeta.storageBackend === 'firebase_storage' && docMeta.downloadUrl) {
-      window.open(docMeta.downloadUrl, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    const token = await getIdToken();
-    if (!token) {
-      notify('Session expired. Please sign in again.');
-      return;
-    }
-    const resp = await fetch('/api/vault/sign-read', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fileId: docMeta.fileId,
-        patientId: pat.id,
-        docType,
-        disposition,
-      }),
-    });
-    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
-    if (!resp.ok || !data.url) {
-      notify(data.error || `Unable to open ${docType.toUpperCase()} document.`);
-      return;
-    }
-    if (disposition === 'attachment') {
-      const a = document.createElement('a');
-      a.href = data.url;
-      a.download = docMeta.fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      targetUrl = docMeta.downloadUrl;
     } else {
-      window.open(data.url, '_blank', 'noopener,noreferrer');
+      const token = await getIdToken();
+      if (!token) {
+        notify('Session expired. Please sign in again.');
+        return;
+      }
+      const resp = await fetch('/api/vault/sign-read', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fileId: docMeta.fileId,
+          patientId: pat.id,
+          docType,
+          disposition,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!resp.ok || !data.url) {
+        notify(data.error || `Unable to open ${docType.toUpperCase()} document.`);
+        return;
+      }
+      targetUrl = data.url;
     }
+    const a = document.createElement('a');
+    a.href = targetUrl;
+    if (disposition === 'attachment') {
+      a.download = docMeta.fileName;
+    } else {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const handleCreateCustomerInvite = async (e: React.FormEvent) => {
@@ -747,7 +832,7 @@ export function AdminDashboard({
         address: '',
         publicVisible: true,
         cardStatus: 'pending_production',
-        templateId: 'tpl_clinical_emerald',
+        templateId: 'tpl_lifora_signature',
         visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
         adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
       },
@@ -1870,40 +1955,70 @@ export function AdminDashboard({
                     setSavingPaymentConfig(true);
                     try {
                       let nextSecretSet = paymentDraft.razorpayKeySecretSet;
-                      if (paymentDraft.razorpayEnabled || razorpaySecretInput.trim()) {
-                        const token = await getIdToken();
-                        if (token) {
-                          const resp = await fetch('/api/admin/payments/razorpay-secret', {
-                            method: 'POST',
-                            headers: {
-                              Authorization: `Bearer ${token}`,
-                              'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify({
-                              keyId: paymentDraft.razorpayKeyId.trim(),
-                              keySecret: razorpaySecretInput.trim() || undefined,
-                            }),
-                          });
-                          if (resp.ok) {
-                            const data = (await resp.json()) as {
-                              keySecretSet?: boolean;
-                              keySecretMasked?: string;
-                            };
-                            nextSecretSet = Boolean(data.keySecretSet);
-                            if (data.keySecretMasked) setRazorpaySecretMasked(data.keySecretMasked);
-                          }
+                      let nextCashfreeSecretSet = paymentDraft.cashfreeSecretSet;
+                      const token = await getIdToken();
+                      if (token && (paymentDraft.razorpayEnabled || razorpaySecretInput.trim())) {
+                        const resp = await fetch('/api/admin/payments/razorpay-secret', {
+                          method: 'POST',
+                          headers: {
+                            Authorization: `Bearer ${token}`,
+                            'Content-Type': 'application/json',
+                          },
+                          body: JSON.stringify({
+                            keyId: paymentDraft.razorpayKeyId.trim(),
+                            keySecret: razorpaySecretInput.trim() || undefined,
+                          }),
+                        });
+                        if (resp.ok) {
+                          const data = (await resp.json()) as {
+                            keySecretSet?: boolean;
+                            keySecretMasked?: string;
+                          };
+                          nextSecretSet = Boolean(data.keySecretSet);
+                          if (data.keySecretMasked) setRazorpaySecretMasked(data.keySecretMasked);
+                        }
+                      }
+                      if (
+                        token &&
+                        (paymentDraft.cashfreeEnabled ||
+                          paymentDraft.cashfreeAppId.trim() ||
+                          cashfreeSecretInput.trim())
+                      ) {
+                        const cfResp = await fetch('/api/admin/payments/cashfree-secret', {
+                          method: 'POST',
+                          headers: {
+                            Authorization: `Bearer ${token}`,
+                            'Content-Type': 'application/json',
+                          },
+                          body: JSON.stringify({
+                            appId: paymentDraft.cashfreeAppId.trim(),
+                            secretKey: cashfreeSecretInput.trim() || undefined,
+                            environment: paymentDraft.cashfreeEnvironment || 'sandbox',
+                          }),
+                        });
+                        if (cfResp.ok) {
+                          const cfData = (await cfResp.json()) as {
+                            secretKeySet?: boolean;
+                            secretKeyMasked?: string;
+                          };
+                          nextCashfreeSecretSet = Boolean(cfData.secretKeySet);
+                          if (cfData.secretKeyMasked) setCashfreeSecretMasked(cfData.secretKeyMasked);
                         }
                       }
                       const cleanPayload: PaymentMethodsConfig = {
                         ...paymentDraft,
                         razorpayKeyId: paymentDraft.razorpayKeyId.trim(),
                         razorpayKeySecretSet: nextSecretSet,
+                        cashfreeAppId: paymentDraft.cashfreeAppId.trim(),
+                        cashfreeSecretSet: nextCashfreeSecretSet,
+                        cashfreeEnvironment: paymentDraft.cashfreeEnvironment || 'sandbox',
                         googlePayUpiId: paymentDraft.googlePayUpiId.trim(),
                         merchantUpiName: paymentDraft.merchantUpiName.trim() || 'LIFORA Health',
                       };
                       await saveOperationalSetting('payment_config', cleanPayload, role);
                       setPaymentDraft(cleanPayload);
                       setRazorpaySecretInput('');
+                      setCashfreeSecretInput('');
                       notify('Payment methods & gateway configuration saved.');
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Failed to save payment configuration.');
@@ -1920,7 +2035,7 @@ export function AdminDashboard({
                         Configure Customer Payment Methods
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Enable or disable payment methods shown on the customer checkout page and configure Razorpay credentials.
+                        Enable or disable payment methods shown on the customer checkout page and configure Razorpay &amp; Cashfree credentials.
                       </p>
                     </div>
                     <button
@@ -1932,7 +2047,7 @@ export function AdminDashboard({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
                     {/* Razorpay */}
                     <div
                       className={`border rounded-xl p-4 space-y-3 ${
@@ -1988,6 +2103,88 @@ export function AdminDashboard({
                                 paymentDraft.razorpayKeySecretSet
                                   ? 'Leave blank to keep existing secret'
                                   : 'Enter Razorpay Key Secret'
+                              }
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Cashfree */}
+                    <div
+                      className={`border rounded-xl p-4 space-y-3 ${
+                        paymentDraft.cashfreeEnabled ? 'border-teal-400 bg-teal-50/30' : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between gap-2 font-bold text-slate-900 cursor-pointer">
+                        <span>Cashfree Gateway</span>
+                        <input
+                          type="checkbox"
+                          checked={paymentDraft.cashfreeEnabled}
+                          onChange={(e) =>
+                            setPaymentDraft((prev) => ({ ...prev, cashfreeEnabled: e.target.checked }))
+                          }
+                          className="h-4 w-4 accent-[#354BFF]"
+                        />
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Accept UPI, Cards, Wallets, and NetBanking via Cashfree Payment Gateway.
+                      </p>
+                      {paymentDraft.cashfreeEnabled && (
+                        <div className="space-y-2.5 pt-2 border-t border-teal-100">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Environment
+                            </label>
+                            <select
+                              value={paymentDraft.cashfreeEnvironment || 'sandbox'}
+                              onChange={(e) =>
+                                setPaymentDraft((prev) => ({
+                                  ...prev,
+                                  cashfreeEnvironment:
+                                    e.target.value === 'production' ? 'production' : 'sandbox',
+                                }))
+                              }
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                            >
+                              <option value="sandbox">Sandbox (Test)</option>
+                              <option value="production">Production (Live)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Cashfree App ID *
+                            </label>
+                            <input
+                              type="text"
+                              value={paymentDraft.cashfreeAppId}
+                              onChange={(e) =>
+                                setPaymentDraft((prev) => ({ ...prev, cashfreeAppId: e.target.value }))
+                              }
+                              placeholder="TEST... or CF..."
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <label className="text-[11px] font-semibold text-slate-700">
+                                Cashfree Secret Key
+                              </label>
+                              {paymentDraft.cashfreeSecretSet && (
+                                <span className="text-[10px] font-semibold text-emerald-700">
+                                  Active ({cashfreeSecretMasked || 'Saved'})
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="password"
+                              value={cashfreeSecretInput}
+                              onChange={(e) => setCashfreeSecretInput(e.target.value)}
+                              placeholder={
+                                paymentDraft.cashfreeSecretSet
+                                  ? 'Leave blank to keep existing secret'
+                                  : 'Enter Cashfree Secret Key'
                               }
                               className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
                             />
@@ -2114,6 +2311,7 @@ export function AdminDashboard({
                     options: [
                       { value: 'all', label: 'All Methods' },
                       { value: 'razorpay', label: 'Razorpay' },
+                      { value: 'cashfree', label: 'Cashfree' },
                       { value: 'google_pay', label: 'Google Pay' },
                       { value: 'upi_id', label: 'UPI ID' },
                     ],
@@ -2509,98 +2707,287 @@ export function AdminDashboard({
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
+                    const cleanName = tplName.trim();
+                    if (!cleanName) {
+                      setTplUploadError('Please enter a template name.');
+                      return;
+                    }
+                    setTplUploadError(null);
                     const id = makeId('tpl');
                     await saveCardTemplate(
                       {
                         id,
-                        name: tplName,
+                        name: cleanName,
                         accentColor: tplAccent,
                         secondaryColor: tplSecondary,
-                        backgroundStyle: 'clean_pearl',
+                        backgroundStyle: 'signature_emergency',
                         showCaduceus: true,
                         showHexPattern: true,
                         showPlusPattern: true,
+                        frontImageUrl: tplFrontImageUrl || undefined,
+                        backImageUrl: tplBackImageUrl || undefined,
+                        isCustomUpload: Boolean(tplFrontImageUrl || tplBackImageUrl),
                         enabled: true,
                         isDefault: false,
                       },
                       role
                     );
-                    notify(`Saved card template "${tplName}"`);
+                    setTplName('Custom Brand Card Template');
+                    setTplFrontImageUrl('');
+                    setTplBackImageUrl('');
+                    notify(`Uploaded & published card template "${cleanName}"`);
                   }}
                   className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
                 >
-                  <h3 className="text-sm font-bold text-slate-900">Card Design Templates ({templates.length})</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <input
-                      type="text"
-                      value={tplName}
-                      onChange={(e) => setTplName(e.target.value)}
-                      placeholder="Template Name"
-                      className="border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                    />
-                    <input
-                      type="color"
-                      value={tplAccent}
-                      onChange={(e) => setTplAccent(e.target.value)}
-                      aria-label="Accent Color"
-                      className="h-9 w-full rounded border border-slate-300"
-                    />
-                    <input
-                      type="color"
-                      value={tplSecondary}
-                      onChange={(e) => setTplSecondary(e.target.value)}
-                      aria-label="Secondary Color"
-                      className="h-9 w-full rounded border border-slate-300"
-                    />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Card Design Templates &amp; Custom Template Upload ({templates.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Upload Front and optional Back CR80 card template artwork (PNG/JPG/WebP/SVG, recommended 1011×638 px) or customize theme colors.
+                    </p>
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Template Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={tplName}
+                        onChange={(e) => setTplName(e.target.value)}
+                        placeholder="Template Name"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Accent Color
+                      </label>
+                      <input
+                        type="color"
+                        value={tplAccent}
+                        onChange={(e) => setTplAccent(e.target.value)}
+                        aria-label="Accent Color"
+                        className="h-9 w-full rounded border border-slate-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Secondary Color
+                      </label>
+                      <input
+                        type="color"
+                        value={tplSecondary}
+                        onChange={(e) => setTplSecondary(e.target.value)}
+                        aria-label="Secondary Color"
+                        className="h-9 w-full rounded border border-slate-300"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {/* Front Template Artwork Upload */}
+                    <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">Front Card Artwork (Optional)</span>
+                        {tplFrontImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setTplFrontImageUrl('')}
+                            className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:text-red-700 font-semibold"
+                          >
+                            <X className="w-3 h-3" /> Clear
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={tplFrontInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setTplUploadBusy(true);
+                          setTplUploadError(null);
+                          try {
+                            const compressed = await compressTemplateArtwork(file);
+                            setTplFrontImageUrl(compressed);
+                          } catch (err) {
+                            setTplUploadError(
+                              err instanceof Error ? err.message : 'Failed to process front template artwork.'
+                            );
+                          } finally {
+                            setTplUploadBusy(false);
+                          }
+                        }}
+                      />
+                      {tplFrontImageUrl ? (
+                        <img
+                          src={tplFrontImageUrl}
+                          alt="Front template preview"
+                          className="w-full h-24 object-cover rounded-lg border border-slate-200 bg-white"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={tplUploadBusy}
+                          onClick={() => tplFrontInputRef.current?.click()}
+                          className="w-full py-4 border border-dashed border-slate-300 rounded-lg bg-white hover:bg-slate-50 flex flex-col items-center justify-center gap-1 text-slate-600"
+                        >
+                          <Upload className="w-4 h-4 text-[#354BFF]" />
+                          <span className="text-[11px] font-medium">Upload Front Template Image</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Back Template Artwork Upload */}
+                    <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">Back Card Artwork (Optional)</span>
+                        {tplBackImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setTplBackImageUrl('')}
+                            className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:text-red-700 font-semibold"
+                          >
+                            <X className="w-3 h-3" /> Clear
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={tplBackInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setTplUploadBusy(true);
+                          setTplUploadError(null);
+                          try {
+                            const compressed = await compressTemplateArtwork(file);
+                            setTplBackImageUrl(compressed);
+                          } catch (err) {
+                            setTplUploadError(
+                              err instanceof Error ? err.message : 'Failed to process back template artwork.'
+                            );
+                          } finally {
+                            setTplUploadBusy(false);
+                          }
+                        }}
+                      />
+                      {tplBackImageUrl ? (
+                        <img
+                          src={tplBackImageUrl}
+                          alt="Back template preview"
+                          className="w-full h-24 object-cover rounded-lg border border-slate-200 bg-white"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={tplUploadBusy}
+                          onClick={() => tplBackInputRef.current?.click()}
+                          className="w-full py-4 border border-dashed border-slate-300 rounded-lg bg-white hover:bg-slate-50 flex flex-col items-center justify-center gap-1 text-slate-600"
+                        >
+                          <Upload className="w-4 h-4 text-[#354BFF]" />
+                          <span className="text-[11px] font-medium">Upload Back Template Image</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {tplUploadError && (
+                    <p className="text-xs font-medium text-red-600">{tplUploadError}</p>
+                  )}
+
                   <button
                     type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                    disabled={tplUploadBusy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg"
                   >
-                    Create Approved Template
+                    <Upload className="w-3.5 h-3.5" />
+                    {tplUploadBusy ? 'Processing Artwork...' : 'Upload & Publish Template'}
                   </button>
 
-                  {/* Enable / Disable Available Card Templates */}
+                  {/* Enable / Disable & Manage Available Card Templates */}
                   <div className="pt-3 border-t border-slate-100 space-y-2">
                     <p className="text-xs font-semibold text-slate-800">
-                      Enable / Disable Templates for Customers
+                      Available Card Templates ({templates.length})
                     </p>
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                       {templates.map((t) => {
                         const isEnabled = t.enabled !== false;
+                        const isSignatureCore = t.id === 'tpl_lifora_signature';
                         return (
                           <div
                             key={t.id}
-                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                            className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
                               isEnabled
                                 ? 'bg-white border-slate-200'
                                 : 'bg-slate-50 border-slate-200 opacity-75'
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-3 h-3 rounded-full shrink-0 border border-slate-300"
-                                style={{ backgroundColor: t.accentColor }}
-                              />
-                              <span className="font-medium text-slate-900 truncate">{t.name}</span>
+                              {t.frontImageUrl ? (
+                                <img
+                                  src={t.frontImageUrl}
+                                  alt={t.name}
+                                  className="w-10 h-6 object-cover rounded border border-slate-200 shrink-0"
+                                />
+                              ) : (
+                                <span
+                                  className="w-3 h-3 rounded-full shrink-0 border border-slate-300"
+                                  style={{ backgroundColor: t.accentColor }}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <span className="font-medium text-slate-900 truncate block">{t.name}</span>
+                                <span className="text-[10px] text-slate-500">
+                                  {isSignatureCore
+                                    ? 'Primary LIFORA Default Template'
+                                    : t.isCustomUpload || t.frontImageUrl || t.backImageUrl
+                                      ? 'Custom Uploaded Template'
+                                      : 'Custom Theme Template'}
+                                </span>
+                              </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                saveCardTemplate({ ...t, enabled: !isEnabled }, role).then(() =>
-                                  notify(
-                                    `${!isEnabled ? 'Enabled' : 'Disabled'} template "${t.name}" for customers.`
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  saveCardTemplate({ ...t, enabled: !isEnabled }, role).then(() =>
+                                    notify(
+                                      `${!isEnabled ? 'Enabled' : 'Disabled'} template "${t.name}" for customers.`
+                                    )
                                   )
-                                )
-                              }
-                              className={`px-2.5 py-1 rounded text-[11px] font-semibold shrink-0 ${
-                                isEnabled
-                                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                                  : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                              }`}
-                            >
-                              {isEnabled ? 'Enabled (Click to Disable)' : 'Disabled (Click to Enable)'}
-                            </button>
+                                }
+                                className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                                  isEnabled
+                                    ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                }`}
+                              >
+                                {isEnabled ? 'Enabled (Click to Disable)' : 'Disabled (Click to Enable)'}
+                              </button>
+                              {!isSignatureCore && (
+                                <button
+                                  type="button"
+                                  title="Delete uploaded template"
+                                  onClick={async () => {
+                                    await deleteCardTemplate(t.id, role);
+                                    notify(`Removed template "${t.name}".`);
+                                  }}
+                                  className="p-1.5 rounded text-red-600 hover:bg-red-50 border border-red-200"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}

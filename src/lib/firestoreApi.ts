@@ -165,13 +165,14 @@ export function maskPanNumber(raw?: string): string {
 async function loadPublicVaultProjection(patient: PatientProfile): Promise<{
   publicVaultFolders: PublicVaultFolderSummary[];
   publicVaultFiles: PublicVaultFileSummary[];
+  publicVaultFileIds: string[];
 }> {
   if (!patient.publicVaultEnabled) {
-    return { publicVaultFolders: [], publicVaultFiles: [] };
+    return { publicVaultFolders: [], publicVaultFiles: [], publicVaultFileIds: [] };
   }
   const selectedIds = new Set((patient.publicVaultFolderIds || []).filter(Boolean));
   if (selectedIds.size === 0) {
-    return { publicVaultFolders: [], publicVaultFiles: [] };
+    return { publicVaultFolders: [], publicVaultFiles: [], publicVaultFileIds: [] };
   }
 
   const isOwner = auth.currentUser?.uid === patient.ownerId;
@@ -220,16 +221,20 @@ async function loadPublicVaultProjection(patient: PatientProfile): Promise<{
           mimeType: file.mimeType,
           category: file.category,
           recordDate: file.recordDate || '',
+          downloadUrl: file.downloadUrl || '',
+          storageBackend: file.storageBackend || 'server_vault',
         });
       }
     }
 
+    const boundedFiles = publicVaultFiles.slice(0, 120);
     return {
       publicVaultFolders: publicVaultFolders.slice(0, 40),
-      publicVaultFiles: publicVaultFiles.slice(0, 120),
+      publicVaultFiles: boundedFiles,
+      publicVaultFileIds: boundedFiles.map((f) => f.id),
     };
   } catch {
-    return { publicVaultFolders: [], publicVaultFiles: [] };
+    return { publicVaultFolders: [], publicVaultFiles: [], publicVaultFileIds: [] };
   }
 }
 
@@ -285,7 +290,7 @@ export async function syncPublicProfileProjection(
 
   const vaultProjection = isActive
     ? await loadPublicVaultProjection(patient)
-    : { publicVaultFolders: [], publicVaultFiles: [] };
+    : { publicVaultFolders: [], publicVaultFiles: [], publicVaultFileIds: [] };
 
   const projection: PublicProfileDoc = isActive
     ? {
@@ -378,6 +383,7 @@ export async function syncPublicProfileProjection(
         publicVaultEnabled: Boolean(patient.publicVaultEnabled && vaultProjection.publicVaultFolders.length > 0),
         publicVaultFolders: vaultProjection.publicVaultFolders,
         publicVaultFiles: vaultProjection.publicVaultFiles,
+        publicVaultFileIds: vaultProjection.publicVaultFileIds,
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       }
@@ -413,6 +419,7 @@ export async function syncPublicProfileProjection(
         publicVaultEnabled: false,
         publicVaultFolders: [],
         publicVaultFiles: [],
+        publicVaultFileIds: [],
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       };
@@ -504,7 +511,7 @@ export async function updateCustomerPatientFields(
     publicVaultFolderIds: (updates.publicVaultFolderIds ?? patient.publicVaultFolderIds ?? []).slice(0, 40),
     publicVisible: updates.publicVisible ?? patient.publicVisible,
     visibilitySettings: updates.visibilitySettings ?? patient.visibilitySettings ?? DEFAULT_VISIBILITY_SETTINGS,
-    templateId: updates.templateId ?? patient.templateId ?? 'tpl_clinical_emerald',
+    templateId: updates.templateId ?? patient.templateId ?? 'tpl_lifora_signature',
     approvalRequested: updates.approvalRequested ?? Boolean(patient.approvalRequested),
     approvalRequestedAt: updates.approvalRequestedAt ?? patient.approvalRequestedAt ?? '',
     userCardApproved: updates.userCardApproved ?? Boolean(patient.userCardApproved),
@@ -553,7 +560,7 @@ export async function createOrderAndCard(params: {
       publicSlug: patient.publicSlug,
       publicUrl: `${origin}/p/${patient.publicSlug}`,
       nfcUrl: `${origin}/nfc/${patient.cardSerial}`,
-      templateId: patient.templateId || 'tpl_clinical_emerald',
+      templateId: patient.templateId || 'tpl_lifora_signature',
       productionStatus: 'pending',
       trackingNumber: '',
       replacementReason: '',
@@ -696,7 +703,7 @@ export async function adminApprovePatientCardDirectly(params: {
       userCardApproved: true,
       userCardApprovedAt: patient.userCardApprovedAt || nowIso,
       userCardApprovedTemplateId:
-        patient.userCardApprovedTemplateId || patient.templateId || 'tpl_clinical_emerald',
+        patient.userCardApprovedTemplateId || patient.templateId || 'tpl_lifora_signature',
       planType: nextPlanType,
       updatedAt: serverTimestamp(),
     });
@@ -805,7 +812,7 @@ export async function adminReplaceLostCard(params: {
       publicSlug: newSlug,
       publicUrl: `${origin}/p/${newSlug}`,
       nfcUrl: `${origin}/nfc/${newSerial}`,
-      templateId: patient.templateId || 'tpl_clinical_emerald',
+      templateId: patient.templateId || 'tpl_lifora_signature',
       productionStatus: 'pending',
       trackingNumber: '',
       replacementReason: reason,
@@ -929,6 +936,24 @@ export async function saveCardTemplate(template: CardTemplate, actorRole: UserRo
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `card_templates/${template.id}`);
+  }
+}
+
+export async function deleteCardTemplate(templateId: string, actorRole: UserRole): Promise<void> {
+  if (templateId === 'tpl_lifora_signature') {
+    throw new Error('The core Signature Emergency Card template cannot be deleted.');
+  }
+  try {
+    await deleteDoc(doc(db, 'card_templates', templateId));
+    await writeAuditLog({
+      actorRole,
+      action: 'CARD_TEMPLATE_DELETED',
+      category: 'cardProduction',
+      resourceId: templateId,
+      updatedValue: 'deleted',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `card_templates/${templateId}`);
   }
 }
 

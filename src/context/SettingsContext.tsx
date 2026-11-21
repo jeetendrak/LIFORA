@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { collection, doc, getDocs, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import {
   DEFAULT_BRANDING,
   DEFAULT_CARD_FOOTER,
+  DEFAULT_CARD_TEMPLATE_ID,
   DEFAULT_CARD_TEMPLATES,
   DEFAULT_FORM_POLICIES,
   DEFAULT_GLOBAL_CONFIG,
@@ -12,6 +13,7 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_TRANSLATIONS,
   DEFAULT_WEBSITE_CONTENT,
+  LEGACY_BUILT_IN_TEMPLATE_IDS,
   type BrandingConfig,
   type CardFooterConfig,
   type CardTemplate,
@@ -194,24 +196,22 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       collection(db, 'card_templates'),
       (snap) => {
         if (!snap.empty) {
-          const mapped: CardTemplate[] = snap.docs.map((d) => {
-            const tpl = d.data() as CardTemplate;
-            const base =
-              tpl.id === 'tpl_clinical_emerald' &&
-              tpl.accentColor === '#0EA5E9' &&
-              tpl.secondaryColor === '#10B981'
-                ? { ...tpl, ...DEFAULT_CARD_TEMPLATES[0] }
-                : tpl;
-            return {
-              ...base,
-              enabled: base.enabled !== false,
-            };
-          });
+          const mapped: CardTemplate[] = snap.docs
+            .map((d) => d.data() as CardTemplate)
+            .filter((tpl) => !LEGACY_BUILT_IN_TEMPLATE_IDS.has(tpl.id))
+            .map((tpl) => ({
+              ...tpl,
+              enabled: tpl.enabled !== false,
+            }));
           const seenIds = new Set(mapped.map((m) => m.id));
           for (const defTpl of DEFAULT_CARD_TEMPLATES) {
             if (!seenIds.has(defTpl.id)) {
               mapped.push(defTpl);
             }
+          }
+          if (!mapped.some((m) => m.isDefault)) {
+            const sig = mapped.find((m) => m.id === DEFAULT_CARD_TEMPLATE_ID);
+            if (sig) sig.isDefault = true;
           }
           setTemplates(mapped);
         }
@@ -253,21 +253,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           );
         } else {
           const existingTplMap = new Map(tplSnap.docs.map((d) => [d.id, d.data() as CardTemplate]));
-          const legacyDefault = existingTplMap.get('tpl_clinical_emerald');
-          if (
-            legacyDefault &&
-            legacyDefault.accentColor === '#0EA5E9' &&
-            legacyDefault.secondaryColor === '#10B981'
-          ) {
-            await setDoc(doc(db, 'card_templates', 'tpl_clinical_emerald'), {
-              ...DEFAULT_CARD_TEMPLATES[0],
-              updatedAt: serverTimestamp(),
-            });
+          // Remove all legacy built-in non-Signature templates
+          for (const d of tplSnap.docs) {
+            if (LEGACY_BUILT_IN_TEMPLATE_IDS.has(d.id)) {
+              await deleteDoc(doc(db, 'card_templates', d.id)).catch(() => null);
+            }
           }
           for (const tpl of DEFAULT_CARD_TEMPLATES) {
-            if (!existingTplMap.has(tpl.id)) {
+            const existingSig = existingTplMap.get(tpl.id);
+            if (!existingSig) {
               await setDoc(doc(db, 'card_templates', tpl.id), {
                 ...tpl,
+                updatedAt: serverTimestamp(),
+              });
+            } else if (!existingSig.isDefault) {
+              await setDoc(doc(db, 'card_templates', tpl.id), {
+                ...existingSig,
+                isDefault: true,
                 updatedAt: serverTimestamp(),
               });
             }

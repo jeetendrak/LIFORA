@@ -184,9 +184,10 @@ export async function generateCardFrontSvg(params: {
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
-    template.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#11126B';
+    template.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#0C236B';
   const isSignatureTemplate =
-    template.backgroundStyle === 'signature_emergency' || template.id === 'tpl_lifora_signature';
+    template.backgroundStyle !== 'clean_pearl' || template.id === 'tpl_lifora_signature';
+  const customFrontUrl = (template.frontImageUrl || '').trim();
 
   const showNfcIcon = footer.showNfcIcon !== false;
   const showTapOrScanText = footer.showTapOrScanText !== false;
@@ -264,17 +265,17 @@ export async function generateCardFrontSvg(params: {
       <stop offset="100%" stop-color="#E7F1FF" />
     </linearGradient>
     <linearGradient id="sigNavy" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0C236B" />
+      <stop offset="0%" stop-color="${escapeXml(secondary)}" />
       <stop offset="100%" stop-color="#17389A" />
     </linearGradient>
     <linearGradient id="cyanVioletGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#56DFFF" />
-      <stop offset="52%" stop-color="#354BFF" />
+      <stop offset="52%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#8B3FF2" />
     </linearGradient>
     <linearGradient id="sigEmergencyBar" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0C236B" />
-      <stop offset="52%" stop-color="#2948EC" />
+      <stop offset="0%" stop-color="${escapeXml(secondary)}" />
+      <stop offset="52%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#903DF2" />
     </linearGradient>
     <linearGradient id="sigPhotoRing" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -297,7 +298,10 @@ export async function generateCardFrontSvg(params: {
 
   <g clip-path="url(#cardClip)">
     <rect width="1011" height="638" fill="url(#sigBg)" />
-
+    ${customFrontUrl ? `
+    <image href="${escapeXml(customFrontUrl)}" xlink:href="${escapeXml(customFrontUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
+    <rect x="28" y="138" width="955" height="414" rx="24" fill="#FFFFFF" opacity="0.72" />
+    ` : `
     <!-- Top-Right Navy & Cyan Diagonal Sash -->
     <polygon points="552,0 606,0 526,134 472,134" fill="url(#cyanVioletGrad)" opacity="0.88" />
     <polygon points="606,0 1011,0 1011,134 526,134" fill="url(#sigNavy)" />
@@ -310,6 +314,7 @@ export async function generateCardFrontSvg(params: {
     </g>
     <text x="704" y="60" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
     <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
+    `}
 
     <!-- Top-Left LIFORA Logo & Tagline -->
     <g transform="translate(42, 22)">
@@ -610,8 +615,11 @@ export async function generateCardBackSvg(params: {
   const { patient, template, footer, watermarked } = params;
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
+  const secondary =
+    template.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#0C236B';
   const isSignatureTemplate =
-    template.backgroundStyle === 'signature_emergency' || template.id === 'tpl_lifora_signature';
+    template.backgroundStyle !== 'clean_pearl' || template.id === 'tpl_lifora_signature';
+  const customBackUrl = (template.backImageUrl || '').trim();
   const primaryContact = patient.emergencyContacts?.find((c) => c.phone?.trim() || c.name?.trim());
   const secondaryContact = patient.emergencyContacts?.[1];
 
@@ -686,12 +694,12 @@ export async function generateCardBackSvg(params: {
     </linearGradient>
     <linearGradient id="sigBackStripe" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#56DFFF" />
-      <stop offset="52%" stop-color="#354BFF" />
+      <stop offset="52%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#8B3FF2" />
     </linearGradient>
     <linearGradient id="sigBackBar" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0C236B" />
-      <stop offset="55%" stop-color="#2948EC" />
+      <stop offset="0%" stop-color="${escapeXml(secondary)}" />
+      <stop offset="55%" stop-color="${escapeXml(accent)}" />
       <stop offset="100%" stop-color="#903DF2" />
     </linearGradient>
     <clipPath id="backClip">
@@ -700,7 +708,10 @@ export async function generateCardBackSvg(params: {
   </defs>
   <g clip-path="url(#backClip)">
     <rect width="1011" height="638" fill="url(#sigBackBg)" />
-    <rect x="0" y="0" width="1011" height="84" fill="#0C236B" />
+    ${customBackUrl ? `
+    <image href="${escapeXml(customBackUrl)}" xlink:href="${escapeXml(customBackUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
+    ` : ''}
+    <rect x="0" y="0" width="1011" height="84" fill="${escapeXml(secondary)}" opacity="${customBackUrl ? '0.88' : '1'}" />
     <rect x="0" y="80" width="1011" height="5" fill="url(#sigBackStripe)" />
     <text x="46" y="52" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">LIFORA™ SIGNATURE MEDICAL SUMMARY</text>
     <text x="965" y="52" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
