@@ -49,6 +49,7 @@ import {
   adminUpdateCardProduction,
   deleteCardTemplate,
   deletePatientProfilePermanently,
+  deleteProduct,
   deleteUserByRetentionPolicy,
   getLatestTicketMessage,
   getTicketLastActivityMs,
@@ -68,6 +69,11 @@ import {
 } from '../lib/firestoreApi';
 import { triggerFileDownload } from '../lib/cardGenerator';
 import { autoFitBrandLogo, LOGO_UPLOAD_SPECS } from '../lib/logoUpload';
+import {
+  compressProductImageFile,
+  formatProductTypeLabel,
+} from '../lib/shopProductAssets';
+import { ProductMediaCard } from './ProductMediaCard';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
@@ -233,6 +239,7 @@ export function AdminDashboard({
   const [productSearch, setProductSearch] = useState('');
   const [productTypeFilter, setProductTypeFilter] = useState('all');
   const [productStatusFilter, setProductStatusFilter] = useState('all');
+  const [productShopFilter, setProductShopFilter] = useState('all');
 
   const [translationSearch, setTranslationSearch] = useState('');
 
@@ -279,18 +286,31 @@ export function AdminDashboard({
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
   const [translationDraft, setTranslationDraft] = useState(translations);
 
-  // New / Edit Plan & Product form
+  // New / Edit Plan & Shop Product form
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
+  const [prodTagline, setProdTagline] = useState('');
+  const [prodBadge, setProdBadge] = useState('');
   const [prodDesc, setProdDesc] = useState('');
-  const [prodPrice, setProdPrice] = useState('499');
-  const [prodType, setProdType] = useState<ProductItem['cardType']>('nfc_qr_pvc');
+  const [prodFeaturesText, setProdFeaturesText] = useState('');
+  const [prodPrice, setProdPrice] = useState('399');
+  const [prodType, setProdType] = useState<ProductItem['cardType']>('helmet_tag');
+  const [prodCategory, setProdCategory] = useState<'tag' | 'card' | 'plan'>('tag');
   const [prodFulfillment, setProdFulfillment] = useState<'self_print' | 'dispatched'>('dispatched');
+  const [prodImageUrl, setProdImageUrl] = useState('');
+  const [prodBackImageUrl, setProdBackImageUrl] = useState('');
+  const [prodShowOnShop, setProdShowOnShop] = useState(true);
   const [prodActive, setProdActive] = useState(true);
+  const [prodImageBusy, setProdImageBusy] = useState(false);
+  const [prodImageError, setProdImageError] = useState<string | null>(null);
   const [togglingProductId, setTogglingProductId] = useState<string | null>(null);
+  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
+  const prodImageInputRef = useRef<HTMLInputElement | null>(null);
+  const prodBackImageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Template editor
   const [tplName, setTplName] = useState('Custom Brand Card Template');
+  const [tplLogoTagline, setTplLogoTagline] = useState('');
   const [tplAccent, setTplAccent] = useState('#354BFF');
   const [tplSecondary, setTplSecondary] = useState('#11126B');
   const [tplFrontImageUrl, setTplFrontImageUrl] = useState('');
@@ -568,16 +588,19 @@ export function AdminDashboard({
     const q = productSearch.trim().toLowerCase();
     return products.filter((p) => {
       if (productTypeFilter !== 'all' && p.cardType !== productTypeFilter) return false;
-      if (productStatusFilter === 'active' && !p.active) return false;
-      if (productStatusFilter === 'disabled' && p.active) return false;
+      if (productStatusFilter === 'active' && p.active === false) return false;
+      if (productStatusFilter === 'disabled' && p.active !== false) return false;
+      if (productShopFilter === 'shown' && p.showOnShop === false) return false;
+      if (productShopFilter === 'hidden' && p.showOnShop !== false) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
+        (p.tagline || '').toLowerCase().includes(q) ||
         (p.description || '').toLowerCase().includes(q) ||
         p.cardType.toLowerCase().includes(q)
       );
     });
-  }, [products, productSearch, productTypeFilter, productStatusFilter]);
+  }, [products, productSearch, productTypeFilter, productStatusFilter, productShopFilter]);
 
   const sortedTickets = useMemo(() => {
     return [...tickets].sort((a, b) => {
@@ -2990,7 +3013,19 @@ export function AdminDashboard({
                   }}
                   className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
                 >
-                  <h3 className="text-sm font-bold text-slate-900">Card Footer Control</h3>
+                  <h3 className="text-sm font-bold text-slate-900">Card Header &amp; Footer Control</h3>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Tagline Below Logo (Card Header)
+                    </label>
+                    <input
+                      type="text"
+                      value={footerDraft.logoTagline ?? 'Tap or Scan to Access Medical Information'}
+                      onChange={(e) => setFooterDraft({ ...footerDraft, logoTagline: e.target.value })}
+                      placeholder="Tap or Scan to Access Medical Information"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Business Website URL</label>
                     <input
@@ -3104,12 +3139,16 @@ export function AdminDashboard({
                         frontImageUrl: tplFrontImageUrl || undefined,
                         backImageUrl: tplBackImageUrl || undefined,
                         isCustomUpload: Boolean(tplFrontImageUrl || tplBackImageUrl),
+                        customTexts: tplLogoTagline.trim()
+                          ? { brandTagline: tplLogoTagline.trim() }
+                          : undefined,
                         enabled: true,
                         isDefault: false,
                       },
                       role
                     );
                     setTplName('Custom Brand Card Template');
+                    setTplLogoTagline('');
                     setTplFrontImageUrl('');
                     setTplBackImageUrl('');
                     notify(`Uploaded & published card template "${cleanName}"`);
@@ -3121,12 +3160,12 @@ export function AdminDashboard({
                       Card Design Templates &amp; Custom Template Upload ({templates.length})
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Upload Front and optional Back CR80 card template artwork (PNG/JPG/WebP/SVG, recommended 1011×638 px) or customize theme colors.
+                      Upload Front and optional Back CR80 card template artwork (PNG/JPG/WebP/SVG, recommended 1011×638 px) or customize theme colors and logo tagline.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div className="sm:col-span-2">
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
                         Template Name *
                       </label>
@@ -3135,6 +3174,18 @@ export function AdminDashboard({
                         value={tplName}
                         onChange={(e) => setTplName(e.target.value)}
                         placeholder="Template Name"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Tagline Below Logo (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={tplLogoTagline}
+                        onChange={(e) => setTplLogoTagline(e.target.value)}
+                        placeholder={footerDraft.logoTagline || 'Tap or Scan to Access Medical Information'}
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
                       />
                     </div>
@@ -3637,20 +3688,47 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* 9. PLANS & PRODUCTS */}
-          {activeTab === 'products' && (
+          {/* 9. PLANS, SMART TAGS & SHOP PRODUCTS */}
+          {activeTab === 'products' && (() => {
+            const shownOnShopCount = products.filter((item) => item.showOnShop !== false && item.active !== false).length;
+            const resetProductForm = () => {
+              setEditingProductId(null);
+              setProdName('');
+              setProdTagline('');
+              setProdBadge('');
+              setProdDesc('');
+              setProdFeaturesText('');
+              setProdPrice('399');
+              setProdType('helmet_tag');
+              setProdCategory('tag');
+              setProdFulfillment('dispatched');
+              setProdImageUrl('');
+              setProdBackImageUrl('');
+              setProdShowOnShop(true);
+              setProdActive(true);
+              setProdImageError(null);
+            };
+
+            return (
             <div className="space-y-6">
-              {/* Plan Availability Summary Bar */}
+              {/* Plan & Shop Summary Bar */}
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    Plans &amp; Products Availability ({enabledPlansCount} of {products.length} Enabled)
+                    Shop Products &amp; Plans ({enabledPlansCount} Enabled · {shownOnShopCount} Shown on Shop)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Enable or disable any plan below. Disabled plans are immediately hidden from customer checkout and the public store.
+                    Add new products, replace images or copy anytime, toggle <strong>Show on Shop</strong> with the checkbox, or enable/disable plans for checkout.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetProductForm}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg"
+                  >
+                    + Add New Product
+                  </button>
                   <button
                     type="button"
                     disabled={togglingProductId === '__all__' || enabledPlansCount === products.length}
@@ -3682,56 +3760,56 @@ export function AdminDashboard({
                       ? products.find((item) => item.id === editingProductId)
                       : null;
                     const numericPrice = Math.max(0, Number(prodPrice) || 0);
+                    const parsedFeatures = prodFeaturesText
+                      .split(/\r?\n/)
+                      .map((line) => line.trim())
+                      .filter(Boolean)
+                      .slice(0, 10);
                     await saveProduct(
                       {
                         id: existing?.id || makeId('prod'),
                         name: prodName.trim(),
+                        tagline: prodTagline.trim() || undefined,
+                        badgeText: prodBadge.trim() || undefined,
                         description:
                           prodDesc.trim() ||
                           existing?.description ||
                           (prodFulfillment === 'self_print'
                             ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
-                            : 'Printed LIFORA Smart Health ID Card dispatched to registered address'),
+                            : 'Printed LIFORA Smart Tag / Card dispatched to registered address'),
                         price: numericPrice,
                         currency: existing?.currency || 'INR',
                         cardType: prodType,
+                        category: prodCategory,
                         fulfillmentType: prodFulfillment,
+                        imageUrl: prodImageUrl.trim() || undefined,
+                        backImageUrl: prodBackImageUrl.trim() || undefined,
                         features:
-                          existing?.features ||
-                          (prodFulfillment === 'self_print'
-                            ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
-                            : ['NFC Tap + QR Code', 'Printed & Dispatched to Registered Address']),
+                          parsedFeatures.length > 0
+                            ? parsedFeatures
+                            : existing?.features ||
+                              (prodFulfillment === 'self_print'
+                                ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
+                                : ['Dual NFC + QR Access', 'Printed & Dispatched to Registered Address']),
+                        showOnShop: prodShowOnShop,
+                        sortOrder: existing?.sortOrder ?? products.length + 1,
                         active: prodActive,
                       },
                       role
                     );
-                    notify(existing ? `Updated plan "${prodName.trim()}".` : `Created plan "${prodName.trim()}".`);
-                    setEditingProductId(null);
-                    setProdName('');
-                    setProdDesc('');
-                    setProdPrice('499');
-                    setProdType('nfc_qr_pvc');
-                    setProdFulfillment('dispatched');
-                    setProdActive(true);
+                    notify(existing ? `Updated "${prodName.trim()}".` : `Created new product "${prodName.trim()}".`);
+                    resetProductForm();
                   }}
-                  className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
+                  className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900">
-                      {editingProductId ? 'Edit Plan / Product' : 'Add New Plan / Product'}
+                      {editingProductId ? 'Edit Product / Replace Image & Copy' : 'Add New Product / Plan'}
                     </h3>
                     {editingProductId && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingProductId(null);
-                          setProdName('');
-                          setProdDesc('');
-                          setProdPrice('499');
-                          setProdType('nfc_qr_pvc');
-                          setProdFulfillment('dispatched');
-                          setProdActive(true);
-                        }}
+                        onClick={resetProductForm}
                         className="text-xs font-medium text-slate-500 hover:text-slate-800"
                       >
                         Cancel Edit
@@ -3739,25 +3817,181 @@ export function AdminDashboard({
                     )}
                   </div>
 
+                  {/* Product Image Preview & Front / Back Upload / Replacement */}
+                  <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Live Interactive Preview (Hover to Animate / Flip)
+                      </span>
+                      {(prodImageUrl.trim() || prodBackImageUrl.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProdImageUrl('');
+                            setProdBackImageUrl('');
+                            setProdImageError(null);
+                          }}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                        >
+                          Reset to Default Artwork
+                        </button>
+                      )}
+                    </div>
+                    <div className="rounded-lg overflow-hidden bg-white border border-slate-200">
+                      <ProductMediaCard
+                        product={{
+                          id: editingProductId || 'new',
+                          name: prodName || 'LIFORA Product Preview',
+                          cardType: prodType,
+                          category: prodCategory,
+                          fulfillmentType: prodFulfillment,
+                          imageUrl: prodImageUrl.trim() || undefined,
+                          backImageUrl: prodBackImageUrl.trim() || undefined,
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={prodImageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!file) return;
+                          setProdImageBusy(true);
+                          setProdImageError(null);
+                          try {
+                            const compressed = await compressProductImageFile(file);
+                            setProdImageUrl(compressed);
+                          } catch (err) {
+                            setProdImageError(
+                              err instanceof Error ? err.message : 'Unable to process image.'
+                            );
+                          } finally {
+                            setProdImageBusy(false);
+                          }
+                        }}
+                      />
+                      <input
+                        ref={prodBackImageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!file) return;
+                          setProdImageBusy(true);
+                          setProdImageError(null);
+                          try {
+                            const compressed = await compressProductImageFile(file);
+                            setProdBackImageUrl(compressed);
+                          } catch (err) {
+                            setProdImageError(
+                              err instanceof Error ? err.message : 'Unable to process back image.'
+                            );
+                          } finally {
+                            setProdImageBusy(false);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={prodImageBusy}
+                        onClick={() => prodImageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#11126B] bg-white hover:bg-indigo-50 border border-slate-300 rounded-lg"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{prodImageBusy ? 'Processing...' : 'Front Image'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={prodImageBusy}
+                        onClick={() => prodBackImageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#11126B] bg-white hover:bg-indigo-50 border border-slate-300 rounded-lg"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Back Image (Optional Flip)</span>
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={prodImageUrl}
+                        onChange={(e) => setProdImageUrl(e.target.value)}
+                        placeholder="Front image URL (/assets/... or https://...)"
+                        className="w-full border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={prodBackImageUrl}
+                        onChange={(e) => setProdBackImageUrl(e.target.value)}
+                        placeholder="Optional Back image URL (enables Front↔Back flip on hover)"
+                        className="w-full border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
+                      />
+                    </div>
+                    {prodImageError && (
+                      <p className="text-[11px] font-medium text-red-600">{prodImageError}</p>
+                    )}
+                  </div>
+
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Plan Name *</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Product / Plan Title *</label>
                     <input
                       required
                       type="text"
                       value={prodName}
                       onChange={(e) => setProdName(e.target.value)}
-                      placeholder="e.g. LIFORA Smart Health ID"
+                      placeholder="e.g. LIFORA Helmet Tag"
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                     />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Short Subtitle / Tagline</label>
+                      <input
+                        type="text"
+                        value={prodTagline}
+                        onChange={(e) => setProdTagline(e.target.value)}
+                        placeholder="e.g. Rider QR + NFC Decal"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Kicker Label</label>
+                      <input
+                        type="text"
+                        value={prodBadge}
+                        onChange={(e) => setProdBadge(e.target.value)}
+                        placeholder="e.g. Rider Safety"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={prodDesc}
                       onChange={(e) => setProdDesc(e.target.value)}
-                      placeholder="Short plan benefits and fulfillment details..."
+                      placeholder="Full product description displayed on Shop and Checkout..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Highlights / Features (one per line)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={prodFeaturesText}
+                      onChange={(e) => setProdFeaturesText(e.target.value)}
+                      placeholder={'3M Weatherproof UV Sticker + NFC\nInstant Blood Group Lookup\nNo App Required'}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
                     />
                   </div>
@@ -3771,86 +4005,143 @@ export function AdminDashboard({
                         min={0}
                         value={prodPrice}
                         onChange={(e) => setProdPrice(e.target.value)}
-                        placeholder="499"
+                        placeholder="399"
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Card Type</label>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Product Type</label>
                       <select
                         value={prodType}
-                        onChange={(e) => setProdType(e.target.value as ProductItem['cardType'])}
+                        onChange={(e) => {
+                          const nextType = e.target.value as ProductItem['cardType'];
+                          setProdType(nextType);
+                          if (['helmet_tag', 'pet_tag', 'patient_tag', 'kids_tag', 'find_owner_tag'].includes(nextType)) {
+                            setProdCategory('tag');
+                            setProdFulfillment('dispatched');
+                          } else if (nextType === 'digital_pass') {
+                            setProdCategory('plan');
+                          } else {
+                            setProdCategory('card');
+                          }
+                        }}
                         className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
                       >
-                        <option value="nfc_qr_pvc">PVC NFC + QR</option>
-                        <option value="metal_nfc">Metal NFC</option>
+                        <option value="helmet_tag">Helmet Tag (QR + NFC)</option>
+                        <option value="pet_tag">Pet Tag (QR + NFC)</option>
+                        <option value="patient_tag">Patient Tag (QR + NFC)</option>
+                        <option value="kids_tag">Kids Tag (QR + NFC)</option>
+                        <option value="find_owner_tag">Find My Owner Tag</option>
+                        <option value="nfc_qr_pvc">PVC NFC + QR Card</option>
+                        <option value="metal_nfc">Metal NFC Card</option>
                         <option value="family_pack">Family Pack</option>
-                        <option value="digital_pass">Self-Print / Digital</option>
+                        <option value="digital_pass">Self-Print / Digital Plan</option>
                       </select>
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Fulfillment Type</label>
-                    <select
-                      value={prodFulfillment}
-                      onChange={(e) => setProdFulfillment(e.target.value as 'self_print' | 'dispatched')}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
-                    >
-                      <option value="dispatched">Printed &amp; Dispatched to Registered Address</option>
-                      <option value="self_print">Self-Print (Pay &amp; Print At Your Own)</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Shop Category</label>
+                      <select
+                        value={prodCategory}
+                        onChange={(e) => setProdCategory(e.target.value as 'tag' | 'card' | 'plan')}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="tag">Smart Tag</option>
+                        <option value="card">Health ID Card</option>
+                        <option value="plan">Self-Print / Plan</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Fulfillment</label>
+                      <select
+                        value={prodFulfillment}
+                        onChange={(e) => setProdFulfillment(e.target.value as 'self_print' | 'dispatched')}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="dispatched">Printed &amp; Dispatched</option>
+                        <option value="self_print">Self-Print (Digital)</option>
+                      </select>
+                    </div>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-800 pt-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={prodActive}
-                      onChange={(e) => setProdActive(e.target.checked)}
-                      className="rounded border-slate-300"
-                    />
-                    Plan Enabled (Visible for customer checkout)
-                  </label>
+                  <div className="space-y-2 pt-1 border-t border-slate-100">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-[#11126B] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={prodShowOnShop}
+                        onChange={(e) => setProdShowOnShop(e.target.checked)}
+                        className="rounded border-slate-300 text-[#354BFF]"
+                      />
+                      Show on Public Shop Page (/shop)
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={prodActive}
+                        onChange={(e) => setProdActive(e.target.checked)}
+                        className="rounded border-slate-300 text-[#354BFF]"
+                      />
+                      Plan Enabled (Available for customer checkout)
+                    </label>
+                  </div>
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                    className="w-full py-2.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg transition-colors"
                   >
-                    {editingProductId ? 'Update Plan' : 'Save New Plan'}
+                    {editingProductId ? 'Save Product Changes' : 'Create & Publish Product'}
                   </button>
                 </form>
 
-                <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900">
-                      Plans &amp; Card Catalogue ({products.length})
+                      Shop Products, Smart Tags &amp; Plans ({products.length})
                     </h3>
                     <span className="text-xs font-mono text-slate-500 tabular-nums">
-                      {enabledPlansCount} enabled · {products.length - enabledPlansCount} disabled
+                      {shownOnShopCount} on Shop · {enabledPlansCount} enabled
                     </span>
                   </div>
 
                   <SearchFilterBar
                     searchValue={productSearch}
                     onSearchChange={setProductSearch}
-                    searchPlaceholder="Search plan name or description..."
+                    searchPlaceholder="Search tags, cards, or descriptions..."
                     filters={[
                       {
                         id: 'prod-type',
-                        label: 'Card Type',
+                        label: 'Type',
                         value: productTypeFilter,
                         onChange: setProductTypeFilter,
                         options: [
                           { value: 'all', label: 'All Types' },
-                          { value: 'nfc_qr_pvc', label: 'PVC NFC + QR' },
-                          { value: 'metal_nfc', label: 'Metal NFC' },
+                          { value: 'helmet_tag', label: 'Helmet Tag' },
+                          { value: 'pet_tag', label: 'Pet Tag' },
+                          { value: 'patient_tag', label: 'Patient Tag' },
+                          { value: 'kids_tag', label: 'Kids Tag' },
+                          { value: 'find_owner_tag', label: 'Find My Owner Tag' },
+                          { value: 'nfc_qr_pvc', label: 'PVC NFC + QR Card' },
+                          { value: 'metal_nfc', label: 'Metal NFC Card' },
                           { value: 'family_pack', label: 'Family Pack' },
-                          { value: 'digital_pass', label: 'Self-Print / Digital Pass' },
+                          { value: 'digital_pass', label: 'Self-Print / Digital' },
+                        ],
+                      },
+                      {
+                        id: 'prod-shop',
+                        label: 'Shop Page',
+                        value: productShopFilter,
+                        onChange: setProductShopFilter,
+                        options: [
+                          { value: 'all', label: 'All Shop States' },
+                          { value: 'shown', label: 'Shown on Shop' },
+                          { value: 'hidden', label: 'Hidden from Shop' },
                         ],
                       },
                       {
                         id: 'prod-status',
-                        label: 'Availability',
+                        label: 'Checkout Status',
                         value: productStatusFilter,
                         onChange: setProductStatusFilter,
                         options: [
@@ -3862,15 +4153,16 @@ export function AdminDashboard({
                     ]}
                     totalCount={products.length}
                     filteredCount={filteredProducts.length}
-                    itemLabel="plans"
+                    itemLabel="products"
                   />
 
                   <div className="space-y-3">
                     {filteredProducts.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4 text-center">No matching plans found.</p>
+                      <p className="text-xs text-slate-500 py-4 text-center">No matching products found.</p>
                     ) : (
                       filteredProducts.map((p) => {
                         const isEnabled = p.active !== false;
+                        const isShownOnShop = p.showOnShop !== false;
                         const isSelfPrint =
                           p.fulfillmentType === 'self_print' ||
                           (p.price === 499 && p.cardType === 'digital_pass');
@@ -3878,82 +4170,157 @@ export function AdminDashboard({
                         return (
                           <div
                             key={p.id}
-                            className={`flex flex-wrap items-start justify-between gap-4 border rounded-xl p-4 text-xs transition-colors ${
+                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border rounded-xl p-4 text-xs transition-colors ${
                               isEnabled
                                 ? 'border-slate-200 bg-white'
                                 : 'border-slate-200 bg-slate-50/70 opacity-85'
                             }`}
                           >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                                <p className="text-sm font-semibold text-slate-950">{p.name}</p>
-                                <span className="font-mono font-bold text-slate-900 tabular-nums">
-                                  {p.price === 0 ? 'Free (3-Day Trial)' : `${p.currency} ${p.price}`}
-                                </span>
-                              </div>
-                              {p.description && (
-                                <p className="text-slate-600 leading-relaxed">{p.description}</p>
-                              )}
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
-                                <span className="font-mono text-slate-500">
-                                  {isSelfPrint ? 'Self-Print' : 'Printed & Dispatched'} · {p.cardType}
-                                </span>
-                                <span
-                                  className={`font-semibold ${
-                                    isEnabled ? 'text-emerald-700' : 'text-rose-700'
-                                  }`}
-                                >
-                                  {isEnabled ? 'Enabled (Visible to customers)' : 'Disabled (Hidden from checkout)'}
-                                </span>
+                            <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                              <ProductMediaCard
+                                product={p}
+                                compact
+                                className="w-24 rounded-lg border border-slate-200 bg-slate-100 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                                  <p className="text-sm font-semibold text-slate-950">{p.name}</p>
+                                  <span className="font-mono font-bold text-[#11126B] tabular-nums">
+                                    {p.price === 0 ? 'Free (3-Day Trial)' : `${p.currency} ${p.price}`}
+                                  </span>
+                                </div>
+                                {p.tagline && (
+                                  <p className="text-[11px] font-medium text-[#354BFF]">{p.tagline}</p>
+                                )}
+                                {p.description && (
+                                  <p className="text-slate-600 leading-relaxed line-clamp-2">{p.description}</p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
+                                  <span className="font-mono text-slate-500">
+                                    {formatProductTypeLabel(p.cardType)} · {isSelfPrint ? 'Self-Print' : 'Dispatched'}
+                                  </span>
+                                  <span
+                                    className={`font-semibold ${
+                                      isEnabled ? 'text-emerald-700' : 'text-rose-700'
+                                    }`}
+                                  >
+                                    {isEnabled ? 'Checkout Enabled' : 'Disabled'}
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingProductId(p.id);
-                                  setProdName(p.name);
-                                  setProdDesc(p.description || '');
-                                  setProdPrice(String(p.price));
-                                  setProdType(p.cardType);
-                                  setProdFulfillment(
-                                    p.fulfillmentType || (isSelfPrint ? 'self_print' : 'dispatched')
-                                  );
-                                  setProdActive(isEnabled);
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={async () => {
-                                  setTogglingProductId(p.id);
-                                  try {
-                                    await saveProduct({ ...p, active: !isEnabled }, role);
-                                    notify(
-                                      `Plan "${p.name}" ${!isEnabled ? 'enabled' : 'disabled'} for customers.`
+                            <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                              {/* Direct Show-on-Shop Checkbox */}
+                              <label className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-200 text-[#11126B] font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={isBusy}
+                                  checked={isShownOnShop}
+                                  onChange={async (ev) => {
+                                    const nextShop = ev.target.checked;
+                                    setTogglingProductId(p.id);
+                                    try {
+                                      await saveProduct({ ...p, showOnShop: nextShop }, role);
+                                      notify(
+                                        `"${p.name}" ${nextShop ? 'is now shown on' : 'was hidden from'} the /shop page.`
+                                      );
+                                    } finally {
+                                      setTogglingProductId(null);
+                                    }
+                                  }}
+                                  className="rounded border-slate-300 text-[#354BFF]"
+                                />
+                                <span>Show on Shop</span>
+                              </label>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingProductId(p.id);
+                                    setProdName(p.name);
+                                    setProdTagline(p.tagline || '');
+                                    setProdBadge(p.badgeText || '');
+                                    setProdDesc(p.description || '');
+                                    setProdFeaturesText((p.features || []).join('\n'));
+                                    setProdPrice(String(p.price));
+                                    setProdType(p.cardType);
+                                    setProdCategory(
+                                      p.category ||
+                                        (['helmet_tag', 'pet_tag', 'patient_tag', 'kids_tag', 'find_owner_tag'].includes(p.cardType)
+                                          ? 'tag'
+                                          : p.cardType === 'digital_pass'
+                                            ? 'plan'
+                                            : 'card')
                                     );
-                                  } finally {
-                                    setTogglingProductId(null);
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-50 ${
-                                  isEnabled
-                                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                }`}
-                              >
-                                <Power className="w-3.5 h-3.5" />
-                                {isBusy
-                                  ? 'Updating...'
-                                  : isEnabled
-                                    ? 'Disable Plan'
-                                    : 'Enable Plan'}
-                              </button>
+                                    setProdFulfillment(
+                                      p.fulfillmentType || (isSelfPrint ? 'self_print' : 'dispatched')
+                                    );
+                                    setProdImageUrl(p.imageUrl || '');
+                                    setProdBackImageUrl(p.backImageUrl || '');
+                                    setProdShowOnShop(isShownOnShop);
+                                    setProdActive(isEnabled);
+                                    setProdImageError(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  Edit / Image
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    setTogglingProductId(p.id);
+                                    try {
+                                      await saveProduct({ ...p, active: !isEnabled }, role);
+                                      notify(
+                                        `Plan "${p.name}" ${!isEnabled ? 'enabled' : 'disabled'} for customers.`
+                                      );
+                                    } finally {
+                                      setTogglingProductId(null);
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-50 ${
+                                    isEnabled
+                                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  }`}
+                                >
+                                  <Power className="w-3.5 h-3.5" />
+                                  {isBusy ? 'Saving...' : isEnabled ? 'Disable' : 'Enable'}
+                                </button>
+                                {confirmDeleteProductId === p.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setTogglingProductId(p.id);
+                                      try {
+                                        await deleteProduct(p.id, role);
+                                        if (editingProductId === p.id) resetProductForm();
+                                        setConfirmDeleteProductId(null);
+                                        notify(`Deleted product "${p.name}".`);
+                                      } finally {
+                                        setTogglingProductId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteProductId(p.id)}
+                                    className="inline-flex items-center gap-1 p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200"
+                                    title="Delete product"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
                         );
@@ -3963,7 +4330,8 @@ export function AdminDashboard({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* 10. WEBSITE CONTENT */}
           {activeTab === 'website-content' && (
@@ -4081,10 +4449,21 @@ export function AdminDashboard({
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Tagline</label>
+                  <label className="block font-medium text-slate-700 mb-1">Website Tagline</label>
                   <input
                     value={brandingDraft.tagline}
                     onChange={(e) => setBrandingDraft({ ...brandingDraft, tagline: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Tagline Below Logo (Printed / Previewed Card Header)
+                  </label>
+                  <input
+                    value={footerDraft.logoTagline ?? 'Tap or Scan to Access Medical Information'}
+                    onChange={(e) => setFooterDraft({ ...footerDraft, logoTagline: e.target.value })}
+                    placeholder="Tap or Scan to Access Medical Information"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2"
                   />
                 </div>

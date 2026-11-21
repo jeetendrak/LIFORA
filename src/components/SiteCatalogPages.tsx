@@ -1,23 +1,34 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
   CheckCircle2,
   CreditCard,
+  Eye,
   FileHeart,
   HelpCircle,
   HeartPulse,
+  PhoneCall,
   Printer,
   QrCode,
+  Search,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Tag,
   Truck,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
+import {
+  formatProductTypeLabel,
+  isSmartTagProduct,
+  PRODUCT_ASSET_FALLBACKS,
+} from '../lib/shopProductAssets';
 import type { ProductItem } from '../types/lifora';
 import { AuthPanel } from './AuthModal';
+import { ProductMediaCard } from './ProductMediaCard';
 
 export type CatalogPageType = 'products' | 'our-story' | 'faqs' | 'shop';
 
@@ -28,42 +39,64 @@ interface SiteCatalogPageProps {
 
 const LIFORA_EXTENDED_FAQS = [
   {
-    q: 'What is a LIFORA Emergency Health ID Card?',
-    a: 'LIFORA is a Made-in-India emergency medical identity system combining a durable CR80 smart NFC + QR card with an encrypted online medical summary page hosted on lifora-care.in. Any paramedic, doctor, or bystander can tap or scan the card to view vital blood group, allergies, medications, health insurance, and emergency contacts immediately.',
+    q: 'What is a LIFORA Smart Tag and Health ID Card?',
+    a: 'LIFORA is a Made-in-India emergency safety and recovery platform pairing weatherproof QR + NFC Smart Tags (Helmet Tag, Pet Tag, Patient Tag, Kids Tag, Find My Owner Tag) and CR80 Health ID Cards with an instant online profile on lifora-care.in.',
   },
   {
-    q: 'What is the difference between the ₹499 Self-Print plan and Printed & Dispatched card plans?',
-    a: 'With the ₹499 Self-Print plan, once payment is verified, your high-resolution CR80 front/back card artwork and public QR profile activate immediately so you can download and print your card at home or at any local print shop. With our PVC NFC (₹799), Executive Metal NFC (₹1,299), and Family Care Pack (₹1,699) plans, LIFORA professionally prints, encodes the NFC chip, and dispatches the physical cards directly to your registered address.',
+    q: 'How does the One-Step Process work in an emergency or lost-item situation?',
+    a: 'Anyone near your helmet, pet collar, kid’s bag, luggage, or wallet simply scans the LIFORA QR code with their phone camera or taps with NFC. If they cannot scan, they can visit lifora-care.in and enter your Tag Serial / Public Slug to view authorized emergency contacts or owner details immediately.',
   },
   {
-    q: 'Can I preview and customize my LIFORA card before paying?',
-    a: 'Yes. You can create your patient profile, upload and crop your photo, choose any admin-enabled card template, configure visibility and Medical Vault folder sharing, preview the front/back artwork, and send your card for approval before completing payment. Download, print, copy, and public link activation unlock once payment or admin approval is completed.',
+    q: 'What is the difference between the ₹499 Self-Print plan and Printed & Dispatched items?',
+    a: 'With the ₹499 Self-Print plan, your high-resolution CR80 front/back artwork and public QR profile unlock right away for home or print-shop printing. With all Smart Tags (Helmet, Pet, Patient, Kids, Find My Owner) and PVC/Metal cards, LIFORA prints, encodes NFC, and dispatches them straight to your registered address.',
   },
   {
-    q: 'Does a responder need an app or login to scan my LIFORA card?',
-    a: 'No app and no login are needed for emergency scanning. Any iOS or Android smartphone camera scans the QR code, or an NFC-enabled smartphone taps the card to open your public emergency medical link immediately.',
+    q: 'Does a responder or finder need an app or login to scan my tag?',
+    a: 'No app and no login are needed. Any iOS or Android camera scans the QR code or reads the NFC chip to load your authorized LIFORA page instantly.',
   },
   {
-    q: 'Can I include Health Insurance details and Medical Vault documents on my public profile?',
-    a: 'Yes. You can add one or more Health / Medical Insurance policies (including policy number, company, member ID, expiry date, agent contact, and renewal reminders) and selectively share specific Medical Vault folders (such as Prescriptions, Lab Tests, or Health Insurance policies) on your public emergency profile.',
+    q: 'Can I hide or update phone numbers, medical details, or Medical Vault documents anytime?',
+    a: 'Yes. Log in to your LIFORA Customer Portal at lifora-care.in anytime to update emergency phone numbers, allergies, medications, Health Insurance policies, or Medical Vault folder permissions without reprinting your physical tag.',
   },
   {
-    q: 'Are LIFORA cards manufactured and supported in India?',
-    a: 'Yes. LIFORA Health ID cards and digital health infrastructure are proudly designed and Made in India, built for Indian hospitals, ambulances, emergency departments, and families worldwide.',
+    q: 'Are LIFORA tags and cards manufactured and supported in India?',
+    a: 'Yes. LIFORA Health ID cards, weatherproof smart tags, and healthcare infrastructure are proudly designed and Made in India.',
   },
 ];
+
+type ShopCategoryTab =
+  | 'all'
+  | 'tags'
+  | 'helmet_tag'
+  | 'pet_tag'
+  | 'patient_tag'
+  | 'kids_tag'
+  | 'find_owner_tag'
+  | 'cards'
+  | 'self_print';
+
+const CHECKOUT_PREFILL_KEY = 'lifora_preferred_product_id';
 
 export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
   const { firebaseUser, role } = useAuth();
   const { branding, products, websiteContent } = useSettings();
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [shopFilter, setShopFilter] = useState<'all' | 'self_print' | 'dispatched'>('all');
+  const [shopFilter, setShopFilter] = useState<ShopCategoryTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [detailProduct, setDetailProduct] = useState<ProductItem | null>(null);
 
   const homePath = firebaseUser ? '/?site=1' : '/';
   const workspaceTarget =
     role === 'super_admin' ? '/super-admin' : role === 'admin' ? '/admin' : '/dashboard';
 
-  const handleOpenPortal = () => {
+  const handleOpenPortal = (preferredProductId?: string) => {
+    if (preferredProductId) {
+      try {
+        sessionStorage.setItem(CHECKOUT_PREFILL_KEY, preferredProductId);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
     if (firebaseUser) {
       onNavigate(workspaceTarget);
     } else {
@@ -71,75 +104,160 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
     }
   };
 
-  const activeProducts = products.filter((p) => p.active !== false);
-  const filteredShopProducts = activeProducts.filter((p) => {
-    if (shopFilter === 'all') return true;
-    const fType = p.fulfillmentType || (p.price === 499 || p.cardType === 'digital_pass' ? 'self_print' : 'dispatched');
-    return fType === shopFilter;
-  });
+  // For /shop, enforce BOTH active !== false AND showOnShop !== false.
+  // For /products, show active !== false products.
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.active !== false),
+    [products]
+  );
+
+  const shopVisibleProducts = useMemo(
+    () => activeProducts.filter((p) => p.showOnShop !== false),
+    [activeProducts]
+  );
+
+  const displayedProducts = useMemo(() => {
+    const base = page === 'shop' ? shopVisibleProducts : activeProducts;
+    const q = searchQuery.trim().toLowerCase();
+    return base.filter((p) => {
+      if (page === 'shop' && shopFilter !== 'all') {
+        if (shopFilter === 'tags' && !isSmartTagProduct(p)) return false;
+        if (
+          shopFilter === 'helmet_tag' ||
+          shopFilter === 'pet_tag' ||
+          shopFilter === 'patient_tag' ||
+          shopFilter === 'kids_tag' ||
+          shopFilter === 'find_owner_tag'
+        ) {
+          if (p.cardType !== shopFilter) return false;
+        }
+        if (shopFilter === 'cards') {
+          const isCard =
+            p.category === 'card' ||
+            p.cardType === 'nfc_qr_pvc' ||
+            p.cardType === 'metal_nfc' ||
+            p.cardType === 'family_pack';
+          if (!isCard) return false;
+        }
+        if (shopFilter === 'self_print') {
+          const isSelfPrint =
+            p.fulfillmentType === 'self_print' || p.cardType === 'digital_pass' || p.price === 499;
+          if (!isSelfPrint) return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.tagline || '').toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        formatProductTypeLabel(p.cardType).toLowerCase().includes(q)
+      );
+    });
+  }, [page, shopVisibleProducts, activeProducts, shopFilter, searchQuery]);
+
+  const availableTagQuickFilters = useMemo(() => {
+    const counts = new Set(shopVisibleProducts.map((p) => p.cardType));
+    return [
+      { id: 'helmet_tag' as const, label: 'Helmet Tag', present: counts.has('helmet_tag') },
+      { id: 'pet_tag' as const, label: 'Pet Tag', present: counts.has('pet_tag') },
+      { id: 'patient_tag' as const, label: 'Patient Tag', present: counts.has('patient_tag') },
+      { id: 'kids_tag' as const, label: 'Kids Tag', present: counts.has('kids_tag') },
+      { id: 'find_owner_tag' as const, label: 'Find My Owner Tag', present: counts.has('find_owner_tag') },
+    ].filter((item) => item.present);
+  }, [shopVisibleProducts]);
 
   const renderProductCard = (product: ProductItem) => {
     const isSelfPrint =
       product.fulfillmentType === 'self_print' || product.price === 499 || product.cardType === 'digital_pass';
+    const isTag = isSmartTagProduct(product);
+
     return (
-      <div
+      <article
         key={product.id}
-        className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between hover:border-blue-300 transition-colors"
+        className="group bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#354BFF] hover:shadow-md transition-all duration-300"
       >
         <div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md">
-              {product.price === 0
-                ? '3-Day Trial Access'
-                : isSelfPrint
-                  ? 'Self-Print (Print At Your Own)'
-                  : 'Printed & Dispatched'}
-            </span>
-            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-              Made in India
-            </span>
-          </div>
-          <h3 className="mt-4 text-lg font-bold text-slate-950">{product.name}</h3>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">{product.description}</p>
-          <div className="mt-5 flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-mono tabular-nums text-slate-950">
-              {product.price === 0 ? 'Free' : `₹${product.price}`}
-            </span>
-            {product.price > 0 && (
-              <span className="text-xs text-slate-500">
-                {isSelfPrint ? 'Digital CR80 Print Pack' : 'Delivered to Registered Address'}
+          {/* 4:3 Interactive Media (3D Front/Back Flip for Cards & Plans, Magnetic Shimmer Tilt for Smart Tags) */}
+          <ProductMediaCard product={product} />
+
+          <div className="p-6">
+            {/* Muted 12px Uppercase Kicker — No pill container */}
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider">
+              <span className="text-[#354BFF] truncate">
+                {product.badgeText || (isTag ? 'Smart QR + NFC Tag' : 'Health ID Card')}
               </span>
+              <span className="text-slate-400 shrink-0">
+                {product.price === 0 ? '3-Day Trial' : isSelfPrint ? 'Self-Print' : 'Dispatched'}
+              </span>
+            </div>
+
+            <h3 className="mt-2 text-lg font-bold text-[#050505] leading-snug">{product.name}</h3>
+            {product.tagline && (
+              <p className="mt-0.5 text-xs font-medium text-[#2826A2]">{product.tagline}</p>
+            )}
+
+            <div className="mt-4 flex items-baseline justify-between gap-2 border-y border-slate-100 py-3">
+              <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[#050505]">
+                {product.price === 0 ? 'Free' : `₹${product.price}`}
+              </span>
+              <span className="text-[11px] font-medium text-slate-500">
+                {product.price === 0
+                  ? '72-Hour Digital Access'
+                  : isSelfPrint
+                    ? 'CR80 Print Pack'
+                    : 'Free Delivery Ready'}
+              </span>
+            </div>
+
+            {product.description && (
+              <p className="mt-4 text-sm text-slate-600 leading-relaxed line-clamp-3">
+                {product.description}
+              </p>
+            )}
+
+            {(product.features || []).length > 0 && (
+              <ul className="mt-4 space-y-2">
+                {(product.features || []).slice(0, 4).map((feat) => (
+                  <li key={feat} className="text-xs text-slate-700 flex items-start gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#354BFF] shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
-          <ul className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-            {(product.features || []).map((feat) => (
-              <li key={feat} className="text-xs text-slate-700 flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>{feat}</span>
-              </li>
-            ))}
-          </ul>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenPortal}
-          className="mt-6 w-full py-2.5 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors flex items-center justify-center gap-2"
-        >
-          <span>{firebaseUser ? 'Order in Dashboard' : 'Sign In to Order'}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+        <div className="px-6 pb-6 pt-2 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleOpenPortal(product.id)}
+            className="flex-1 py-2.5 px-4 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+          >
+            <span>{firebaseUser ? 'Order in Dashboard' : 'Order Now'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDetailProduct(product)}
+            className="py-2.5 px-3 text-xs font-semibold text-[#11126B] bg-slate-100 hover:bg-[#9CAAF6]/30 rounded-lg transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+            title="View product specifications"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Details</span>
+          </button>
+        </div>
+      </article>
     );
   };
 
   const navLinkClass = (active: boolean) =>
     `transition-colors whitespace-nowrap shrink-0 ${
-      active ? 'text-blue-700 font-semibold underline underline-offset-4' : 'hover:text-slate-900'
+      active ? 'text-[#354BFF] font-semibold underline underline-offset-4' : 'hover:text-[#050505]'
     }`;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-slate-50 text-[#050505] flex flex-col">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-6 py-2.5 flex items-center justify-between gap-6">
           <a
@@ -214,8 +332,8 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={handleOpenPortal}
-              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              onClick={() => handleOpenPortal()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               {firebaseUser ? 'Open Dashboard' : 'Sign In / Register'}
             </button>
@@ -225,141 +343,354 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
 
       <main className="flex-1">
         {(page === 'products' || page === 'shop') && (
-          <section className="max-w-7xl mx-auto px-6 py-12 sm:py-16">
-            <div className="bg-gradient-to-br from-[#0C236B] via-[#11126B] to-[#2826A2] text-white rounded-3xl p-8 sm:p-12 flex flex-col lg:flex-row items-center justify-between gap-8">
-              <div className="max-w-2xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-semibold text-cyan-200 mb-4">
-                  <Award className="w-3.5 h-3.5" />
-                  <span>Proudly Made in India · LIFORA Emergency Health ID</span>
-                </div>
-                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-                  {page === 'shop'
-                    ? 'LIFORA Health ID Official Shop'
-                    : 'LIFORA Smart NFC & QR Medical ID Products'}
-                </h1>
-                <p className="mt-3 text-sm sm:text-base text-slate-200 leading-relaxed">
-                  Choose our ₹499 Self-Print edition to print at your own convenience, or select any physical NFC + QR card plan printed and dispatched straight to your registered address.
-                </p>
-                <div className="mt-6 flex flex-wrap gap-4 text-xs text-cyan-100">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Printer className="w-4 h-4" /> ₹499 Self-Print Available
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Truck className="w-4 h-4" /> Physical Cards Dispatched Across India
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <QrCode className="w-4 h-4" /> Zero-App Tap &amp; Scan
-                  </span>
-                </div>
-              </div>
-              <div className="w-full max-w-sm bg-white/10 border border-white/20 rounded-2xl p-3">
-                <img
-                  src="/assets/aistudio/hero_799d8283.png"
-                  alt="LIFORA Made in India Smart Health ID Cards"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-48 object-contain rounded-xl bg-white"
-                />
-              </div>
-            </div>
-
-            {page === 'shop' && (
-              <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { id: 'all', label: 'All Plans & Cards' },
-                    { id: 'self_print', label: 'Self-Print (₹499 & Trial)' },
-                    { id: 'dispatched', label: 'Printed & Dispatched Cards' },
-                  ].map((tab) => (
+          <>
+            {/* LIFORA Brand Hero Showcase */}
+            <section className="bg-gradient-to-br from-[#11126B] via-[#2826A2] to-[#354BFF] text-white">
+              <div className="max-w-7xl mx-auto px-6 py-12 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+                <div className="lg:col-span-7 space-y-5">
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#56DFFF]">
+                    LIFORA · Smart Emergency Tags &amp; Medical ID Cards · Made in India
+                  </p>
+                  <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.1]">
+                    {page === 'shop'
+                      ? 'One Scan or Tap Protects Every Ride, Child, Pet & Family Member.'
+                      : 'LIFORA Smart NFC & QR Medical Identity Catalogue'}
+                  </h1>
+                  <p className="text-sm sm:text-base text-[#9CAAF6] max-w-2xl leading-relaxed">
+                    Shop weatherproof QR + NFC Helmet Tags, Pet Collar Tags, Patient Care Tags, Kids Bag Tags, and Find My Owner Recovery Tags — all powered by instant no-app access on lifora-care.in.
+                  </p>
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
                     <button
-                      key={tab.id}
                       type="button"
-                      onClick={() => setShopFilter(tab.id as any)}
-                      className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                        shopFilter === tab.id
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
+                      onClick={() => {
+                        setShopFilter('tags');
+                        document.getElementById('shop-catalogue')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="px-5 py-3 text-xs font-bold text-[#050505] bg-[#56DFFF] hover:bg-white rounded-lg transition-colors inline-flex items-center gap-2 whitespace-nowrap"
                     >
-                      {tab.label}
+                      <Tag className="w-4 h-4" />
+                      <span>Explore Smart Tags</span>
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPortal()}
+                      className="px-5 py-3 text-xs font-semibold text-white border border-white/30 hover:bg-white/10 rounded-lg transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <span>{firebaseUser ? 'Go to Checkout Portal' : 'Activate Your Tag'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="pt-2 flex flex-wrap gap-x-6 gap-y-2 text-xs text-white/85">
+                    <span className="inline-flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-[#56DFFF]" /> Zero-App QR + NFC
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Truck className="w-4 h-4 text-[#56DFFF]" /> Pan-India Dispatch
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Printer className="w-4 h-4 text-[#56DFFF]" /> ₹499 Self-Print Option
+                    </span>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500">
-                  Payments accepted: Razorpay, Google Pay &amp; UPI ID · Support: contact@lifora-care.in
-                </p>
-              </div>
-            )}
 
-            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {(page === 'shop' ? filteredShopProducts : activeProducts).length === 0 ? (
-                <div className="md:col-span-2 lg:col-span-3 bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-600">
-                  No plans are currently active in this category. Please check back soon or contact support.
+                <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+                  <div className="group rounded-2xl overflow-hidden border border-white/15 bg-[#050505]/30 aspect-[4/3]">
+                    <img
+                      src={PRODUCT_ASSET_FALLBACKS.helmetTag}
+                      alt="LIFORA Rear Helmet Tag"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                  <div className="group rounded-2xl overflow-hidden border border-white/15 bg-[#050505]/30 aspect-[4/3]">
+                    <img
+                      src={PRODUCT_ASSET_FALLBACKS.findOwnerTag}
+                      alt="LIFORA Find My Owner Tag on DSLR Camera"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                  <div className="group rounded-2xl overflow-hidden border border-white/15 bg-[#050505]/30 aspect-[4/3]">
+                    <img
+                      src={PRODUCT_ASSET_FALLBACKS.petTag}
+                      alt="LIFORA Pet Tag"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                  <div className="group rounded-2xl overflow-hidden border border-white/15 bg-[#050505]/30 aspect-[4/3]">
+                    <img
+                      src={PRODUCT_ASSET_FALLBACKS.kidsTag}
+                      alt="LIFORA Kids Tag"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Filter Toolbar + Product Grid */}
+            <section id="shop-catalogue" className="max-w-7xl mx-auto px-6 py-12 sm:py-16">
+              {page === 'shop' && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 mb-8 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'all', label: `All Shop Products (${shopVisibleProducts.length})` },
+                        { id: 'tags', label: 'All Smart Tags' },
+                        ...availableTagQuickFilters.map((t) => ({ id: t.id, label: t.label })),
+                        { id: 'cards', label: 'Health ID Cards' },
+                        { id: 'self_print', label: 'Self-Print & Trial' },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setShopFilter(tab.id as ShopCategoryTab)}
+                          className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                            shopFilter === tab.id
+                              ? 'bg-[#354BFF] text-white border-[#354BFF]'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative w-full md:w-64 shrink-0">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search tags or cards..."
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#354BFF]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {displayedProducts.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+                  <p className="text-sm font-semibold text-slate-800">
+                    No matching products are currently shown in this category.
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Try another category filter or check back soon for newly published LIFORA products.
+                  </p>
+                  {shopFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopFilter('all');
+                        setSearchQuery('');
+                      }}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg"
+                    >
+                      Show All Products
+                    </button>
+                  )}
                 </div>
               ) : (
-                (page === 'shop' ? filteredShopProducts : activeProducts).map(renderProductCard)
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+                  {displayedProducts.map(renderProductCard)}
+                </div>
               )}
-            </div>
+            </section>
 
-            <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6">
-                <Printer className="w-6 h-6 text-blue-700" />
-                <h3 className="mt-3 text-base font-bold text-slate-900">₹499 Self-Print Plan</h3>
-                <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                  Pay ₹499 once your profile is approved and download standard CR80 artwork to print your Health ID card yourself or at any local print studio.
-                </p>
+            {/* HOW IT WORKS — One Step Process (Branded in LIFORA / Eisora Identity) */}
+            <section className="bg-white border-y border-slate-200 py-14 sm:py-20">
+              <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+                {/* Visual Tag + Smartphone Preview */}
+                <div className="lg:col-span-6">
+                  <div className="bg-gradient-to-br from-[#11126B] via-[#2826A2] to-[#354BFF] rounded-3xl p-6 sm:p-8 text-white grid grid-cols-1 sm:grid-cols-12 gap-6 items-center shadow-lg">
+                    {/* Physical Smart Tag Graphic */}
+                    <div className="sm:col-span-6 bg-white rounded-2xl p-4 text-[#050505] border-2 border-[#56DFFF]">
+                      <div className="bg-[#11126B] text-white rounded-xl p-3 text-center">
+                        <p className="text-[10px] font-bold tracking-widest uppercase text-[#56DFFF]">
+                          IN CASE OF AN EMERGENCY
+                        </p>
+                        <p className="mt-1 text-xs font-bold leading-snug">
+                          FOR MEDICAL &amp; OWNER INFO · SCAN OR TAP
+                        </p>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-3 border border-slate-200 rounded-xl p-2.5 bg-slate-50">
+                        <div className="text-[10px] font-mono leading-tight text-slate-700 space-y-1">
+                          <p className="font-bold text-[#11126B]">ID: LF-8492A</p>
+                          <p>TAG: HELMET / PET</p>
+                          <p className="text-[#354BFF] font-semibold">lifora-care.in</p>
+                        </div>
+                        <div className="w-16 h-16 bg-white border border-slate-300 rounded-lg flex items-center justify-center shrink-0">
+                          <QrCode className="w-12 h-12 text-[#11126B]" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Live Mobile Lookup Preview */}
+                    <div className="sm:col-span-6 bg-white rounded-2xl p-4 text-[#050505] border border-white/20 space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-[11px] font-bold text-[#11126B]">lifora-care.in/p/LF-8492A</span>
+                        <span className="text-[10px] font-bold text-emerald-700">ACTIVE</span>
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-[#050505]">Emergency Response Card</p>
+                        <p className="text-[11px] text-slate-500">Blood: O+ · Allergy: Penicillin</p>
+                      </div>
+                      <div className="bg-[#11126B]/5 border border-[#354BFF]/20 rounded-xl p-2.5 space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#354BFF]">
+                          Primary Emergency Contact
+                        </p>
+                        <div className="flex items-center justify-between text-xs font-bold text-[#050505]">
+                          <span>Family Guardian</span>
+                          <span className="inline-flex items-center gap-1 text-[#354BFF]">
+                            <PhoneCall className="w-3.5 h-3.5" /> Call Now
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* One Step Process Copy */}
+                <div className="lg:col-span-6 space-y-5">
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#354BFF]">
+                    HOW IT WORKS
+                  </p>
+                  <h2 className="text-2xl sm:text-4xl font-bold text-[#050505] tracking-tight">
+                    One Step Process — Zero App Required
+                  </h2>
+                  <p className="text-sm font-semibold text-[#2826A2]">
+                    Instant QR Code Scan, NFC Tap, or Website ID Lookup
+                  </p>
+                  <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                    Spot the LIFORA QR + NFC Tag on a helmet, motorcycle, keychain, pet collar, kid’s backpack, patient wristband, or phone case. Anyone with a smartphone can scan the QR code or tap via NFC to load authorized emergency medical info or owner contact details immediately. Cannot scan the QR? Visit{' '}
+                    <span className="font-semibold text-[#11126B] underline underline-offset-2">
+                      lifora-care.in
+                    </span>{' '}
+                    and enter the Tag ID.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                    <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                      <p className="text-xs font-bold text-[#11126B] flex items-center gap-2">
+                        <QrCode className="w-4 h-4 text-[#354BFF]" /> 01 · QR Code &amp; NFC Tap
+                      </p>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        Opens directly in any iPhone or Android browser with 1-tap guardian calling.
+                      </p>
+                    </div>
+                    <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                      <p className="text-xs font-bold text-[#11126B] flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-[#8B3FF2]" /> 02 · Website ID Lookup
+                      </p>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        Enter any Card Serial or Public Tag ID on lifora-care.in anytime, 24/7.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPortal()}
+                      className="px-6 py-3 text-xs font-bold text-white bg-[#11126B] hover:bg-[#354BFF] rounded-lg transition-colors inline-flex items-center gap-2"
+                    >
+                      <span>{firebaseUser ? 'Manage Tags in Dashboard' : 'Get Your LIFORA Tag'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-2xl p-6">
-                <Truck className="w-6 h-6 text-emerald-700" />
-                <h3 className="mt-3 text-base font-bold text-slate-900">Printed &amp; Dispatched Plans</h3>
-                <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                  All PVC NFC, Executive Metal NFC, and Family Pack plans are precision-printed, NFC-encoded in India, and shipped to your registered address.
-                </p>
+            </section>
+
+            {/* 4-Pillar Dark Brand Band (#050505 Near Black + Eisora Accents) */}
+            <section className="bg-[#050505] text-white py-14 px-6">
+              <div className="max-w-7xl mx-auto">
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-10">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-[#56DFFF]">
+                      BUILT FOR REAL-WORLD EMERGENCIES
+                    </p>
+                    <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight">
+                      Every Tag &amp; Card Backed by LIFORA Clinical Infrastructure
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#9CAAF6]">
+                    Payments: Razorpay · Cashfree · Google Pay · UPI · support: contact@lifora-care.in
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                  <div className="border border-white/10 rounded-2xl p-6 bg-white/[0.03]">
+                    <HeartPulse className="w-6 h-6 text-[#56DFFF]" />
+                    <h3 className="mt-4 text-base font-bold">Golden-Hour Clarity</h3>
+                    <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                      Paramedics see blood group, critical allergies, medications, and ICE contacts before unlocking a phone.
+                    </p>
+                  </div>
+                  <div className="border border-white/10 rounded-2xl p-6 bg-white/[0.03]">
+                    <Award className="w-6 h-6 text-[#354BFF]" />
+                    <h3 className="mt-4 text-base font-bold">Helmet, Kids &amp; Pet Ready</h3>
+                    <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                      UV-waterproof decals, rugged collar rings, and soft school-bag tags designed for everyday Indian conditions.
+                    </p>
+                  </div>
+                  <div className="border border-white/10 rounded-2xl p-6 bg-white/[0.03]">
+                    <ShieldCheck className="w-6 h-6 text-[#8B3FF2]" />
+                    <h3 className="mt-4 text-base font-bold">Privacy &amp; Vault Controls</h3>
+                    <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                      Choose exactly which phone numbers, Health Insurance policies, or Medical Vault folders appear publicly.
+                    </p>
+                  </div>
+                  <div className="border border-white/10 rounded-2xl p-6 bg-white/[0.03]">
+                    <Truck className="w-6 h-6 text-[#9CAAF6]" />
+                    <h3 className="mt-4 text-base font-bold">Dispatched or Self-Print</h3>
+                    <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                      Order physical Smart Tags &amp; PVC/Metal Cards shipped nationwide, or download CR80 prints immediately for ₹499.
+                    </p>
+                  </div>
+                </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-2xl p-6">
-                <ShieldCheck className="w-6 h-6 text-indigo-700" />
-                <h3 className="mt-3 text-base font-bold text-slate-900">Instant Emergency Access</h3>
-                <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                  Share selected blood group, allergies, contacts, Health Insurance policies, and chosen Medical Vault records via lifora-care.in.
-                </p>
-              </div>
-            </div>
-          </section>
+            </section>
+          </>
         )}
 
         {page === 'our-story' && (
           <section className="max-w-5xl mx-auto px-6 py-12 sm:py-16 space-y-10">
             <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-12">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800 mb-4">
-                <Sparkles className="w-3.5 h-3.5" />
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#354BFF] mb-4">
+                <Sparkles className="w-4 h-4" />
                 <span>Made in India · Our Story</span>
               </div>
-              <h1 className="text-3xl sm:text-4xl font-bold text-slate-950 tracking-tight">
+              <h1 className="text-3xl sm:text-4xl font-bold text-[#050505] tracking-tight">
                 Built in India so critical medical truth is never locked behind a phone passcode.
               </h1>
               <p className="mt-4 text-base text-slate-600 leading-relaxed">
-                During a medical emergency, every second inside the Golden Hour determines outcomes. Yet most patients carry locked smartphones, forgotten prescriptions, and scattered insurance papers. LIFORA (lifora-care.in) was created to solve this gap with a Made-in-India physical + digital emergency Health ID that anyone can tap or scan immediately.
+                During a medical emergency or sudden separation, every second determines outcomes. Yet most patients carry locked smartphones, riders ride without helmet IDs, and parents or pet owners worry about everyday safety. LIFORA (lifora-care.in) solves this gap with Made-in-India Smart QR + NFC Tags and Health ID Cards that anyone can tap or scan immediately.
               </p>
 
               <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 pt-8 border-t border-slate-200">
                 <div>
-                  <Smartphone className="w-6 h-6 text-blue-700" />
-                  <h2 className="mt-3 text-base font-bold text-slate-900">Tap or Scan Anywhere</h2>
+                  <Smartphone className="w-6 h-6 text-[#354BFF]" />
+                  <h2 className="mt-3 text-base font-bold text-[#050505]">Tap or Scan Anywhere</h2>
                   <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                     Dual NFC + high-contrast QR ensures paramedics, trauma teams, and good Samaritans can read critical blood group and allergies without installing apps.
                   </p>
                 </div>
                 <div>
-                  <HeartPulse className="w-6 h-6 text-rose-600" />
-                  <h2 className="mt-3 text-base font-bold text-slate-900">Insurance &amp; Vault Ready</h2>
+                  <HeartPulse className="w-6 h-6 text-[#8B3FF2]" />
+                  <h2 className="mt-3 text-base font-bold text-[#050505]">Insurance &amp; Vault Ready</h2>
                   <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                     Patients control whether Health Insurance policies and specific Medical Vault folders (prescriptions, reports, imaging) appear on their emergency link.
                   </p>
                 </div>
                 <div>
-                  <CreditCard className="w-6 h-6 text-emerald-700" />
-                  <h2 className="mt-3 text-base font-bold text-slate-900">Make in India Craftsmanship</h2>
+                  <CreditCard className="w-6 h-6 text-[#11126B]" />
+                  <h2 className="mt-3 text-base font-bold text-[#050505]">Tags &amp; Cards For All</h2>
                   <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                    Designed in Pune, India — offering both instant ₹499 Self-Print cards and durable waterproof PVC or brushed steel NFC cards dispatched nationwide.
+                    From Helmet Tags and Pet Tags to Kids Tags, Patient Tags, Find My Owner Tags, and Executive Health ID Cards dispatched nationwide.
                   </p>
                 </div>
               </div>
@@ -368,15 +699,15 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
                 <button
                   type="button"
                   onClick={() => onNavigate('/shop')}
-                  className="px-5 py-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg inline-flex items-center gap-2"
+                  className="px-5 py-2.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg inline-flex items-center gap-2"
                 >
                   Explore LIFORA Shop
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={handleOpenPortal}
-                  className="px-5 py-2.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg"
+                  onClick={() => handleOpenPortal()}
+                  className="px-5 py-2.5 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 rounded-lg"
                 >
                   Create Your Health ID
                 </button>
@@ -388,21 +719,21 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
         {page === 'faqs' && (
           <section className="max-w-4xl mx-auto px-6 py-12 sm:py-16 space-y-8">
             <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-10">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 mb-3">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#354BFF] mb-3">
                 <HelpCircle className="w-4 h-4" />
                 <span>LIFORA Help Center · Made in India</span>
               </div>
-              <h1 className="text-3xl font-bold text-slate-950 tracking-tight">
+              <h1 className="text-3xl font-bold text-[#050505] tracking-tight">
                 Frequently Asked Questions
               </h1>
               <p className="mt-2 text-sm text-slate-600">
-                Everything you need to know about LIFORA Emergency Health ID cards, self-print vs dispatch plans, Medical Vault sharing, and emergency QR access.
+                Everything you need to know about LIFORA Smart Tags, Emergency Health ID cards, self-print vs dispatch plans, Medical Vault sharing, and emergency QR access.
               </p>
 
               <div className="mt-8 divide-y divide-slate-200 border-y border-slate-200">
                 {[...LIFORA_EXTENDED_FAQS, ...(websiteContent.faqs || [])].map((faq, idx) => (
                   <div key={`${faq.q}-${idx}`} className="py-5">
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900">{faq.q}</h2>
+                    <h2 className="text-sm sm:text-base font-bold text-[#050505]">{faq.q}</h2>
                     <p className="mt-2 text-sm text-slate-600 leading-relaxed">{faq.a}</p>
                   </div>
                 ))}
@@ -410,12 +741,12 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
 
               <div className="mt-8 bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <FileHeart className="w-6 h-6 text-blue-700 shrink-0" />
+                  <FileHeart className="w-6 h-6 text-[#354BFF] shrink-0" />
                   <div>
-                    <p className="text-sm font-bold text-slate-900">Still have questions?</p>
+                    <p className="text-sm font-bold text-[#050505]">Still have questions?</p>
                     <p className="text-xs text-slate-600">
                       Write to us at{' '}
-                      <a href="mailto:contact@lifora-care.in" className="text-blue-700 font-semibold hover:underline">
+                      <a href="mailto:contact@lifora-care.in" className="text-[#354BFF] font-semibold hover:underline">
                         contact@lifora-care.in
                       </a>
                     </p>
@@ -423,8 +754,8 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={handleOpenPortal}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                  onClick={() => handleOpenPortal()}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#2826A2] rounded-lg"
                 >
                   Open Support in Portal
                 </button>
@@ -434,7 +765,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
         )}
       </main>
 
-      <footer className="bg-slate-950 text-slate-300 py-8 px-6">
+      <footer className="bg-[#050505] text-slate-300 border-t border-white/10 py-8 px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
           <div>
             <p className="text-sm font-bold text-white">
@@ -442,7 +773,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
             </p>
             <p className="mt-1 text-slate-400">
               Email:{' '}
-              <a href="mailto:contact@lifora-care.in" className="text-slate-200 hover:underline">
+              <a href="mailto:contact@lifora-care.in" className="text-[#56DFFF] hover:underline">
                 contact@lifora-care.in
               </a>
             </p>
@@ -522,8 +853,95 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
         </div>
       </footer>
 
+      {/* Product Specification Quick-View Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 bg-[#050505]/70 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden border border-slate-200 shadow-2xl">
+            <div className="grid grid-cols-1 md:grid-cols-12">
+              <div className="md:col-span-5 bg-slate-100">
+                <ProductMediaCard
+                  product={detailProduct}
+                  className="md:h-full md:aspect-auto min-h-[240px] border-b-0 md:border-r md:border-slate-100"
+                />
+              </div>
+              <div className="md:col-span-7 p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#354BFF]">
+                      {detailProduct.badgeText || formatProductTypeLabel(detailProduct.cardType)}
+                    </p>
+                    <h3 className="mt-1 text-xl font-bold text-[#050505]">{detailProduct.name}</h3>
+                    {detailProduct.tagline && (
+                      <p className="text-xs font-medium text-[#2826A2]">{detailProduct.tagline}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailProduct(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                    aria-label="Close product details"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-baseline gap-3 border-y border-slate-100 py-3">
+                  <span className="text-3xl font-bold font-mono tabular-nums text-[#050505]">
+                    {detailProduct.price === 0 ? 'Free' : `₹${detailProduct.price}`}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {detailProduct.fulfillmentType === 'self_print'
+                      ? 'Digital Self-Print CR80 Pack'
+                      : 'Printed & Dispatched to Registered Address'}
+                  </span>
+                </div>
+
+                {detailProduct.description && (
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    {detailProduct.description}
+                  </p>
+                )}
+
+                {(detailProduct.features || []).length > 0 && (
+                  <ul className="space-y-1.5">
+                    {(detailProduct.features || []).map((feat) => (
+                      <li key={feat} className="text-xs text-slate-700 flex items-start gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#354BFF] shrink-0 mt-0.5" />
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="pt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = detailProduct.id;
+                      setDetailProduct(null);
+                      handleOpenPortal(id);
+                    }}
+                    className="flex-1 py-2.5 px-4 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg inline-flex items-center justify-center gap-2"
+                  >
+                    <span>{firebaseUser ? 'Proceed to Order' : 'Sign In & Order'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailProduct(null)}
+                    className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showAuthModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#050505]/65 flex items-center justify-center p-4">
           <AuthPanel
             isModal
             onClose={() => setShowAuthModal(false)}

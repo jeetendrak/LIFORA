@@ -265,12 +265,19 @@ service cloud.firestore {
     function isValidProduct(data) {
       return data.id is string && isValidId(data.id) && data.id.size() <= 64
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160))
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && data.price is number && data.price >= 0
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
-        && data.cardType in ['nfc_qr_pvc', 'metal_nfc', 'family_pack', 'digital_pass']
+        && data.cardType in ['nfc_qr_pvc', 'metal_nfc', 'family_pack', 'digital_pass', 'helmet_tag', 'pet_tag', 'patient_tag', 'kids_tag', 'find_owner_tag']
+        && (!('category' in data) || data.category in ['tag', 'card', 'plan'])
         && (!('fulfillmentType' in data) || data.fulfillmentType in ['self_print', 'dispatched'])
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400000))
+        && (!('backImageUrl' in data) || (data.backImageUrl is string && data.backImageUrl.size() <= 400000))
+        && (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 60))
         && (!('features' in data) || (data.features is list && data.features.size() <= 10 && (data.features.size() == 0 || data.features[0] is string)))
+        && (!('showOnShop' in data) || data.showOnShop is bool)
+        && (!('sortOrder' in data) || data.sortOrder is number)
         && data.active is bool
         && data.updatedAt is timestamp;
     }
@@ -744,7 +751,7 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
         && incoming().keys().hasAll(['id', 'name', 'price', 'currency', 'cardType', 'active', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'description', 'price', 'currency', 'cardType', 'fulfillmentType', 'features', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'tagline', 'description', 'price', 'currency', 'cardType', 'category', 'fulfillmentType', 'imageUrl', 'backImageUrl', 'badgeText', 'features', 'showOnShop', 'sortOrder', 'active', 'updatedAt'])
         && incoming().id == productId
         && incoming().updatedAt == request.time
         && hasPermission('productManagement');

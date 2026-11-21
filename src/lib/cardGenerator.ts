@@ -95,12 +95,21 @@ function getFieldTransform(template: CardTemplate, key: TemplateFieldKey): strin
   return ` transform="translate(${dx}, ${dy})"`;
 }
 
-function resolveTemplateTexts(template: CardTemplate) {
+function resolveTemplateTexts(template: CardTemplate, footer?: CardFooterConfig) {
   const ct = template.customTexts || {};
+  const hasTemplateCustomTagline =
+    ct.brandTagline !== undefined &&
+    ct.brandTagline.trim() !== DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline;
+  const resolvedBrandTagline = hasTemplateCustomTagline
+    ? ct.brandTagline!.trim()
+    : footer?.logoTagline !== undefined
+      ? footer.logoTagline.trim()
+      : (ct.brandTagline ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline).trim();
+
   return {
     brandTitle: (ct.brandTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTitle).trim(),
     brandSup: (ct.brandSup ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandSup).trim(),
-    brandTagline: (ct.brandTagline ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline).trim(),
+    brandTagline: resolvedBrandTagline,
     sashLine1: (ct.sashLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1).trim(),
     sashLine2: (ct.sashLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2).trim(),
     bloodGroupLabel: (ct.bloodGroupLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel).trim(),
@@ -251,7 +260,7 @@ export async function generateCardFrontSvg(params: {
     template.backgroundStyle !== 'clean_pearl' ||
     template.id === 'tpl_lifora_signature' ||
     Boolean(customFrontUrl || customBackUrl || template.customTexts || template.fieldOffsets || template.layoutOptions);
-  const ct = resolveTemplateTexts(template);
+  const ct = resolveTemplateTexts(template, footer);
   const lo = resolveLayoutOptions(template);
 
   const showNfcIcon = footer.showNfcIcon !== false;
@@ -616,8 +625,8 @@ export async function generateCardFrontSvg(params: {
       <path d="M54 8 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.2" fill="none" stroke-linecap="round" />
       <path d="M54 1 a23 23 0 0 1 23 23" stroke="#56DFFF" stroke-width="2.8" fill="none" stroke-linecap="round" />
       <text x="80" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="42" font-weight="800" letter-spacing="1"><tspan fill="#11126B">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#11126B">RA</tspan></text>
-      <text x="246" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">TM</text>
-      <text x="80" y="77" fill="#1E3A8A" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
+      <text x="246" y="22" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="700">${escapeXml(ct.brandSup || 'TM')}</text>
+      <text x="80" y="77" fill="#1E3A8A" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">${escapeXml(ct.brandTagline)}</text>
     </g>
 
     <!-- Cardholder Identity Block -->

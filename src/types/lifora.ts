@@ -454,15 +454,33 @@ export interface CardRecord {
   updatedAt?: unknown;
 }
 
+export type ProductCardType =
+  | 'nfc_qr_pvc'
+  | 'metal_nfc'
+  | 'family_pack'
+  | 'digital_pass'
+  | 'helmet_tag'
+  | 'pet_tag'
+  | 'patient_tag'
+  | 'kids_tag'
+  | 'find_owner_tag';
+
 export interface ProductItem {
   id: string;
   name: string;
+  tagline?: string;
   description?: string;
   price: number;
   currency: string;
-  cardType: 'nfc_qr_pvc' | 'metal_nfc' | 'family_pack' | 'digital_pass';
+  cardType: ProductCardType;
+  category?: 'tag' | 'card' | 'plan';
   fulfillmentType?: 'self_print' | 'dispatched';
+  imageUrl?: string;
+  backImageUrl?: string;
+  badgeText?: string;
   features?: string[];
+  showOnShop?: boolean;
+  sortOrder?: number;
   active: boolean;
   updatedAt?: unknown;
 }
@@ -589,6 +607,7 @@ export interface CardTemplate {
 }
 
 export interface CardFooterConfig {
+  logoTagline?: string;
   websiteUrl: string;
   contactNumber: string;
   promoMessage: string;
@@ -825,6 +844,7 @@ export interface MedicalFile {
 }
 
 export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
+  logoTagline: 'Tap or Scan to Access Medical Information',
   websiteUrl: 'https://lifora-care.in',
   contactNumber: '',
   promoMessage: 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD',
@@ -920,58 +940,218 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentMethodsConfig = {
 
 export const DEFAULT_PRODUCTS: ProductItem[] = [
   {
-    id: 'prod_trial_3day',
-    name: 'LIFORA 3-Day Trial Plan',
-    description: '3-day trial Health ID activation (QR + Public Emergency Profile). Valid for 3 days only.',
-    price: 0,
+    id: 'prod_helmet_tag',
+    name: 'LIFORA Helmet Tag',
+    tagline: 'Rider & Cycling Emergency QR + NFC Decal',
+    description:
+      'High-visibility 3M weatherproof smart QR + NFC tag engineered for motorcycle and cycling helmets. First responders scan or tap without unlocking your phone to see blood group, allergies, and ICE contacts.',
+    price: 399,
     currency: 'INR',
-    cardType: 'digital_pass',
-    fulfillmentType: 'self_print',
-    features: ['3-Day Full Public Profile', 'QR Card Preview', 'Auto-Expires After 3 Days'],
+    cardType: 'helmet_tag',
+    category: 'tag',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Rider Safety',
+    features: [
+      '3M Weatherproof UV & Rain Resistant Sticker + NFC',
+      'Instant Golden-Hour Blood Group & Allergy Lookup',
+      '1-Tap Calling to Emergency Contacts on lifora-care.in',
+      'Pack of 2 Matching Helmet Side + Rear Tags',
+    ],
+    showOnShop: true,
+    sortOrder: 1,
+    active: true,
+  },
+  {
+    id: 'prod_pet_tag',
+    name: 'LIFORA Pet Tag',
+    tagline: 'Smart Collar QR + NFC Pet Recovery Tag',
+    description:
+      'Featherweight anodized & epoxy-sealed collar tag for dogs and cats. Anyone finding your pet scans the QR or taps NFC to view owner phone numbers, vaccination alerts, and vet notes instantly.',
+    price: 449,
+    currency: 'INR',
+    cardType: 'pet_tag',
+    category: 'tag',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Pet Recovery',
+    features: [
+      'Waterproof & Chew-Resistant Steel Ring Tag',
+      'Instant Owner Call & WhatsApp Recovery Link',
+      'Dietary, Medication & Veterinarian Alerts',
+      'Zero App Required for Finders to Scan',
+    ],
+    showOnShop: true,
+    sortOrder: 2,
+    active: true,
+  },
+  {
+    id: 'prod_patient_tag',
+    name: 'LIFORA Patient Tag',
+    tagline: 'Senior, Alzheimer’s & Chronic Care Smart Tag',
+    description:
+      'Designed for elderly parents, cardiac, diabetes, and memory-care patients. Clips easily onto wristbands, lanyards, or walking aids so hospital staff and helpers access full emergency care instructions immediately.',
+    price: 499,
+    currency: 'INR',
+    cardType: 'patient_tag',
+    category: 'tag',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Clinical Care',
+    features: [
+      'High-Contrast Medical Emblem + Dual QR & NFC',
+      'Displays Conditions, Daily Meds & Doctor Info',
+      'Links Directly to Family Caregiver Numbers',
+      'Includes Health Insurance & Vault Sharing Options',
+    ],
+    showOnShop: true,
+    sortOrder: 3,
+    active: true,
+  },
+  {
+    id: 'prod_kids_tag',
+    name: 'LIFORA Kids Tag',
+    tagline: 'School Bag, Excursion & Child Safety Tag',
+    description:
+      'Clip-on smart safety tag for school backpacks, sports kits, and field trips. Connects trusted adults or school staff immediately with parents while keeping home privacy fully controlled by parents.',
+    price: 399,
+    currency: 'INR',
+    cardType: 'kids_tag',
+    category: 'tag',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Child Safety',
+    features: [
+      'Child-Safe Rounded Silicone Sleeve & Lanyard Loop',
+      'Parent & Guardian Multi-Contact Emergency Directory',
+      'Food & Peanut Allergy Red-Flag Alerts',
+      'Privacy Toggle Controlled from Parent Dashboard',
+    ],
+    showOnShop: true,
+    sortOrder: 4,
+    active: true,
+  },
+  {
+    id: 'prod_find_owner_tag',
+    name: 'LIFORA Find My Owner Tag',
+    tagline: 'Universal Luggage, Keys, Laptop & Gadget Recovery',
+    description:
+      'Never lose keys, travel suitcases, camera bags, helmets, or vehicle documents. Finders simply scan the QR or tap NFC to contact the owner securely via your active LIFORA profile without app downloads.',
+    price: 349,
+    currency: 'INR',
+    cardType: 'find_owner_tag',
+    category: 'tag',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Lost & Found',
+    features: [
+      'Heavy-Duty Keyring Fob + Back-of-Device Decal',
+      'Works Anywhere Globally on Any Smartphone Camera',
+      'Instant Owner Contact & Custom Finder Instructions',
+      'Pause or Deactivate Tag Anytime in 1 Click',
+    ],
+    showOnShop: true,
+    sortOrder: 5,
+    active: true,
+  },
+  {
+    id: 'prod_nfc_pvc',
+    name: 'LIFORA Smart Health ID (PVC + NFC + QR)',
+    tagline: 'Waterproof ISO CR80 Medical Identity Card',
+    description:
+      'Waterproof CR80 medical card with dual NFC chip and high-contrast QR code, professionally printed & dispatched to your registered address.',
+    price: 799,
+    currency: 'INR',
+    cardType: 'nfc_qr_pvc',
+    category: 'card',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Most Popular Card',
+    features: [
+      'Dual NFC + QR Access',
+      'Printed & Dispatched to Registered Address',
+      'Free Lifetime Medical Profile Updates',
+    ],
+    showOnShop: true,
+    sortOrder: 6,
+    active: true,
+  },
+  {
+    id: 'prod_metal_nfc',
+    name: 'LIFORA Executive Metal Health ID',
+    tagline: 'Precision Brushed Steel NFC + QR Card',
+    description:
+      'Laser-etched brushed steel NFC & QR medical credential built for extreme durability and dispatched to your registered address.',
+    price: 1299,
+    currency: 'INR',
+    cardType: 'metal_nfc',
+    category: 'card',
+    fulfillmentType: 'dispatched',
+    badgeText: 'Executive Metal',
+    features: [
+      'Anodized Steel Core',
+      'Priority Printing & Dispatch',
+      '24/7 Instant Credential Revocation',
+    ],
+    showOnShop: true,
+    sortOrder: 7,
+    active: true,
+  },
+  {
+    id: 'prod_family_pack',
+    name: 'LIFORA Family Care Pack (4 Cards)',
+    tagline: 'Complete Family Protection Bundle',
+    description:
+      'Four linked smart Health ID cards for parents, children, and senior dependents, printed and dispatched to your registered address.',
+    price: 1699,
+    currency: 'INR',
+    cardType: 'family_pack',
+    category: 'card',
+    fulfillmentType: 'dispatched',
+    badgeText: '4-Card Bundle',
+    features: [
+      '4 Independent Patient Profiles',
+      'Printed & Dispatched to Registered Address',
+      'Priority Customer Support',
+    ],
+    showOnShop: true,
+    sortOrder: 8,
     active: true,
   },
   {
     id: 'prod_self_print_499',
     name: 'LIFORA Self-Print Health ID (Print At Your Own)',
-    description: 'Download high-resolution CR80 card artwork & print at home or any local print shop. Instant public profile & vault activation.',
+    tagline: 'Instant Digital CR80 Print-Ready Pack',
+    description:
+      'Download high-resolution CR80 card artwork & print at home or any local print shop. Instant public profile & Medical Vault activation.',
     price: 499,
     currency: 'INR',
     cardType: 'digital_pass',
+    category: 'plan',
     fulfillmentType: 'self_print',
-    features: ['Self-Print CR80 PDF & PNG', 'Active Public Emergency QR Link', 'Unlimited Profile Updates'],
+    badgeText: 'Self-Print',
+    features: [
+      'Self-Print CR80 PDF & PNG',
+      'Active Public Emergency QR Link',
+      'Unlimited Profile Updates',
+    ],
+    showOnShop: true,
+    sortOrder: 9,
     active: true,
   },
   {
-    id: 'prod_nfc_pvc',
-    name: 'LIFORA Smart Health ID (Printed & Dispatched PVC + NFC + QR)',
-    description: 'Waterproof CR80 medical card with dual NFC chip and high-contrast QR code, professionally printed & dispatched to your registered address.',
-    price: 799,
+    id: 'prod_trial_3day',
+    name: 'LIFORA 3-Day Trial Plan',
+    tagline: 'Free 72-Hour Digital Emergency Profile',
+    description:
+      '3-day trial Health ID activation (QR + Public Emergency Profile). Valid for 3 days only.',
+    price: 0,
     currency: 'INR',
-    cardType: 'nfc_qr_pvc',
-    fulfillmentType: 'dispatched',
-    features: ['Dual NFC + QR Access', 'Printed & Dispatched to Registered Address', 'Free Profile Updates'],
-    active: true,
-  },
-  {
-    id: 'prod_metal_nfc',
-    name: 'LIFORA Executive Metal Health ID (Printed & Dispatched)',
-    description: 'Laser-etched brushed steel NFC & QR medical credential built for extreme durability and dispatched to your registered address.',
-    price: 1299,
-    currency: 'INR',
-    cardType: 'metal_nfc',
-    fulfillmentType: 'dispatched',
-    features: ['Anodized Steel Core', 'Priority Printing & Dispatch', '24/7 Credential Revocation'],
-    active: true,
-  },
-  {
-    id: 'prod_family_pack',
-    name: 'LIFORA Family Care Pack (4 Printed & Dispatched Cards)',
-    description: 'Four linked smart Health ID cards for parents, children, and senior dependents, printed and dispatched to your registered address.',
-    price: 1699,
-    currency: 'INR',
-    cardType: 'family_pack',
-    fulfillmentType: 'dispatched',
-    features: ['4 Independent Patient Profiles', 'Printed & Dispatched to Registered Address', 'Priority Support'],
+    cardType: 'digital_pass',
+    category: 'plan',
+    fulfillmentType: 'self_print',
+    badgeText: '3-Day Free Trial',
+    features: [
+      '3-Day Full Public Profile',
+      'QR Card Preview',
+      'Auto-Expires After 3 Days',
+    ],
+    showOnShop: true,
+    sortOrder: 10,
     active: true,
   },
 ];

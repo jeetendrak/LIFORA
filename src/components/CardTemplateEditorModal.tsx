@@ -102,7 +102,7 @@ const BACK_MOVABLE_FIELDS: MovableFieldSpec[] = [
 const FRONT_TEXT_FIELDS: { key: keyof TemplateCustomTexts; label: string; placeholder: string }[] = [
   { key: 'brandTitle', label: 'Header Brand Title', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTitle },
   { key: 'brandSup', label: 'Brand Superscript', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandSup },
-  { key: 'brandTagline', label: 'Header Tagline', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline },
+  { key: 'brandTagline', label: 'Tagline Below Logo', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline },
   { key: 'sashLine1', label: 'Top-Right Sash Line 1', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1 },
   { key: 'sashLine2', label: 'Top-Right Sash Line 2', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2 },
   { key: 'bloodGroupLabel', label: 'Blood Group Prefix Label', placeholder: DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel },
@@ -167,10 +167,19 @@ export function CardTemplateEditorModal({
       setDraft(null);
       return;
     }
+    const resolvedDefaultTagline =
+      template.customTexts?.brandTagline !== undefined &&
+      template.customTexts.brandTagline.trim() !== DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline
+        ? template.customTexts.brandTagline
+        : (footerConfig.logoTagline ?? template.customTexts?.brandTagline ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline);
     setDraft({
       ...template,
       backgroundStyle: 'signature_emergency',
-      customTexts: { ...DEFAULT_TEMPLATE_CUSTOM_TEXTS, ...(template.customTexts || {}) },
+      customTexts: {
+        ...DEFAULT_TEMPLATE_CUSTOM_TEXTS,
+        ...(template.customTexts || {}),
+        brandTagline: resolvedDefaultTagline,
+      },
       layoutOptions: { ...DEFAULT_TEMPLATE_LAYOUT_OPTIONS, ...(template.layoutOptions || {}) },
       fieldOffsets: { ...(template.fieldOffsets || {}) },
       showCaduceus: template.showCaduceus !== false,
@@ -182,7 +191,7 @@ export function CardTemplateEditorModal({
     setShowGuides(true);
     setErrorMsg(null);
     setSaving(false);
-  }, [isOpen, template]);
+  }, [isOpen, template, footerConfig.logoTagline]);
 
   const previewPatient = useMemo<PatientProfile>(() => {
     const base = samplePatient || SAMPLE_PREVIEW_PATIENT;

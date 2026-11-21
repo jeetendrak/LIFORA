@@ -61,10 +61,25 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       collection(db, 'products'),
       (snap) => {
         if (!snap.empty) {
+          const defaultMap = new Map(DEFAULT_PRODUCTS.map((dp) => [dp.id, dp]));
           const mapped: ProductItem[] = snap.docs.map((d) => {
             const p = d.data() as ProductItem;
+            const fallback = defaultMap.get(p.id);
+            const inferredCategory =
+              p.category ||
+              fallback?.category ||
+              (['helmet_tag', 'pet_tag', 'patient_tag', 'kids_tag', 'find_owner_tag'].includes(p.cardType)
+                ? 'tag'
+                : p.cardType === 'digital_pass'
+                  ? 'plan'
+                  : 'card');
             return {
               ...p,
+              category: inferredCategory,
+              tagline: p.tagline ?? fallback?.tagline,
+              badgeText: p.badgeText ?? fallback?.badgeText,
+              showOnShop: p.showOnShop !== false,
+              sortOrder: typeof p.sortOrder === 'number' ? p.sortOrder : (fallback?.sortOrder ?? 50),
               fulfillmentType: (
                 p.fulfillmentType ||
                 (p.id === 'prod_self_print_499' || p.id === 'prod_trial_3day'
@@ -79,6 +94,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               mapped.push(defProd);
             }
           }
+          mapped.sort((a, b) => (a.sortOrder ?? 50) - (b.sortOrder ?? 50));
           setProducts(mapped);
         }
       },

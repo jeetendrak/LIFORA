@@ -53,6 +53,7 @@ import {
   updateCustomerPatientFields,
   upsertPatientProfile,
 } from '../lib/firestoreApi';
+import { formatProductTypeLabel } from '../lib/shopProductAssets';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
@@ -79,6 +80,7 @@ import {
 import { CardArtworkStudio } from './CardArtworkStudio';
 import { CardPhotoEditorModal } from './CardPhotoEditorModal';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
+import { ProductMediaCard } from './ProductMediaCard';
 import { SearchFilterBar } from './SearchFilterBar';
 import { SupportTicketThread } from './SupportTicketThread';
 
@@ -467,6 +469,17 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     if (activeProducts.length === 0) {
       if (selectedProductId !== '') setSelectedProductId('');
       return;
+    }
+    try {
+      const preferred = sessionStorage.getItem('lifora_preferred_product_id');
+      if (preferred && activeProducts.some((p) => p.id === preferred)) {
+        sessionStorage.removeItem('lifora_preferred_product_id');
+        setSelectedProductId(preferred);
+        setTab('orders');
+        return;
+      }
+    } catch {
+      // Ignore storage access errors
     }
     if (!activeProducts.some((p) => p.id === selectedProductId)) {
       setSelectedProductId(activeProducts[0].id);
@@ -3877,12 +3890,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     </div>
 
                     {selectedProduct && (
-                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900">{selectedProduct.name}</span>
-                          <span className="font-mono font-bold text-[#11126B]">
-                            {selectedProduct.currency} {selectedProduct.price}
-                          </span>
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-xs">
+                        <div className="flex items-start gap-3">
+                          <ProductMediaCard
+                            product={selectedProduct}
+                            compact
+                            className="w-28 rounded-lg border border-slate-200 bg-white shrink-0 border-b"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900 truncate">{selectedProduct.name}</span>
+                              <span className="font-mono font-bold text-[#11126B] shrink-0">
+                                {selectedProduct.currency} {selectedProduct.price}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-medium text-[#354BFF]">
+                              {formatProductTypeLabel(selectedProduct.cardType)}
+                            </p>
+                          </div>
                         </div>
                         {selectedProduct.description && (
                           <p className="text-slate-600">{selectedProduct.description}</p>

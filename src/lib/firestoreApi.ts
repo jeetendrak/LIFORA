@@ -905,19 +905,58 @@ export async function saveSystemSetting(
 
 export async function saveProduct(product: ProductItem, actorRole: UserRole): Promise<void> {
   try {
-    await setDoc(doc(db, 'products', product.id), {
-      ...product,
+    const cleanPayload: Record<string, unknown> = {
+      id: product.id,
+      name: product.name,
+      price: Number(product.price) || 0,
+      currency: product.currency || 'INR',
+      cardType: product.cardType,
+      active: product.active !== false,
+      showOnShop: product.showOnShop !== false,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (product.tagline?.trim()) cleanPayload.tagline = product.tagline.trim();
+    if (product.description?.trim()) cleanPayload.description = product.description.trim();
+    if (product.category) cleanPayload.category = product.category;
+    if (product.fulfillmentType) cleanPayload.fulfillmentType = product.fulfillmentType;
+    if (product.imageUrl?.trim()) cleanPayload.imageUrl = product.imageUrl.trim();
+    if (product.backImageUrl?.trim()) cleanPayload.backImageUrl = product.backImageUrl.trim();
+    if (product.badgeText?.trim()) cleanPayload.badgeText = product.badgeText.trim();
+    if (Array.isArray(product.features)) {
+      cleanPayload.features = product.features
+        .map((f) => String(f).trim())
+        .filter(Boolean)
+        .slice(0, 10);
+    }
+    if (typeof product.sortOrder === 'number' && !Number.isNaN(product.sortOrder)) {
+      cleanPayload.sortOrder = product.sortOrder;
+    }
+
+    await setDoc(doc(db, 'products', product.id), cleanPayload);
     await writeAuditLog({
       actorRole,
       action: 'PRODUCT_SAVED',
       category: 'productManagement',
       resourceId: product.id,
-      updatedValue: `${product.name} (${product.currency} ${product.price})`,
+      updatedValue: `${product.name} (${product.currency} ${product.price}) · shop=${cleanPayload.showOnShop ? 'shown' : 'hidden'} · active=${cleanPayload.active ? 'enabled' : 'disabled'}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `products/${product.id}`);
+  }
+}
+
+export async function deleteProduct(productId: string, actorRole: UserRole): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'products', productId));
+    await writeAuditLog({
+      actorRole,
+      action: 'PRODUCT_DELETED',
+      category: 'productManagement',
+      resourceId: productId,
+      updatedValue: 'deleted',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `products/${productId}`);
   }
 }
 

@@ -200,17 +200,37 @@
     },
     "Product": {
       "title": "Product",
-      "description": "LIFORA Health ID card product catalogue entry.",
+      "description": "LIFORA Health ID card & smart tag product catalogue entry.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
         "description": { "type": "string", "maxLength": 500 },
         "price": { "type": "number" },
         "currency": { "type": "string", "maxLength": 10 },
-        "cardType": { "type": "string", "enum": ["nfc_qr_pvc", "metal_nfc", "family_pack", "digital_pass"] },
+        "cardType": {
+          "type": "string",
+          "enum": [
+            "nfc_qr_pvc",
+            "metal_nfc",
+            "family_pack",
+            "digital_pass",
+            "helmet_tag",
+            "pet_tag",
+            "patient_tag",
+            "kids_tag",
+            "find_owner_tag"
+          ]
+        },
+        "category": { "type": "string", "enum": ["tag", "card", "plan"] },
         "fulfillmentType": { "type": "string", "enum": ["self_print", "dispatched"] },
+        "imageUrl": { "type": "string", "maxLength": 400000 },
+        "backImageUrl": { "type": "string", "maxLength": 400000 },
+        "badgeText": { "type": "string", "maxLength": 60 },
         "features": { "type": "array" },
+        "showOnShop": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
         "active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
