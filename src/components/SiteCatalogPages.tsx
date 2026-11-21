@@ -71,7 +71,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
     }
   };
 
-  const activeProducts = products.filter((p) => p.active);
+  const activeProducts = products.filter((p) => p.active !== false);
   const filteredShopProducts = activeProducts.filter((p) => {
     if (shopFilter === 'all') return true;
     const fType = p.fulfillmentType || (p.price === 499 || p.cardType === 'digital_pass' ? 'self_print' : 'dispatched');
@@ -291,7 +291,13 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
             )}
 
             <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {(page === 'shop' ? filteredShopProducts : activeProducts).map(renderProductCard)}
+              {(page === 'shop' ? filteredShopProducts : activeProducts).length === 0 ? (
+                <div className="md:col-span-2 lg:col-span-3 bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-600">
+                  No plans are currently active in this category. Please check back soon or contact support.
+                </div>
+              ) : (
+                (page === 'shop' ? filteredShopProducts : activeProducts).map(renderProductCard)
+              )}
             </div>
 
             <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">

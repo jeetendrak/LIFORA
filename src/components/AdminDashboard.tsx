@@ -6,6 +6,8 @@ import {
   Bell,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CreditCard,
   Crop,
   Download,
@@ -18,7 +20,9 @@ import {
   LifeBuoy,
   Lock,
   LogOut,
+  Menu,
   Palette,
+  Power,
   Printer,
   QrCode,
   RefreshCw,
@@ -121,6 +125,7 @@ async function readTemplateImageAsDataUrl(file: File): Promise<string> {
 export interface ExtraTabItem {
   id: string;
   label: string;
+  group?: string;
   icon: React.ReactNode;
 }
 
@@ -141,24 +146,32 @@ export interface AdminSharedData {
   auditLogs: AuditLogEntry[];
 }
 
-const ADMIN_TABS: { id: string; label: string; perm?: PermissionKey; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', icon: <BarChart3 className="w-4 h-4" /> },
-  { id: 'customers', label: 'Customers', perm: 'userManagement', icon: <Users className="w-4 h-4" /> },
-  { id: 'patients', label: 'Patients', perm: 'patientManagement', icon: <Building2 className="w-4 h-4" /> },
-  { id: 'orders', label: 'Orders', perm: 'paymentManagement', icon: <ShoppingBag className="w-4 h-4" /> },
-  { id: 'payments', label: 'Payments', perm: 'paymentManagement', icon: <CreditCard className="w-4 h-4" /> },
-  { id: 'cards', label: 'Cards', perm: 'cardManagement', icon: <Layers className="w-4 h-4" /> },
-  { id: 'card-production', label: 'Card Production', perm: 'cardProduction', icon: <Printer className="w-4 h-4" /> },
-  { id: 'approved-cards', label: 'Approved Cards', perm: 'cardProduction', icon: <CheckCircle2 className="w-4 h-4" /> },
-  { id: 'public-profiles', label: 'Public Profiles', perm: 'publicProfileManagement', icon: <QrCode className="w-4 h-4" /> },
-  { id: 'products', label: 'Products', perm: 'productManagement', icon: <ShoppingBag className="w-4 h-4" /> },
-  { id: 'website-content', label: 'Website Content', perm: 'websiteManagement', icon: <Settings className="w-4 h-4" /> },
-  { id: 'branding', label: 'Branding', perm: 'brandingManagement', icon: <Palette className="w-4 h-4" /> },
-  { id: 'form-field-policies', label: 'Mandatory Field Settings', perm: 'patientManagement', icon: <Sliders className="w-4 h-4" /> },
-  { id: 'languages', label: 'Language Management', perm: 'translationManagement', icon: <Globe className="w-4 h-4" /> },
-  { id: 'reports', label: 'Reports', perm: 'reports', icon: <FileText className="w-4 h-4" /> },
-  { id: 'support', label: 'Support', perm: 'support', icon: <LifeBuoy className="w-4 h-4" /> },
-  { id: 'activity-logs', label: 'Activity Logs', icon: <Activity className="w-4 h-4" /> },
+interface AdminTabDef {
+  id: string;
+  label: string;
+  group: string;
+  perm?: PermissionKey;
+  icon: React.ReactNode;
+}
+
+const ADMIN_TABS: AdminTabDef[] = [
+  { id: 'overview', label: 'Overview', group: 'Command Center', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'customers', label: 'Customers', group: 'Patients & Identity', perm: 'userManagement', icon: <Users className="w-4 h-4" /> },
+  { id: 'patients', label: 'Patients', group: 'Patients & Identity', perm: 'patientManagement', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'public-profiles', label: 'Public Profiles', group: 'Patients & Identity', perm: 'publicProfileManagement', icon: <QrCode className="w-4 h-4" /> },
+  { id: 'products', label: 'Plans & Products', group: 'Plans, Billing & Cards', perm: 'productManagement', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'orders', label: 'Orders', group: 'Plans, Billing & Cards', perm: 'paymentManagement', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'payments', label: 'Payments & Gateways', group: 'Plans, Billing & Cards', perm: 'paymentManagement', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'cards', label: 'Cards Registry', group: 'Plans, Billing & Cards', perm: 'cardManagement', icon: <Layers className="w-4 h-4" /> },
+  { id: 'card-production', label: 'Card Studio & Templates', group: 'Plans, Billing & Cards', perm: 'cardProduction', icon: <Printer className="w-4 h-4" /> },
+  { id: 'approved-cards', label: 'Approved Cards', group: 'Plans, Billing & Cards', perm: 'cardProduction', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'website-content', label: 'Website Content', group: 'Website & Policies', perm: 'websiteManagement', icon: <Settings className="w-4 h-4" /> },
+  { id: 'branding', label: 'Branding & Logo', group: 'Website & Policies', perm: 'brandingManagement', icon: <Palette className="w-4 h-4" /> },
+  { id: 'form-field-policies', label: 'Mandatory Fields', group: 'Website & Policies', perm: 'patientManagement', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'languages', label: 'Language Management', group: 'Website & Policies', perm: 'translationManagement', icon: <Globe className="w-4 h-4" /> },
+  { id: 'support', label: 'Support Desk', group: 'Support & Logs', perm: 'support', icon: <LifeBuoy className="w-4 h-4" /> },
+  { id: 'reports', label: 'Reports & Exports', group: 'Support & Logs', perm: 'reports', icon: <FileText className="w-4 h-4" /> },
+  { id: 'activity-logs', label: 'Activity Logs', group: 'Support & Logs', icon: <Activity className="w-4 h-4" /> },
 ];
 
 export function AdminDashboard({
@@ -181,6 +194,14 @@ export function AdminDashboard({
   } = useSettings();
 
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [navSearch, setNavSearch] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({
+    'Website & Policies': true,
+    'Support & Logs': false,
+    'System & Security': true,
+    'Platform Infrastructure': true,
+  });
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [patients, setPatients] = useState<PatientProfile[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -258,11 +279,15 @@ export function AdminDashboard({
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
   const [translationDraft, setTranslationDraft] = useState(translations);
 
-  // New Product form
+  // New / Edit Plan & Product form
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
+  const [prodDesc, setProdDesc] = useState('');
   const [prodPrice, setProdPrice] = useState('499');
   const [prodType, setProdType] = useState<ProductItem['cardType']>('nfc_qr_pvc');
   const [prodFulfillment, setProdFulfillment] = useState<'self_print' | 'dispatched'>('dispatched');
+  const [prodActive, setProdActive] = useState(true);
+  const [togglingProductId, setTogglingProductId] = useState<string | null>(null);
 
   // Template editor
   const [tplName, setTplName] = useState('Custom Brand Card Template');
@@ -890,133 +915,288 @@ export function AdminDashboard({
   };
 
   const visibleAdminTabs = ADMIN_TABS.filter((t) => !t.perm || hasPermission(t.perm));
+  const normalizedExtraTabs: AdminTabDef[] = extraTabs.map((t) => ({
+    id: t.id,
+    label: t.label,
+    group: t.group || 'Super Admin Governance',
+    icon: t.icon,
+  }));
+  const allAvailableTabs = [...visibleAdminTabs, ...normalizedExtraTabs];
+  const activeTabMeta =
+    allAvailableTabs.find((t) => t.id === activeTab) || {
+      id: activeTab,
+      label: activeTab.replace(/-/g, ' '),
+      group: workspaceMode === 'super_admin' ? 'Super Admin Console' : 'Admin Console',
+      icon: <BarChart3 className="w-4 h-4" />,
+    };
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Sidebar */}
-      <aside className="w-64 bg-slate-950 text-slate-200 flex flex-col shrink-0 no-print">
-        <div className="px-4 py-4 border-b border-slate-800">
-          <div className="w-full bg-white rounded-xl px-3 py-2 flex items-center justify-center">
+  const navQuery = navSearch.trim().toLowerCase();
+  const groupedAdminSections = useMemo(() => {
+    const order = [
+      'Command Center',
+      'Patients & Identity',
+      'Plans, Billing & Cards',
+      'Website & Policies',
+      'Support & Logs',
+      'Access & Governance',
+      'System & Security',
+      'Platform Infrastructure',
+      'Super Admin Governance',
+    ];
+    const map = new Map<string, { group: string; isSuperGroup: boolean; items: AdminTabDef[] }>();
+    for (const item of visibleAdminTabs) {
+      if (navQuery && !item.label.toLowerCase().includes(navQuery) && !item.group.toLowerCase().includes(navQuery)) {
+        continue;
+      }
+      if (!map.has(item.group)) map.set(item.group, { group: item.group, isSuperGroup: false, items: [] });
+      map.get(item.group)!.items.push(item);
+    }
+    for (const item of normalizedExtraTabs) {
+      if (navQuery && !item.label.toLowerCase().includes(navQuery) && !item.group.toLowerCase().includes(navQuery)) {
+        continue;
+      }
+      if (!map.has(item.group)) map.set(item.group, { group: item.group, isSuperGroup: true, items: [] });
+      map.get(item.group)!.items.push(item);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => (order.indexOf(a.group) === -1 ? 99 : order.indexOf(a.group)) - (order.indexOf(b.group) === -1 ? 99 : order.indexOf(b.group))
+    );
+  }, [visibleAdminTabs, normalizedExtraTabs, navQuery]);
+
+  const handleSelectTab = (tabId: string) => {
+    setActiveTab(tabId);
+    setMobileNavOpen(false);
+    const meta = allAvailableTabs.find((t) => t.id === tabId);
+    if (meta?.group) {
+      setCollapsedGroups((prev) => ({ ...prev, [meta.group]: false }));
+    }
+  };
+
+  useEffect(() => {
+    const meta = allAvailableTabs.find((t) => t.id === activeTab);
+    if (meta?.group && collapsedGroups[meta.group]) {
+      setCollapsedGroups((prev) => ({ ...prev, [meta.group]: false }));
+    }
+  }, [activeTab]);
+
+  const approvedCardsCount = patients.filter((p) => p.userCardApproved === true).length;
+  const approvalRequestsPendingCount = patients.filter(
+    (p) => p.approvalRequested && p.cardStatus === 'pending_payment' && !p.adminApprovedActive
+  ).length;
+  const enabledPlansCount = products.filter((p) => p.active !== false).length;
+
+  const renderNavContent = () => (
+    <>
+      <div className="px-4 py-4 border-b border-slate-800 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 bg-white rounded-xl px-3 py-2 flex items-center justify-center">
             <img
               src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-16 w-auto object-contain"
+              className="h-12 w-auto object-contain"
             />
           </div>
-          <p className="mt-3 text-xs font-mono text-slate-300 text-center">
-            {workspaceMode === 'super_admin' ? 'SUPER ADMIN CONSOLE' : 'ADMIN OPERATIONS'}
-          </p>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          <p className="px-3 pb-1 text-[11px] font-semibold text-slate-500">OPERATIONAL MODULES</p>
-          {visibleAdminTabs.map((item) => {
-            const approvedCount =
-              item.id === 'approved-cards'
-                ? patients.filter((p) => p.userCardApproved === true).length
-                : 0;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
-                  activeTab === item.id
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.id === 'approved-cards' && approvedCount > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
-                      activeTab === item.id
-                        ? 'bg-white/20 text-white'
-                        : 'bg-emerald-500/20 text-emerald-300'
-                    }`}
-                  >
-                    {approvedCount}
-                  </span>
-                )}
-                {item.id === 'support' && activeSupportTickets.length > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded ${
-                      pendingReplySupportTickets.length > 0
-                        ? 'bg-rose-500 text-white'
-                        : activeTab === item.id
-                          ? 'bg-white/20 text-white'
-                          : 'bg-blue-500/25 text-blue-200'
-                    }`}
-                  >
-                    {pendingReplySupportTickets.length > 0
-                      ? pendingReplySupportTickets.length
-                      : activeSupportTickets.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {extraTabs.length > 0 && (
-            <div className="pt-4 mt-4 border-t border-slate-800 space-y-1">
-              <p className="px-3 pb-1 text-[11px] font-semibold text-sky-400">SUPER ADMIN CONTROL</p>
-              {extraTabs.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
-                    activeTab === item.id
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-                  }`}
-                >
-                  {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </nav>
-
-        <div className="p-4 border-t border-slate-800 space-y-2 text-xs">
-          <p className="text-slate-400 truncate">{firebaseUser?.email}</p>
           <button
             type="button"
-            onClick={async () => {
-              await signOut();
-              onNavigate('/');
-            }}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation"
+            className="lg:hidden p-2 text-slate-400 hover:text-white rounded-lg"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
+            <X className="w-4 h-4" />
           </button>
         </div>
+
+        <div className="flex items-center justify-between text-[11px] font-medium text-slate-400 px-0.5">
+          <span className="uppercase tracking-wider">
+            {workspaceMode === 'super_admin' ? 'Super Admin Console' : 'Admin Console'}
+          </span>
+          <span className="font-mono text-slate-500">
+            {allAvailableTabs.length} modules
+          </span>
+        </div>
+
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={navSearch}
+            onChange={(e) => setNavSearch(e.target.value)}
+            placeholder="Find module..."
+            className="w-full bg-slate-900 border border-slate-800 focus:border-slate-600 rounded-lg pl-8 pr-7 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 outline-none"
+          />
+          {navSearch && (
+            <button
+              type="button"
+              onClick={() => setNavSearch('')}
+              aria-label="Clear module filter"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+        {groupedAdminSections.length === 0 ? (
+          <p className="px-3 py-4 text-xs text-slate-500 text-center">No matching modules.</p>
+        ) : (
+          groupedAdminSections.map((section) => {
+            const isOverviewOnly = section.group === 'Command Center';
+            const isCollapsed = !navQuery && !isOverviewOnly && Boolean(collapsedGroups[section.group]);
+            return (
+              <div key={section.group} className="space-y-1">
+                {!isOverviewOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({
+                        ...prev,
+                        [section.group]: !prev[section.group],
+                      }))
+                    }
+                    className={`w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+                      section.isSuperGroup
+                        ? 'text-sky-400 hover:text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{section.group}</span>
+                    {isCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+                )}
+
+                {!isCollapsed && (
+                  <div className="space-y-0.5">
+                    {section.items.map((item) => {
+                      const isActive = activeTab === item.id;
+                      const countText =
+                        item.id === 'approved-cards' && approvedCardsCount > 0
+                          ? String(approvedCardsCount)
+                          : item.id === 'orders' && stats.pendingPayments > 0
+                            ? String(stats.pendingPayments)
+                            : item.id === 'support' &&
+                                (pendingReplySupportTickets.length > 0 || activeSupportTickets.length > 0)
+                              ? String(
+                                  pendingReplySupportTickets.length > 0
+                                    ? pendingReplySupportTickets.length
+                                    : activeSupportTickets.length
+                                )
+                              : null;
+
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectTab(item.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg transition-colors text-left ${
+                            isActive
+                              ? section.isSuperGroup
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-blue-700 text-white'
+                              : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            {item.icon}
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {countText && (
+                            <span
+                              className={`text-[11px] font-mono tabular-nums font-semibold ${
+                                isActive
+                                  ? 'text-white/90'
+                                  : item.id === 'support' && pendingReplySupportTickets.length > 0
+                                    ? 'text-rose-400'
+                                    : item.id === 'orders'
+                                      ? 'text-amber-300'
+                                      : 'text-slate-400'
+                              }`}
+                            >
+                              {countText}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </nav>
+
+      <div className="p-3.5 border-t border-slate-800 space-y-2 text-xs">
+        <p className="text-slate-400 truncate px-1">{firebaseUser?.email}</p>
+        <button
+          type="button"
+          onClick={async () => {
+            await signOut();
+            onNavigate('/');
+          }}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Sign Out
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-64 bg-slate-950 text-slate-200 flex-col shrink-0 no-print sticky top-0 h-screen">
+        {renderNavContent()}
       </aside>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+          <div
+            className="fixed inset-0 bg-slate-950/60"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-slate-950 text-slate-200 flex flex-col h-full z-10">
+            {renderNavContent()}
+          </aside>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4 no-print">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 no-print sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-base font-bold text-slate-900 capitalize truncate">
-              {activeTab.replace(/-/g, ' ')}
-            </h1>
-            <span className="text-xs font-mono text-slate-500">
-              Role: {role}
-            </span>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden p-2 text-slate-700 hover:bg-slate-100 rounded-lg border border-slate-200"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-slate-500 truncate">
+                {activeTabMeta.group} · {role === 'super_admin' ? 'Super Administrator' : 'Administrator'}
+              </p>
+              <h1 className="text-base font-bold text-slate-950 truncate">
+                {activeTabMeta.label}
+              </h1>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {hasPermission('support') && activeSupportTickets.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab('support');
+                  handleSelectTab('support');
                   setExpandedTicketId(
                     pendingReplySupportTickets[0]?.id || activeSupportTickets[0]?.id || null
                   );
@@ -1029,10 +1209,8 @@ export function AdminDashboard({
               >
                 <Bell className="w-3.5 h-3.5 shrink-0" />
                 {pendingReplySupportTickets.length > 0
-                  ? `${pendingReplySupportTickets.length} Support ${
-                      pendingReplySupportTickets.length === 1 ? 'Chat' : 'Chats'
-                    } Waiting`
-                  : `${activeSupportTickets.length} Active Support`}
+                  ? `${pendingReplySupportTickets.length} Support Waiting`
+                  : `${activeSupportTickets.length} Support Open`}
               </button>
             )}
             <button
@@ -1046,9 +1224,18 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={() => onNavigate('/super-admin')}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg whitespace-nowrap shrink-0"
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0"
               >
-                Open Super Admin
+                Super Admin
+              </button>
+            )}
+            {isSuperAdmin && workspaceMode === 'super_admin' && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/admin')}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"
+              >
+                Standard Admin View
               </button>
             )}
             <button
@@ -1061,10 +1248,18 @@ export function AdminDashboard({
           </div>
         </header>
 
-        <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+        <main className="flex-1 p-4 sm:p-6 space-y-6 overflow-y-auto">
+          <div className="max-w-[1440px] mx-auto space-y-6">
           {notice && (
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-medium no-print">
-              {notice}
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-medium no-print flex items-center justify-between gap-3">
+              <span>{notice}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="text-emerald-700 hover:text-emerald-950 font-semibold"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
@@ -1088,7 +1283,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('support');
+                    handleSelectTab('support');
                     setExpandedTicketId(pendingReplySupportTickets[0]?.id || null);
                   }}
                   className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap shrink-0"
@@ -1106,43 +1301,249 @@ export function AdminDashboard({
           {/* 1. OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                {[
-                  { label: 'Total Customers', value: stats.totalCustomers },
-                  { label: 'Total Patients', value: stats.totalPatients },
-                  { label: 'Active Cards', value: stats.activeCards },
-                  { label: 'Pending Payments', value: stats.pendingPayments },
-                  { label: 'Successful Payments', value: stats.successfulPayments },
-                  { label: 'Complimentary Accounts', value: stats.complimentaryAccounts },
-                  { label: 'Trial Accounts', value: stats.trialAccounts },
-                  { label: 'Cards Pending Production', value: stats.cardsPending },
-                  { label: 'Cards Dispatched', value: stats.cardsDispatched },
-                  { label: 'Cards Delivered', value: stats.cardsDelivered },
-                  { label: 'Deactivated / Blocked', value: stats.deactivatedCards },
-                  { label: 'Approved Revenue', value: `INR ${stats.totalRevenue}` },
-                ].map((kpi) => (
-                  <div key={kpi.label} className="bg-white border border-slate-200 rounded-xl p-4">
-                    <p className="text-xs text-slate-500">{kpi.label}</p>
-                    <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-950">
-                      {kpi.value}
+              {/* Action Queue */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Pending Order Verifications</p>
+                    <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                      {stats.pendingPayments}
                     </p>
                   </div>
-                ))}
+                  {hasPermission('paymentManagement') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('orders')}
+                      className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap"
+                    >
+                      Review Orders
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Card Approvals &amp; Production</p>
+                    <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                      {approvalRequestsPendingCount + stats.cardsPending}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      {approvalRequestsPendingCount} approval reqs · {stats.cardsPending} print queue
+                    </p>
+                  </div>
+                  {hasPermission('cardProduction') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('card-production')}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
+                    >
+                      Card Studio
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Support Conversations</p>
+                    <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                      {pendingReplySupportTickets.length}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      {activeSupportTickets.length} active total
+                    </p>
+                  </div>
+                  {hasPermission('support') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('support')}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
+                    >
+                      Open Support
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Organized Operational Snapshot */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="text-sm font-bold text-slate-900">Accounts &amp; Active Plans</h2>
+                    {hasPermission('productManagement') && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('products')}
+                        className="text-xs font-semibold text-blue-700 hover:underline"
+                      >
+                        Manage Plans
+                      </button>
+                    )}
+                  </div>
+                  <dl className="grid grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <dt className="text-slate-500">Total Customers</dt>
+                      <dd className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-950">{stats.totalCustomers}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Total Patients</dt>
+                      <dd className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-950">{stats.totalPatients}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Enabled Plans</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-emerald-700">
+                        {enabledPlansCount} / {products.length}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Trial / Comp.</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                        {stats.trialAccounts} / {stats.complimentaryAccounts}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="text-sm font-bold text-slate-900">Payments &amp; Revenue</h2>
+                    {hasPermission('paymentManagement') && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('payments')}
+                        className="text-xs font-semibold text-blue-700 hover:underline"
+                      >
+                        Gateway Config
+                      </button>
+                    )}
+                  </div>
+                  <dl className="grid grid-cols-2 gap-4 text-xs">
+                    <div className="col-span-2">
+                      <dt className="text-slate-500">Approved Revenue</dt>
+                      <dd className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                        INR {stats.totalRevenue.toLocaleString('en-IN')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Successful Payments</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-emerald-700">
+                        {stats.successfulPayments}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Pending Payments</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-amber-700">
+                        {stats.pendingPayments}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="text-sm font-bold text-slate-900">Card Fulfillment Pipeline</h2>
+                    {hasPermission('cardManagement') && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('cards')}
+                        className="text-xs font-semibold text-blue-700 hover:underline"
+                      >
+                        All Cards
+                      </button>
+                    )}
+                  </div>
+                  <dl className="grid grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <dt className="text-slate-500">Active Cards</dt>
+                      <dd className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-950">{stats.activeCards}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Approved Cards</dt>
+                      <dd className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-700">{approvedCardsCount}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Dispatched / Delivered</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                        {stats.cardsDispatched} / {stats.cardsDelivered}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Blocked / Replaced</dt>
+                      <dd className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-600">
+                        {stats.deactivatedCards}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              </div>
+
+              {/* Quick Shortcuts */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                  Quick Navigation
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'products', label: 'Enable / Disable Plans', perm: 'productManagement' as PermissionKey },
+                    { id: 'customers', label: 'Manage Customers', perm: 'userManagement' as PermissionKey },
+                    { id: 'patients', label: 'Patient Directory', perm: 'patientManagement' as PermissionKey },
+                    { id: 'approved-cards', label: 'Approved Cards', perm: 'cardProduction' as PermissionKey },
+                    { id: 'public-profiles', label: 'Public Emergency Profiles', perm: 'publicProfileManagement' as PermissionKey },
+                    { id: 'reports', label: 'Export Reports', perm: 'reports' as PermissionKey },
+                  ]
+                    .filter((shortcut) => hasPermission(shortcut.perm))
+                    .map((shortcut) => (
+                      <button
+                        key={shortcut.id}
+                        type="button"
+                        onClick={() => handleSelectTab(shortcut.id)}
+                        className="px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors"
+                      >
+                        {shortcut.label}
+                      </button>
+                    ))}
+                  {workspaceMode === 'super_admin' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('role-management')}
+                        className="px-3.5 py-2 text-xs font-semibold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+                      >
+                        Role &amp; Permission Matrix
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('global-settings')}
+                        className="px-3.5 py-2 text-xs font-semibold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+                      >
+                        Global System Settings
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl p-6">
-                <h2 className="text-sm font-bold text-slate-900 mb-3">Recent Activity</h2>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-bold text-slate-900">Recent Administrative Activity</h2>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('activity-logs')}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    View All Logs
+                  </button>
+                </div>
                 {auditLogs.length === 0 ? (
                   <p className="text-xs text-slate-500">No administrative activity recorded yet.</p>
                 ) : (
                   <div className="divide-y divide-slate-100 text-xs">
                     {auditLogs.slice(0, 8).map((log) => (
                       <div key={log.id} className="py-2.5 flex items-center justify-between gap-4">
-                        <div>
+                        <div className="min-w-0 truncate">
                           <span className="font-mono font-semibold text-slate-900">{log.action}</span>
                           <span className="text-slate-500"> · {log.actorEmail || log.actorId} · {log.resourceId}</span>
                         </div>
-                        <span className="font-mono text-slate-400">{log.actorRole}</span>
+                        <span className="font-mono text-slate-400 shrink-0">{log.actorRole}</span>
                       </div>
                     ))}
                   </div>
@@ -3236,147 +3637,329 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* 9. PRODUCTS */}
+          {/* 9. PLANS & PRODUCTS */}
           {activeTab === 'products' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  await saveProduct(
-                    {
-                      id: makeId('prod'),
-                      name: prodName,
-                      description:
-                        prodFulfillment === 'self_print'
-                          ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
-                          : 'Printed LIFORA Smart Health ID Card dispatched to registered address',
-                      price: Number(prodPrice) || 499,
-                      currency: 'INR',
-                      cardType: prodType,
-                      fulfillmentType: prodFulfillment,
-                      features:
-                        prodFulfillment === 'self_print'
-                          ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
-                          : ['NFC Tap + QR Code', 'Printed & Dispatched to Registered Address'],
-                      active: true,
-                    },
-                    role
-                  );
-                  setProdName('');
-                  notify('Product saved to catalogue.');
-                }}
-                className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
-              >
-                <h3 className="text-sm font-bold text-slate-900">Add Product / Plan</h3>
-                <input
-                  required
-                  type="text"
-                  value={prodName}
-                  onChange={(e) => setProdName(e.target.value)}
-                  placeholder="Product Name"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  type="number"
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Price (INR)"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <select
-                  value={prodType}
-                  onChange={(e) => setProdType(e.target.value as ProductItem['cardType'])}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  <option value="nfc_qr_pvc">PVC NFC + QR</option>
-                  <option value="metal_nfc">Metal NFC</option>
-                  <option value="family_pack">Family Pack</option>
-                  <option value="digital_pass">Self-Print / Digital Pass</option>
-                </select>
-                <select
-                  value={prodFulfillment}
-                  onChange={(e) => setProdFulfillment(e.target.value as 'self_print' | 'dispatched')}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  <option value="dispatched">Printed &amp; Dispatched to Registered Address</option>
-                  <option value="self_print">Self-Print (Pay &amp; Print At Your Own)</option>
-                </select>
-                <button type="submit" className="w-full py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg">
-                  Save Product
-                </button>
-              </form>
+            <div className="space-y-6">
+              {/* Plan Availability Summary Bar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Plans &amp; Products Availability ({enabledPlansCount} of {products.length} Enabled)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Enable or disable any plan below. Disabled plans are immediately hidden from customer checkout and the public store.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={togglingProductId === '__all__' || enabledPlansCount === products.length}
+                    onClick={async () => {
+                      setTogglingProductId('__all__');
+                      try {
+                        for (const item of products) {
+                          if (item.active === false) {
+                            await saveProduct({ ...item, active: true }, role);
+                          }
+                        }
+                        notify('All plans enabled for customers.');
+                      } finally {
+                        setTogglingProductId(null);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-lg"
+                  >
+                    Enable All Plans
+                  </button>
+                </div>
+              </div>
 
-              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <h3 className="text-sm font-bold text-slate-900">Product Catalogue ({products.length})</h3>
-                <SearchFilterBar
-                  searchValue={productSearch}
-                  onSearchChange={setProductSearch}
-                  searchPlaceholder="Search product name or description..."
-                  filters={[
-                    {
-                      id: 'prod-type',
-                      label: 'Card Type',
-                      value: productTypeFilter,
-                      onChange: setProductTypeFilter,
-                      options: [
-                        { value: 'all', label: 'All Types' },
-                        { value: 'nfc_qr_pvc', label: 'PVC NFC + QR' },
-                        { value: 'metal_nfc', label: 'Metal NFC' },
-                        { value: 'family_pack', label: 'Family Pack' },
-                        { value: 'digital_pass', label: 'Self-Print / Digital Pass' },
-                      ],
-                    },
-                    {
-                      id: 'prod-status',
-                      label: 'Status',
-                      value: productStatusFilter,
-                      onChange: setProductStatusFilter,
-                      options: [
-                        { value: 'all', label: 'All Statuses' },
-                        { value: 'active', label: 'Active' },
-                        { value: 'disabled', label: 'Disabled' },
-                      ],
-                    },
-                  ]}
-                  totalCount={products.length}
-                  filteredCount={filteredProducts.length}
-                  itemLabel="products"
-                />
-                <div className="space-y-3">
-                  {filteredProducts.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4 text-center">No matching products found.</p>
-                  ) : (
-                    filteredProducts.map((p) => {
-                      const isSelfPrint = p.fulfillmentType === 'self_print' || (p.price === 499 && p.cardType === 'digital_pass');
-                      return (
-                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-4 border border-slate-200 rounded-lg p-4 text-xs">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-semibold text-slate-900">{p.name}</p>
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                  isSelfPrint
-                                    ? 'bg-indigo-50 text-[#11126B] border-indigo-200'
-                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const existing = editingProductId
+                      ? products.find((item) => item.id === editingProductId)
+                      : null;
+                    const numericPrice = Math.max(0, Number(prodPrice) || 0);
+                    await saveProduct(
+                      {
+                        id: existing?.id || makeId('prod'),
+                        name: prodName.trim(),
+                        description:
+                          prodDesc.trim() ||
+                          existing?.description ||
+                          (prodFulfillment === 'self_print'
+                            ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
+                            : 'Printed LIFORA Smart Health ID Card dispatched to registered address'),
+                        price: numericPrice,
+                        currency: existing?.currency || 'INR',
+                        cardType: prodType,
+                        fulfillmentType: prodFulfillment,
+                        features:
+                          existing?.features ||
+                          (prodFulfillment === 'self_print'
+                            ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
+                            : ['NFC Tap + QR Code', 'Printed & Dispatched to Registered Address']),
+                        active: prodActive,
+                      },
+                      role
+                    );
+                    notify(existing ? `Updated plan "${prodName.trim()}".` : `Created plan "${prodName.trim()}".`);
+                    setEditingProductId(null);
+                    setProdName('');
+                    setProdDesc('');
+                    setProdPrice('499');
+                    setProdType('nfc_qr_pvc');
+                    setProdFulfillment('dispatched');
+                    setProdActive(true);
+                  }}
+                  className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {editingProductId ? 'Edit Plan / Product' : 'Add New Plan / Product'}
+                    </h3>
+                    {editingProductId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProductId(null);
+                          setProdName('');
+                          setProdDesc('');
+                          setProdPrice('499');
+                          setProdType('nfc_qr_pvc');
+                          setProdFulfillment('dispatched');
+                          setProdActive(true);
+                        }}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Plan Name *</label>
+                    <input
+                      required
+                      type="text"
+                      value={prodName}
+                      onChange={(e) => setProdName(e.target.value)}
+                      placeholder="e.g. LIFORA Smart Health ID"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
+                    <textarea
+                      rows={2}
+                      value={prodDesc}
+                      onChange={(e) => setProdDesc(e.target.value)}
+                      placeholder="Short plan benefits and fulfillment details..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Price (INR) *</label>
+                      <input
+                        required
+                        type="number"
+                        min={0}
+                        value={prodPrice}
+                        onChange={(e) => setProdPrice(e.target.value)}
+                        placeholder="499"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Card Type</label>
+                      <select
+                        value={prodType}
+                        onChange={(e) => setProdType(e.target.value as ProductItem['cardType'])}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="nfc_qr_pvc">PVC NFC + QR</option>
+                        <option value="metal_nfc">Metal NFC</option>
+                        <option value="family_pack">Family Pack</option>
+                        <option value="digital_pass">Self-Print / Digital</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Fulfillment Type</label>
+                    <select
+                      value={prodFulfillment}
+                      onChange={(e) => setProdFulfillment(e.target.value as 'self_print' | 'dispatched')}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
+                    >
+                      <option value="dispatched">Printed &amp; Dispatched to Registered Address</option>
+                      <option value="self_print">Self-Print (Pay &amp; Print At Your Own)</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-800 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={prodActive}
+                      onChange={(e) => setProdActive(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Plan Enabled (Visible for customer checkout)
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                  >
+                    {editingProductId ? 'Update Plan' : 'Save New Plan'}
+                  </button>
+                </form>
+
+                <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Plans &amp; Card Catalogue ({products.length})
+                    </h3>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {enabledPlansCount} enabled · {products.length - enabledPlansCount} disabled
+                    </span>
+                  </div>
+
+                  <SearchFilterBar
+                    searchValue={productSearch}
+                    onSearchChange={setProductSearch}
+                    searchPlaceholder="Search plan name or description..."
+                    filters={[
+                      {
+                        id: 'prod-type',
+                        label: 'Card Type',
+                        value: productTypeFilter,
+                        onChange: setProductTypeFilter,
+                        options: [
+                          { value: 'all', label: 'All Types' },
+                          { value: 'nfc_qr_pvc', label: 'PVC NFC + QR' },
+                          { value: 'metal_nfc', label: 'Metal NFC' },
+                          { value: 'family_pack', label: 'Family Pack' },
+                          { value: 'digital_pass', label: 'Self-Print / Digital Pass' },
+                        ],
+                      },
+                      {
+                        id: 'prod-status',
+                        label: 'Availability',
+                        value: productStatusFilter,
+                        onChange: setProductStatusFilter,
+                        options: [
+                          { value: 'all', label: 'All Plans' },
+                          { value: 'active', label: 'Enabled Only' },
+                          { value: 'disabled', label: 'Disabled Only' },
+                        ],
+                      },
+                    ]}
+                    totalCount={products.length}
+                    filteredCount={filteredProducts.length}
+                    itemLabel="plans"
+                  />
+
+                  <div className="space-y-3">
+                    {filteredProducts.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">No matching plans found.</p>
+                    ) : (
+                      filteredProducts.map((p) => {
+                        const isEnabled = p.active !== false;
+                        const isSelfPrint =
+                          p.fulfillmentType === 'self_print' ||
+                          (p.price === 499 && p.cardType === 'digital_pass');
+                        const isBusy = togglingProductId === p.id;
+                        return (
+                          <div
+                            key={p.id}
+                            className={`flex flex-wrap items-start justify-between gap-4 border rounded-xl p-4 text-xs transition-colors ${
+                              isEnabled
+                                ? 'border-slate-200 bg-white'
+                                : 'border-slate-200 bg-slate-50/70 opacity-85'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                                <p className="text-sm font-semibold text-slate-950">{p.name}</p>
+                                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                  {p.price === 0 ? 'Free (3-Day Trial)' : `${p.currency} ${p.price}`}
+                                </span>
+                              </div>
+                              {p.description && (
+                                <p className="text-slate-600 leading-relaxed">{p.description}</p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
+                                <span className="font-mono text-slate-500">
+                                  {isSelfPrint ? 'Self-Print' : 'Printed & Dispatched'} · {p.cardType}
+                                </span>
+                                <span
+                                  className={`font-semibold ${
+                                    isEnabled ? 'text-emerald-700' : 'text-rose-700'
+                                  }`}
+                                >
+                                  {isEnabled ? 'Enabled (Visible to customers)' : 'Disabled (Hidden from checkout)'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProductId(p.id);
+                                  setProdName(p.name);
+                                  setProdDesc(p.description || '');
+                                  setProdPrice(String(p.price));
+                                  setProdType(p.cardType);
+                                  setProdFulfillment(
+                                    p.fulfillmentType || (isSelfPrint ? 'self_print' : 'dispatched')
+                                  );
+                                  setProdActive(isEnabled);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  setTogglingProductId(p.id);
+                                  try {
+                                    await saveProduct({ ...p, active: !isEnabled }, role);
+                                    notify(
+                                      `Plan "${p.name}" ${!isEnabled ? 'enabled' : 'disabled'} for customers.`
+                                    );
+                                  } finally {
+                                    setTogglingProductId(null);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-50 ${
+                                  isEnabled
+                                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                 }`}
                               >
-                                {isSelfPrint ? 'Self-Print' : 'Printed & Dispatched'}
-                              </span>
+                                <Power className="w-3.5 h-3.5" />
+                                {isBusy
+                                  ? 'Updating...'
+                                  : isEnabled
+                                    ? 'Disable Plan'
+                                    : 'Enable Plan'}
+                              </button>
                             </div>
-                            <p className="font-mono text-slate-500 mt-0.5">{p.currency} {p.price} · {p.cardType}</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => saveProduct({ ...p, active: !p.active }, role).then(() => notify('Updated product status'))}
-                            className="px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 font-medium"
-                          >
-                            {p.active ? 'Disable' : 'Enable'}
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4544,6 +5127,7 @@ export function AdminDashboard({
               notify(`Saved template design & layout for "${updated.name}".`);
             }}
           />
+          </div>
         </main>
       </div>
     </div>

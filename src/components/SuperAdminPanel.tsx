@@ -43,15 +43,15 @@ interface SuperAdminPanelProps {
 }
 
 const SUPER_ADMIN_TABS: ExtraTabItem[] = [
-  { id: 'admin-management', label: 'Administrator Management', icon: <UserCog className="w-4 h-4" /> },
-  { id: 'super-admin-management', label: 'Super Admin Management', icon: <ShieldCheck className="w-4 h-4" /> },
-  { id: 'role-management', label: 'Role & Permission Matrix', icon: <KeyRound className="w-4 h-4" /> },
-  { id: 'global-settings', label: 'Global System Settings', icon: <Sliders className="w-4 h-4" /> },
-  { id: 'security-management', label: 'Security & MFA', icon: <ShieldAlert className="w-4 h-4" /> },
-  { id: 'audit-logs', label: 'Immutable Audit Logs', icon: <Activity className="w-4 h-4" /> },
-  { id: 'backup-recovery', label: 'Backup & Recovery', icon: <HardDriveDownload className="w-4 h-4" /> },
-  { id: 'system-health', label: 'System Health', icon: <HeartPulse className="w-4 h-4" /> },
-  { id: 'maintenance-mode', label: 'Maintenance Mode', icon: <Wrench className="w-4 h-4" /> },
+  { id: 'admin-management', label: 'Administrator Management', group: 'Access & Governance', icon: <UserCog className="w-4 h-4" /> },
+  { id: 'super-admin-management', label: 'Super Admin Management', group: 'Access & Governance', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'role-management', label: 'Role & Permission Matrix', group: 'Access & Governance', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'global-settings', label: 'Global System Settings', group: 'System & Security', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'security-management', label: 'Security & MFA', group: 'System & Security', icon: <ShieldAlert className="w-4 h-4" /> },
+  { id: 'audit-logs', label: 'Immutable Audit Logs', group: 'System & Security', icon: <Activity className="w-4 h-4" /> },
+  { id: 'backup-recovery', label: 'Backup & Recovery', group: 'Platform Infrastructure', icon: <HardDriveDownload className="w-4 h-4" /> },
+  { id: 'system-health', label: 'System Health', group: 'Platform Infrastructure', icon: <HeartPulse className="w-4 h-4" /> },
+  { id: 'maintenance-mode', label: 'Maintenance Mode', group: 'Platform Infrastructure', icon: <Wrench className="w-4 h-4" /> },
 ];
 
 export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAdminPanelProps) {

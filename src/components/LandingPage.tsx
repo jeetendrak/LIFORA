@@ -299,51 +299,57 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
           </div>
 
           <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {products
-              .filter((p) => p.active)
-              .map((product) => {
-                const isSelfPrint =
-                  product.fulfillmentType === 'self_print' ||
-                  product.price === 499 ||
-                  product.cardType === 'digital_pass';
-                return (
-                <div key={product.id} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                        {product.price === 0
-                          ? '3-Day Trial'
-                          : isSelfPrint
-                            ? 'Self-Print (Print At Your Own)'
-                            : 'Printed & Dispatched'}
-                      </span>
-                      <span className="text-[11px] font-medium text-amber-800">Made in India</span>
+            {products.filter((p) => p.active !== false).length === 0 ? (
+              <div className="md:col-span-2 lg:col-span-3 bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-600">
+                Card plans are currently unavailable or being updated. Please check back shortly.
+              </div>
+            ) : (
+              products
+                .filter((p) => p.active !== false)
+                .map((product) => {
+                  const isSelfPrint =
+                    product.fulfillmentType === 'self_print' ||
+                    product.price === 499 ||
+                    product.cardType === 'digital_pass';
+                  return (
+                  <div key={product.id} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                          {product.price === 0
+                            ? '3-Day Trial'
+                            : isSelfPrint
+                              ? 'Self-Print (Print At Your Own)'
+                              : 'Printed & Dispatched'}
+                        </span>
+                        <span className="text-[11px] font-medium text-amber-800">Made in India</span>
+                      </div>
+                      <h3 className="mt-2.5 text-lg font-semibold text-slate-900">{product.name}</h3>
+                      <p className="mt-2 text-sm text-slate-600">{product.description}</p>
+                      <p className="mt-5 text-2xl font-bold font-mono tabular-nums text-slate-950">
+                        {product.price === 0 ? 'Free' : `₹${product.price}`}
+                      </p>
+                      <ul className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+                        {(product.features || []).map((feat) => (
+                          <li key={feat} className="text-xs text-slate-700 flex items-center gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <h3 className="mt-2.5 text-lg font-semibold text-slate-900">{product.name}</h3>
-                    <p className="mt-2 text-sm text-slate-600">{product.description}</p>
-                    <p className="mt-5 text-2xl font-bold font-mono tabular-nums text-slate-950">
-                      {product.price === 0 ? 'Free' : `₹${product.price}`}
-                    </p>
-                    <ul className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-                      {(product.features || []).map((feat) => (
-                        <li key={feat} className="text-xs text-slate-700 flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>{feat}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAuthAction}
-                    className="mt-6 w-full py-2.5 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
-                  >
-                    Order in Customer Portal
-                  </button>
-                </div>
-                );
-              })}
+                    <button
+                      type="button"
+                      onClick={handleAuthAction}
+                      className="mt-6 w-full py-2.5 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                    >
+                      Order in Customer Portal
+                    </button>
+                  </div>
+                  );
+                })
+            )}
           </div>
         </section>
 

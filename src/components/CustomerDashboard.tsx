@@ -279,7 +279,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [medicationItems, setMedicationItems] = useState<string[]>(['']);
 
   // Order form state
-  const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || 'prod_nfc_pvc');
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.active !== false),
+    [products]
+  );
+  const [selectedProductId, setSelectedProductId] = useState(
+    () => products.find((p) => p.active !== false)?.id || ''
+  );
   const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'cashfree' | 'google_pay' | 'upi_id'>('razorpay');
   const [transactionRef, setTransactionRef] = useState('');
   const [upiIdInput, setUpiIdInput] = useState('');
@@ -457,8 +463,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   }, [latestCustomerActiveId]);
 
+  useEffect(() => {
+    if (activeProducts.length === 0) {
+      if (selectedProductId !== '') setSelectedProductId('');
+      return;
+    }
+    if (!activeProducts.some((p) => p.id === selectedProductId)) {
+      setSelectedProductId(activeProducts[0].id);
+    }
+  }, [activeProducts, selectedProductId]);
+
   const selectedProduct =
-    products.find((p) => p.id === selectedProductId) || products.find((p) => p.active) || products[0];
+    activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0] || null;
   const publicProfilePath = activePatient ? `/p/${activePatient.publicSlug}` : '';
   const publicProfileFullUrl =
     typeof window !== 'undefined' && activePatient
@@ -1157,8 +1173,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   };
 
   const handleSendUpiCollectRequest = () => {
-    const product = products.find((p) => p.id === selectedProductId) || products[0];
-    if (!product) return null;
+    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
+    if (!product) {
+      setStatusMsg('No active plans are currently available for purchase.');
+      return null;
+    }
     const cleanUpi = upiIdInput.trim();
     if (!isValidUpiId(cleanUpi)) {
       setUpiRequestError('Please enter a valid UPI ID (e.g. name@okicici or 9876543210@ybl).');
@@ -1181,8 +1200,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   const handleRazorpayCheckout = async () => {
     if (!firebaseUser || !activePatient) return;
-    const product = products.find((p) => p.id === selectedProductId) || products[0];
-    if (!product) return;
+    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
+    if (!product) {
+      setStatusMsg('No active plans are currently available for purchase.');
+      return;
+    }
     if (!paymentConfig.razorpayEnabled) {
       setStatusMsg('Razorpay checkout is currently disabled by the administrator.');
       return;
@@ -1342,8 +1364,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   const handleCashfreeCheckout = async () => {
     if (!firebaseUser || !activePatient) return;
-    const product = products.find((p) => p.id === selectedProductId) || products[0];
-    if (!product) return;
+    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
+    if (!product) {
+      setStatusMsg('No active plans are currently available for purchase.');
+      return;
+    }
     if (!paymentConfig.cashfreeEnabled) {
       setStatusMsg('Cashfree checkout is currently disabled by the administrator.');
       return;
@@ -1502,8 +1527,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setStatusMsg('The selected payment method is not enabled.');
       return;
     }
-    const product = products.find((p) => p.id === selectedProductId) || products[0];
-    if (!product) return;
+    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
+    if (!product) {
+      setStatusMsg('No active plans are currently available for purchase.');
+      return;
+    }
 
     let cleanUpiId = '';
     let collectRef = '';
@@ -2270,15 +2298,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   All profile fields are shown below. Fields marked with <span className="text-red-600 font-bold">*</span> are mandatory per system policy.
                 </p>
               </div>
-              <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={formState.publicVisible}
-                  onChange={(e) => setFormState((s) => ({ ...s, publicVisible: e.target.checked }))}
-                  className="rounded border-slate-300"
-                />
-                Enable Card &amp; Public Emergency Access (Uncheck to Disable Card)
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={formState.publicVisible}
+                    onChange={(e) => setFormState((s) => ({ ...s, publicVisible: e.target.checked }))}
+                    className="rounded border-slate-300"
+                  />
+                  Enable Card &amp; Public Emergency Access (Uncheck to Disable Card)
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  {busy ? 'Saving...' : 'Save Medical Profile'}
+                </button>
+              </div>
             </div>
 
             {/* 1. Patient Photograph Section (First entry under Patient Medical & Visibility Profile) */}
@@ -2403,7 +2440,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 onSave={(croppedDataUrl) => {
                   setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));
                   setShowProfilePhotoEditor(false);
-                  setStatusMsg('Photo adjusted! Click "Save Medical Profile" below to save your changes.');
+                  setStatusMsg('Photo adjusted! Click "Save Medical Profile" to save your changes.');
                 }}
               />
             </div>
@@ -3815,22 +3852,27 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <h2 className="text-base font-bold text-slate-900">Purchase LIFORA Health ID</h2>
                 {!activePatient ? (
                   <p className="text-xs text-amber-700">Create a patient profile first before placing a card order.</p>
+                ) : activeProducts.length === 0 ? (
+                  <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                    <p className="font-semibold">No active plans available right now</p>
+                    <p className="text-amber-800">
+                      All card plans are currently disabled by the administrator. Please check back soon or contact support.
+                    </p>
+                  </div>
                 ) : (
                   <>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">Select Plan / Product</label>
                       <select
-                        value={selectedProductId}
+                        value={selectedProduct?.id || selectedProductId}
                         onChange={(e) => setSelectedProductId(e.target.value)}
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                       >
-                        {products
-                          .filter((p) => p.active)
-                          .map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} — {p.currency} {p.price}
-                            </option>
-                          ))}
+                        {activeProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {p.currency} {p.price}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
