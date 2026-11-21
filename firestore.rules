@@ -287,6 +287,9 @@ service cloud.firestore {
         && (!('showCaduceus' in data) || data.showCaduceus is bool)
         && (!('showHexPattern' in data) || data.showHexPattern is bool)
         && (!('showPlusPattern' in data) || data.showPlusPattern is bool)
+        && (!('customTexts' in data) || (data.customTexts is map && data.customTexts.size() <= 30))
+        && (!('layoutOptions' in data) || (data.layoutOptions is map && data.layoutOptions.size() <= 12))
+        && (!('fieldOffsets' in data) || (data.fieldOffsets is map && data.fieldOffsets.size() <= 20))
         && (!('enabled' in data) || data.enabled is bool)
         && data.isDefault is bool
         && data.updatedAt is timestamp;
@@ -757,7 +760,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
         && incoming().keys().hasAll(['id', 'name', 'accentColor', 'secondaryColor', 'isDefault', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'frontImageUrl', 'backImageUrl', 'isCustomUpload', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'enabled', 'isDefault', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'frontImageUrl', 'backImageUrl', 'isCustomUpload', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'customTexts', 'layoutOptions', 'fieldOffsets', 'enabled', 'isDefault', 'updatedAt'])
         && incoming().id == templateId
         && incoming().updatedAt == request.time
         && (hasPermission('cardProduction') || hasPermission('brandingManagement'));

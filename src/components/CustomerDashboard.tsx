@@ -2300,19 +2300,33 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     src={formState.photoUrl}
                     alt="Patient preview"
                     className={`w-20 h-20 object-contain bg-white p-0.5 border-2 border-[#354BFF]/30 shrink-0 shadow-xs ${
-                      (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
-                        'signature_emergency') !== 'clean_pearl'
-                        ? 'rounded-full'
-                        : 'rounded-xl'
+                      (() => {
+                        const tpl = templates.find((t) => t.id === activePatient?.templateId);
+                        return tpl?.backgroundStyle === 'clean_pearl' &&
+                          !tpl?.frontImageUrl &&
+                          !tpl?.backImageUrl &&
+                          !tpl?.customTexts &&
+                          !tpl?.fieldOffsets &&
+                          !tpl?.layoutOptions
+                          ? 'rounded-xl'
+                          : 'rounded-full';
+                      })()
                     }`}
                   />
                 ) : (
                   <div
                     className={`w-20 h-20 bg-white border-2 border-dashed border-slate-300 flex items-center justify-center text-[11px] font-semibold text-slate-400 shrink-0 ${
-                      (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
-                        'signature_emergency') !== 'clean_pearl'
-                        ? 'rounded-full'
-                        : 'rounded-xl'
+                      (() => {
+                        const tpl = templates.find((t) => t.id === activePatient?.templateId);
+                        return tpl?.backgroundStyle === 'clean_pearl' &&
+                          !tpl?.frontImageUrl &&
+                          !tpl?.backImageUrl &&
+                          !tpl?.customTexts &&
+                          !tpl?.fieldOffsets &&
+                          !tpl?.layoutOptions
+                          ? 'rounded-xl'
+                          : 'rounded-full';
+                      })()
                     }`}
                   >
                     No Photo
@@ -2374,12 +2388,17 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               <CardPhotoEditorModal
                 isOpen={showProfilePhotoEditor}
                 initialPhotoUrl={rawUploadedPhotoUrl || formState.photoUrl}
-                frameShape={
-                  (templates.find((t) => t.id === activePatient?.templateId)?.backgroundStyle ??
-                    'signature_emergency') !== 'clean_pearl'
-                    ? 'circle'
-                    : 'rounded'
-                }
+                frameShape={(() => {
+                  const tpl = templates.find((t) => t.id === activePatient?.templateId);
+                  return tpl?.backgroundStyle === 'clean_pearl' &&
+                    !tpl?.frontImageUrl &&
+                    !tpl?.backImageUrl &&
+                    !tpl?.customTexts &&
+                    !tpl?.fieldOffsets &&
+                    !tpl?.layoutOptions
+                    ? 'rounded'
+                    : 'circle';
+                })()}
                 onClose={() => setShowProfilePhotoEditor(false)}
                 onSave={(croppedDataUrl) => {
                   setFormState((s) => ({ ...s, photoUrl: croppedDataUrl }));

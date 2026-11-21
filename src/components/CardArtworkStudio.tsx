@@ -1291,7 +1291,16 @@ export function CardArtworkStudio({
       <CardPhotoEditorModal
         isOpen={showPhotoEditor}
         initialPhotoUrl={patient.photoUrl}
-        frameShape={activeTemplate?.backgroundStyle === 'clean_pearl' ? 'rounded' : 'circle'}
+        frameShape={
+          activeTemplate?.backgroundStyle === 'clean_pearl' &&
+          !activeTemplate?.frontImageUrl &&
+          !activeTemplate?.backImageUrl &&
+          !activeTemplate?.customTexts &&
+          !activeTemplate?.fieldOffsets &&
+          !activeTemplate?.layoutOptions
+            ? 'rounded'
+            : 'circle'
+        }
         saving={savingPhoto}
         onClose={() => setShowPhotoEditor(false)}
         onSave={handleSaveEditedPhoto}

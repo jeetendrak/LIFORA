@@ -1,9 +1,16 @@
 import QRCode from 'qrcode';
 import { jsPDF } from 'jspdf';
-import type { CardFooterConfig, CardTemplate, PatientProfile } from '../types/lifora';
+import {
+  DEFAULT_TEMPLATE_CUSTOM_TEXTS,
+  DEFAULT_TEMPLATE_LAYOUT_OPTIONS,
+  type CardFooterConfig,
+  type CardTemplate,
+  type PatientProfile,
+  type TemplateFieldKey,
+} from '../types/lifora';
 
-function escapeXml(unsafe: string): string {
-  return String(unsafe || '')
+function escapeXml(str: string): string {
+  return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -12,78 +19,129 @@ function escapeXml(unsafe: string): string {
 }
 
 function getInitials(name: string): string {
-  const parts = String(name || 'LF').trim().split(/\s+/).filter(Boolean);
+  const parts = String(name || 'LF')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   if (parts.length === 0) return 'LF';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function formatDobDdmmyyyy(raw?: string): string {
-  const s = String(raw || '').trim();
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
-  return s;
-}
-
-function buildBackDobLine(patient: PatientProfile): string {
-  const forcedDob = patient.adminForcedVisibility?.showDateOfBirth;
-  const userDob = patient.visibilitySettings?.showDateOfBirth !== false;
-  const showDob = forcedDob === 'force_on' || (forcedDob !== 'force_off' && userDob);
-
-  const forcedGender = patient.adminForcedVisibility?.showGender;
-  const userGender = patient.visibilitySettings?.showGender !== false;
-  const showGender = forcedGender === 'force_on' || (forcedGender !== 'force_off' && userGender);
-
-  if (showDob && patient.dateOfBirth && patient.dateOfBirth.trim()) {
-    const formattedDob = formatDobDdmmyyyy(patient.dateOfBirth);
-    const genderVal = (patient.gender || '').trim();
-    const shouldAppendGender = showGender && genderVal && genderVal !== 'Prefer not to say';
-    return `DOB: ${formattedDob}${shouldAppendGender ? ` · ${genderVal}` : ''}`;
-  }
-  return 'DOB: Prefer not to say';
-}
-
-function wrapCardText(raw: string, maxCharsPerLine: number, maxLines: number): string[] {
-  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+function wrapCardText(text: string, maxCharsPerLine: number, maxLines: number): string[] {
+  const clean = String(text || '').trim().replace(/\s+/g, ' ');
   if (!clean) return [];
   const words = clean.split(' ');
   const lines: string[] = [];
   let current = '';
 
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
+  for (const word of words) {
     if (!current) {
-      if (word.length <= maxCharsPerLine) {
-        current = word;
-      } else {
-        current = word.slice(0, Math.max(1, maxCharsPerLine - 1)) + '…';
-      }
-      continue;
-    }
-
-    if (current.length + 1 + word.length <= maxCharsPerLine) {
-      current = `${current} ${word}`;
+      current = word;
+    } else if ((current + ' ' + word).length <= maxCharsPerLine) {
+      current += ' ' + word;
     } else {
       lines.push(current);
-      if (lines.length >= maxLines) {
-        const lastIdx = lines.length - 1;
-        lines[lastIdx] =
-          lines[lastIdx].length >= maxCharsPerLine
-            ? `${lines[lastIdx].slice(0, maxCharsPerLine - 1)}…`
-            : `${lines[lastIdx]}…`;
-        return lines;
-      }
-      current =
-        word.length <= maxCharsPerLine
-          ? word
-          : `${word.slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
+      current = word;
+      if (lines.length >= maxLines) break;
     }
   }
-
-  if (current) {
+  if (current && lines.length < maxLines) {
     lines.push(current);
+  } else if (current && lines.length === maxLines) {
+    const last = lines[maxLines - 1];
+    if (last.length > maxCharsPerLine - 1) {
+      lines[maxLines - 1] = `${last.slice(0, Math.max(4, maxCharsPerLine - 1)).trim()}…`;
+    } else if (words.join(' ').length > lines.join(' ').length) {
+      lines[maxLines - 1] = `${last}…`;
+    }
   }
-  return lines.slice(0, maxLines);
+  return lines;
+}
+
+function formatDobDdmmyyyy(raw?: string): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
+  const slashMatch = value.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (slashMatch) {
+    return `${slashMatch[1]}-${slashMatch[2]}-${slashMatch[3]}`;
+  }
+  return value;
+}
+
+function buildBackDobLine(patient: PatientProfile): string {
+  const vis = patient.visibilitySettings;
+  const canShowDob = vis?.showDateOfBirth !== false;
+  const formattedDob = formatDobDdmmyyyy(patient.dateOfBirth);
+  if (!canShowDob || !formattedDob) {
+    return 'DOB: Prefer not to say';
+  }
+  const canShowGender = vis?.showGender !== false;
+  const genderText = String(patient.gender || '').trim();
+  const hasMeaningfulGender =
+    canShowGender && Boolean(genderText) && genderText.toLowerCase() !== 'prefer not to say';
+  return hasMeaningfulGender ? `DOB: ${formattedDob} · ${genderText}` : `DOB: ${formattedDob}`;
+}
+
+function getFieldTransform(template: CardTemplate, key: TemplateFieldKey): string {
+  const off = template.fieldOffsets?.[key];
+  const dx = Number(off?.dx || 0);
+  const dy = Number(off?.dy || 0);
+  if (!dx && !dy) return '';
+  return ` transform="translate(${dx}, ${dy})"`;
+}
+
+function resolveTemplateTexts(template: CardTemplate) {
+  const ct = template.customTexts || {};
+  return {
+    brandTitle: (ct.brandTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTitle).trim(),
+    brandSup: (ct.brandSup ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandSup).trim(),
+    brandTagline: (ct.brandTagline ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline).trim(),
+    sashLine1: (ct.sashLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1).trim(),
+    sashLine2: (ct.sashLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2).trim(),
+    bloodGroupLabel: (ct.bloodGroupLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel).trim(),
+    allergyLabel: (ct.allergyLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.allergyLabel).trim(),
+    serialPrefix: (ct.serialPrefix ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.serialPrefix).trim(),
+    organDonorLabel: (ct.organDonorLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.organDonorLabel).trim(),
+    emergencyLine1: (ct.emergencyLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine1).trim(),
+    emergencyLine2: (ct.emergencyLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine2).trim(),
+    scanLine1: (ct.scanLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine1).trim(),
+    scanLine2: (ct.scanLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine2).trim(),
+    tapOrScanText: (ct.tapOrScanText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.tapOrScanText).trim(),
+    footerPromptText: (ct.footerPromptText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.footerPromptText).trim(),
+    backHeaderTitle: (ct.backHeaderTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backHeaderTitle).trim(),
+    backNameLabel: (ct.backNameLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backNameLabel).trim(),
+    backBloodLabel: (ct.backBloodLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel).trim(),
+    backOrganDonorLabel: (ct.backOrganDonorLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backOrganDonorLabel).trim(),
+    backAllergiesTitle: (ct.backAllergiesTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle).trim(),
+    backConditionsTitle: (ct.backConditionsTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backConditionsTitle).trim(),
+    backMedsPrefix: (ct.backMedsPrefix ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backMedsPrefix).trim(),
+    backEmergencyTitle: (ct.backEmergencyTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backEmergencyTitle).trim(),
+    backClinicalTitle: (ct.backClinicalTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backClinicalTitle).trim(),
+    backFooterRightText: (ct.backFooterRightText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backFooterRightText).trim(),
+  };
+}
+
+function resolveLayoutOptions(template: CardTemplate) {
+  const lo = template.layoutOptions || {};
+  return {
+    showBuiltInHeaderLogo: lo.showBuiltInHeaderLogo ?? DEFAULT_TEMPLATE_LAYOUT_OPTIONS.showBuiltInHeaderLogo,
+    showTopRightSash: lo.showTopRightSash ?? DEFAULT_TEMPLATE_LAYOUT_OPTIONS.showTopRightSash,
+    showEcgLine: lo.showEcgLine ?? DEFAULT_TEMPLATE_LAYOUT_OPTIONS.showEcgLine,
+    showFooterBar: lo.showFooterBar ?? DEFAULT_TEMPLATE_LAYOUT_OPTIONS.showFooterBar,
+    frontBackdropOpacity:
+      typeof lo.frontBackdropOpacity === 'number'
+        ? Math.max(0, Math.min(0.95, lo.frontBackdropOpacity))
+        : DEFAULT_TEMPLATE_LAYOUT_OPTIONS.frontBackdropOpacity,
+    backBackdropOpacity:
+      typeof lo.backBackdropOpacity === 'number'
+        ? Math.max(0, Math.min(0.98, lo.backBackdropOpacity))
+        : DEFAULT_TEMPLATE_LAYOUT_OPTIONS.backBackdropOpacity,
+  };
 }
 
 function buildTapOrScanBadgeSvg(params: {
@@ -91,8 +149,10 @@ function buildTapOrScanBadgeSvg(params: {
   y: number;
   showNfcIcon: boolean;
   showTapOrScanText: boolean;
+  tapOrScanText?: string;
 }): string {
   const { centerX, y, showNfcIcon, showTapOrScanText } = params;
+  const labelText = (params.tapOrScanText || 'TAP OR SCAN').slice(0, 22);
   if (!showNfcIcon && !showTapOrScanText) return '';
 
   const nfcWaveSvg = (offsetX: number, offsetY: number) => `
@@ -105,13 +165,13 @@ function buildTapOrScanBadgeSvg(params: {
   `;
 
   if (showNfcIcon && showTapOrScanText) {
-    const w = 262;
+    const w = Math.max(220, Math.min(300, Math.round(labelText.length * 14 + 98)));
     const x = centerX - w / 2;
     return `
       <g>
         <rect x="${x}" y="${y}" width="${w}" height="46" rx="23" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.6" />
-        ${nfcWaveSvg(x + 24, y + 10.5)}
-        <text x="${x + 60}" y="${y + 30}" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="19.5" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+        ${nfcWaveSvg(x + 22, y + 10.5)}
+        <text x="${x + 56}" y="${y + 30}" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${labelText.length > 14 ? 16 : 19.5}" font-weight="800" letter-spacing="0.8">${escapeXml(labelText)}</text>
       </g>
     `;
   }
@@ -127,12 +187,12 @@ function buildTapOrScanBadgeSvg(params: {
     `;
   }
 
-  const w = 216;
+  const w = Math.max(190, Math.min(280, Math.round(labelText.length * 14 + 54)));
   const x = centerX - w / 2;
   return `
     <g>
       <rect x="${x}" y="${y}" width="${w}" height="46" rx="23" fill="#FFFFFF" stroke="url(#cyanVioletGrad)" stroke-width="2.6" />
-      <text x="${centerX}" y="${y + 30}" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="19.5" font-weight="800" letter-spacing="0.8">TAP OR SCAN</text>
+      <text x="${centerX}" y="${y + 30}" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${labelText.length > 14 ? 16 : 19.5}" font-weight="800" letter-spacing="0.8">${escapeXml(labelText)}</text>
     </g>
   `;
 }
@@ -185,9 +245,14 @@ export async function generateCardFrontSvg(params: {
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
     template.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#0C236B';
-  const isSignatureTemplate =
-    template.backgroundStyle !== 'clean_pearl' || template.id === 'tpl_lifora_signature';
   const customFrontUrl = (template.frontImageUrl || '').trim();
+  const customBackUrl = (template.backImageUrl || '').trim();
+  const isSignatureTemplate =
+    template.backgroundStyle !== 'clean_pearl' ||
+    template.id === 'tpl_lifora_signature' ||
+    Boolean(customFrontUrl || customBackUrl || template.customTexts || template.fieldOffsets || template.layoutOptions);
+  const ct = resolveTemplateTexts(template);
+  const lo = resolveLayoutOptions(template);
 
   const showNfcIcon = footer.showNfcIcon !== false;
   const showTapOrScanText = footer.showTapOrScanText !== false;
@@ -256,6 +321,12 @@ export async function generateCardFrontSvg(params: {
     const sigSerialFontSize = patient.organDonor ? 16.5 : 19.5;
     const sigWebsite = footer.websiteVisible && footer.websiteUrl ? escapeXml(footer.websiteUrl.replace(/^https?:\/\//, '')) : '';
     const sigPhone = footer.contactVisible && footer.contactNumber ? escapeXml(footer.contactNumber) : '';
+    const allergyLabelWidth = Math.max(82, Math.round(ct.allergyLabel.length * 11.8 + 40));
+    const bloodLabelWidth = Math.max(134, Math.round(ct.bloodGroupLabel.length * 12.2 + 40));
+    const brandWordmarkXml =
+      ct.brandTitle.toUpperCase() === 'LIFORA'
+        ? `<tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#0C1B4D">RA</tspan>`
+        : `<tspan fill="#0C1B4D">${escapeXml(ct.brandTitle)}</tspan>`;
 
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="1011" height="638">
   <defs>
@@ -300,80 +371,94 @@ export async function generateCardFrontSvg(params: {
     <rect width="1011" height="638" fill="url(#sigBg)" />
     ${customFrontUrl ? `
     <image href="${escapeXml(customFrontUrl)}" xlink:href="${escapeXml(customFrontUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
-    <rect x="28" y="138" width="955" height="414" rx="24" fill="#FFFFFF" opacity="0.72" />
-    ` : `
+    ${lo.frontBackdropOpacity > 0 ? `<rect x="28" y="138" width="955" height="414" rx="24" fill="#FFFFFF" opacity="${lo.frontBackdropOpacity.toFixed(2)}" />` : ''}
+    ` : ''}
+
+    ${lo.showTopRightSash ? `
     <!-- Top-Right Navy & Cyan Diagonal Sash -->
     <polygon points="552,0 606,0 526,134 472,134" fill="url(#cyanVioletGrad)" opacity="0.88" />
     <polygon points="606,0 1011,0 1011,134 526,134" fill="url(#sigNavy)" />
     <polygon points="1011,48 1011,98 948,134 910,134" fill="#38BDF8" opacity="0.35" />
 
-    <!-- Shield with Cross Icon in Sash -->
     <g transform="translate(642, 33)">
       <path d="M24 2 L44 10 V27 C44 41 35 51 24 56 C13 51 4 41 4 27 V10 Z" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linejoin="round" />
       <path d="M21 16 h6 v9 h9 v6 h-9 v9 h-6 v-9 h-9 v-6 h9 z" fill="#FFFFFF" />
     </g>
-    <text x="704" y="60" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="800" letter-spacing="1.2">EMERGENCY</text>
-    <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.4">HEALTH ID</text>
-    `}
+    <text x="704" y="60" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="800" letter-spacing="1.2">${escapeXml(ct.sashLine1)}</text>
+    <text x="704" y="95" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="28" font-weight="800" letter-spacing="1.4">${escapeXml(ct.sashLine2)}</text>
+    ` : ''}
 
-    <!-- Top-Left LIFORA Logo & Tagline -->
+    ${lo.showBuiltInHeaderLogo ? `
+    <!-- Top-Left Brand Logo & Tagline -->
     <g transform="translate(42, 22)">
       <path d="M22 10 a6 6 0 0 1 6 -6 h14 a6 6 0 0 1 6 6 v14 h14 a6 6 0 0 1 6 6 v14 a6 6 0 0 1 -6 6 h-14 v14 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 v-14 h-14 a6 6 0 0 1 -6 -6 v-14 a6 6 0 0 1 6 -6 h14 z" fill="url(#sigNavy)" />
       <path d="M8 37 h14 l5 -13 l6 26 l6 -18 l4 5 h17" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M58 10 a16 16 0 0 1 16 16" stroke="#354BFF" stroke-width="3.4" fill="none" stroke-linecap="round" />
       <path d="M58 2 a24 24 0 0 1 24 24" stroke="#56DFFF" stroke-width="3" fill="none" stroke-linecap="round" />
-      <text x="84" y="48" font-family="Plus Jakarta Sans, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2"><tspan fill="#0C1B4D">LIF</tspan><tspan fill="url(#cyanVioletGrad)">O</tspan><tspan fill="#0C1B4D">RA</tspan></text>
-      <text x="258" y="23" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800">TM</text>
-      <text x="84" y="79" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">Tap or Scan to Access Medical Information</text>
+      <text x="84" y="48" font-family="Plus Jakarta Sans, sans-serif" font-size="44" font-weight="800" letter-spacing="1.2">${brandWordmarkXml}${ct.brandSup ? `<tspan fill="#0C1B4D" font-size="13" baseline-shift="22" font-weight="800">${escapeXml(ct.brandSup)}</tspan>` : ''}</text>
+      <text x="84" y="79" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="800">${escapeXml(ct.brandTagline)}</text>
+    </g>
+    ` : ''}
+
+    <!-- Movable: Circular Blue-Ringed Patient Photo -->
+    <g data-movable-id="frontPhoto"${getFieldTransform(template, 'frontPhoto')}>
+      <circle cx="138" cy="256" r="84" fill="#FFFFFF" stroke="url(#sigPhotoRing)" stroke-width="6" />
+      <circle cx="138" cy="256" r="78" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
+      ${hasPhoto ? `
+      <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="60" y="178" width="156" height="156" preserveAspectRatio="xMidYMid meet" clip-path="url(#sigCirclePhotoClip)" />
+      ` : `
+      <text x="138" y="272" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
+      `}
     </g>
 
-    <!-- Circular Blue-Ringed Patient Photo (Auto-Fitted) -->
-    <circle cx="138" cy="256" r="84" fill="#FFFFFF" stroke="url(#sigPhotoRing)" stroke-width="6" />
-    <circle cx="138" cy="256" r="78" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
-    ${hasPhoto ? `
-    <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="60" y="178" width="156" height="156" preserveAspectRatio="xMidYMid meet" clip-path="url(#sigCirclePhotoClip)" />
-    ` : `
-    <text x="138" y="272" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
-    `}
-
-    <!-- Patient Name, Blood Group & Allergy Badges -->
-    <text x="244" y="192" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigNameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
-    <rect x="244" y="205" width="320" height="3.5" rx="1.75" fill="url(#sigAccentLine)" />
-
-    <!-- Blood Group Row -->
-    <g transform="translate(244, 222)">
-      <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.6" />
-      <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22.5" font-weight="800">Blood Group:</text>
-      <rect x="178" y="0" width="80" height="34" rx="17" fill="#EDE9FE" />
-      <text x="218" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    <!-- Movable: Patient Name -->
+    <g data-movable-id="frontName"${getFieldTransform(template, 'frontName')}>
+      <text x="244" y="192" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigNameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
+      <rect x="244" y="205" width="320" height="3.5" rx="1.75" fill="url(#sigAccentLine)" />
     </g>
 
-    <!-- Allergy Row -->
-    <g transform="translate(244, 270)">
-      <circle cx="12" cy="17" r="10.5" fill="none" stroke="#DC2626" stroke-width="2.4" />
-      <line x1="5" y1="10" x2="19" y2="24" stroke="#DC2626" stroke-width="2.4" />
-      <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22" font-weight="800">Allergy:</text>
-      <rect x="124" y="0" width="${allergyPillWidth}" height="35" rx="17.5" fill="#FFE4E6" />
-      <text x="${124 + allergyPillWidth / 2}" y="24" text-anchor="middle" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="${allergyFontSize}" font-weight="800">${escapeXml(allergyDisplay)}</text>
+    <!-- Movable: Blood Group Row -->
+    <g data-movable-id="frontBloodGroup"${getFieldTransform(template, 'frontBloodGroup')}>
+      <g transform="translate(244, 222)">
+        <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.6" />
+        <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(ct.bloodGroupLabel)}</text>
+        <rect x="${bloodLabelWidth}" y="0" width="80" height="34" rx="17" fill="#EDE9FE" />
+        <text x="${bloodLabelWidth + 40}" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+      </g>
     </g>
 
-    <!-- Serial & Organ Donor Tag -->
-    <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? ' · ORGAN DONOR' : ''}</text>
-
-    <!-- Prominent Emergency Contact Gradient Pill Bar -->
-    <rect x="42" y="382" width="584" height="82" rx="41" fill="url(#sigEmergencyBar)" />
-    <g transform="translate(66, 407)">
-      <path d="M5 4 h6 l3 7 l-3.5 3 a19 19 0 0 0 8.5 8.5 l3 -3.5 l7 3 v6 a2 2 0 0 1 -2 2 C12.5 28 3 18.5 3 6 a2 2 0 0 1 2 -2 Z" fill="#FFFFFF" />
-      <path d="M18 4 a9 9 0 0 1 9 9" stroke="#56DFFF" stroke-width="2.4" fill="none" stroke-linecap="round" />
+    <!-- Movable: Allergy Row -->
+    <g data-movable-id="frontAllergy"${getFieldTransform(template, 'frontAllergy')}>
+      <g transform="translate(244, 270)">
+        <circle cx="12" cy="17" r="10.5" fill="none" stroke="#DC2626" stroke-width="2.4" />
+        <line x1="5" y1="10" x2="19" y2="24" stroke="#DC2626" stroke-width="2.4" />
+        <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22" font-weight="800">${escapeXml(ct.allergyLabel)}</text>
+        <rect x="${allergyLabelWidth}" y="0" width="${allergyPillWidth}" height="35" rx="17.5" fill="#FFE4E6" />
+        <text x="${allergyLabelWidth + allergyPillWidth / 2}" y="24" text-anchor="middle" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="${allergyFontSize}" font-weight="800">${escapeXml(allergyDisplay)}</text>
+      </g>
     </g>
-    <text x="112" y="418" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">EMERGENCY</text>
-    <text x="112" y="440" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">CONTACT</text>
-    <line x1="234" y1="400" x2="234" y2="448" stroke="#FFFFFF" stroke-width="2.2" opacity="0.68" />
-    <text x="252" y="424" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800" letter-spacing="0.4">${escapeXml(emergencyPhone)}</text>
-    <text x="252" y="451" fill="#E0E7FF" font-family="DM Sans, sans-serif" font-size="17" font-weight="700">${escapeXml(emergencyLabel.slice(0, 32))}</text>
+
+    <!-- Movable: Serial & Organ Donor Tag -->
+    <g data-movable-id="frontSerial"${getFieldTransform(template, 'frontSerial')}>
+      <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? ` · ${escapeXml(ct.organDonorLabel)}` : ''}</text>
+    </g>
+
+    <!-- Movable: Prominent Emergency Contact Gradient Pill Bar -->
+    <g data-movable-id="frontEmergencyBar"${getFieldTransform(template, 'frontEmergencyBar')}>
+      <rect x="42" y="382" width="584" height="82" rx="41" fill="url(#sigEmergencyBar)" />
+      <g transform="translate(66, 407)">
+        <path d="M5 4 h6 l3 7 l-3.5 3 a19 19 0 0 0 8.5 8.5 l3 -3.5 l7 3 v6 a2 2 0 0 1 -2 2 C12.5 28 3 18.5 3 6 a2 2 0 0 1 2 -2 Z" fill="#FFFFFF" />
+        <path d="M18 4 a9 9 0 0 1 9 9" stroke="#56DFFF" stroke-width="2.4" fill="none" stroke-linecap="round" />
+      </g>
+      <text x="112" y="418" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.emergencyLine1)}</text>
+      <text x="112" y="440" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.emergencyLine2)}</text>
+      <line x1="234" y1="400" x2="234" y2="448" stroke="#FFFFFF" stroke-width="2.2" opacity="0.68" />
+      <text x="252" y="424" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800" letter-spacing="0.4">${escapeXml(emergencyPhone)}</text>
+      <text x="252" y="451" fill="#E0E7FF" font-family="DM Sans, sans-serif" font-size="17" font-weight="700">${escapeXml(emergencyLabel.slice(0, 32))}</text>
+    </g>
 
     <!-- Vertical Divider -->
-    <line x1="640" y1="158" x2="640" y2="492" stroke="#CBD5E1" stroke-width="1.8" />
+    ${!customFrontUrl ? `<line x1="640" y1="158" x2="640" y2="492" stroke="#CBD5E1" stroke-width="1.8" />` : ''}
 
     <!-- Right-Side Plus Patterns -->
     ${template.showPlusPattern !== false ? `
@@ -383,26 +468,28 @@ export async function generateCardFrontSvg(params: {
       <path d="M946 244 h11 v-11 h11 v11 h11 v11 h-11 v11 h-11 v-11 h-11 z" />
     </g>` : ''}
 
-    <!-- QR Module with Rounded Gradient Corner Brackets -->
-    <rect x="718" y="156" width="196" height="196" rx="14" fill="#FFFFFF" />
-    <g transform="translate(718, 156) scale(${qrScale.toFixed(4)})">
-      ${qrInner}
+    <!-- Movable: QR Module + Scan Caption + TAP OR SCAN Badge -->
+    <g data-movable-id="frontQrBlock"${getFieldTransform(template, 'frontQrBlock')}>
+      <rect x="718" y="156" width="196" height="196" rx="14" fill="#FFFFFF" />
+      <g transform="translate(718, 156) scale(${qrScale.toFixed(4)})">
+        ${qrInner}
+      </g>
+      <path d="M706 196 v-30 a22 22 0 0 1 22 -22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+      <path d="M874 144 h30 a22 22 0 0 1 22 22 v30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+      <path d="M706 318 v30 a22 22 0 0 0 22 22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
+      <path d="M874 370 h30 a22 22 0 0 0 22 -22 v-30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
+
+      <text x="816" y="402" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">${escapeXml(ct.scanLine1)}</text>
+      <text x="816" y="426" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">${escapeXml(ct.scanLine2)}</text>
+
+      ${buildTapOrScanBadgeSvg({
+        centerX: 816,
+        y: 444,
+        showNfcIcon,
+        showTapOrScanText,
+        tapOrScanText: ct.tapOrScanText,
+      })}
     </g>
-    <path d="M706 196 v-30 a22 22 0 0 1 22 -22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M874 144 h30 a22 22 0 0 1 22 22 v30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M706 318 v30 a22 22 0 0 0 22 22 h30" stroke="#2563EB" stroke-width="6" fill="none" stroke-linecap="round" />
-    <path d="M874 370 h30 a22 22 0 0 0 22 -22 v-30" stroke="#8B3FF2" stroke-width="6" fill="none" stroke-linecap="round" />
-
-    <text x="816" y="402" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">SCAN FOR</text>
-    <text x="816" y="426" text-anchor="middle" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="18.5" font-weight="800" letter-spacing="0.4">MEDICAL INFORMATION</text>
-
-    <!-- Selective NFC Icon + TAP OR SCAN Badge -->
-    ${buildTapOrScanBadgeSvg({
-      centerX: 816,
-      y: 444,
-      showNfcIcon,
-      showTapOrScanText,
-    })}
 
     <!-- Bottom-Left Hex Mesh -->
     ${template.showHexPattern !== false ? `
@@ -417,13 +504,14 @@ export async function generateCardFrontSvg(params: {
     </g>` : ''}
 
     <!-- Bottom-Center ECG Heartbeat Line -->
+    ${lo.showEcgLine ? `
     <g stroke="#60A5FA" stroke-width="2" fill="none" opacity="0.85">
       <line x1="250" y1="526" x2="395" y2="526" opacity="0.55" />
       <path d="M395 526 h14 l7 -22 l8 40 l8 -26 l5 8 h14" stroke-linecap="round" stroke-linejoin="round" />
       <path d="M460 514 c-6 -12 -22 -4 -14 10 c5 8 14 14 14 14 s9 -6 14 -14 c8 -14 -8 -22 -14 -10 z" fill="none" stroke-width="2" />
       <path d="M474 526 h22 l6 -18 l8 36 l7 -24 l5 6 h18" stroke-linecap="round" stroke-linejoin="round" />
       <line x1="540" y1="526" x2="685" y2="526" opacity="0.55" />
-    </g>
+    </g>` : ''}
 
     <!-- Bottom-Right Caduceus -->
     ${template.showCaduceus !== false ? `
@@ -435,9 +523,9 @@ export async function generateCardFrontSvg(params: {
     </g>` : ''}
 
     <!-- Navy Bottom Footer Bar -->
-    ${footer.footerVisible ? (() => {
+    ${footer.footerVisible && lo.showFooterBar ? (() => {
       const displaySite = sigWebsite || 'lifora-care.in';
-      const footerPlainText = `Need a LIFORA Card? Get yours at: ${displaySite}${sigPhone ? `  |  ☎ ${sigPhone}` : ''}`;
+      const footerPlainText = `${ct.footerPromptText} ${displaySite}${sigPhone ? `  |  ☎ ${sigPhone}` : ''}`;
       const sigFooterFontSize = footerPlainText.length > 80 ? 19 : footerPlainText.length > 72 ? 21 : 22.5;
       return `
     <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
@@ -448,7 +536,7 @@ export async function generateCardFrontSvg(params: {
       <ellipse cx="13" cy="13" rx="5.5" ry="12" />
       <line x1="1" y1="13" x2="25" y2="13" />
     </g>
-    <text x="92" y="610" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigFooterFontSize}" font-weight="700" fill="#FFFFFF">Need a LIFORA Card? Get yours at: <tspan fill="#56DFFF" font-weight="800">${displaySite}</tspan>${sigPhone ? `<tspan fill="#93C5FD" font-weight="700">&#160;&#160;|&#160;&#160;</tspan><tspan fill="#FFFFFF" font-weight="800">☎ ${sigPhone}</tspan>` : ''}</text>
+    <text x="92" y="610" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigFooterFontSize}" font-weight="700" fill="#FFFFFF">${escapeXml(ct.footerPromptText)} <tspan fill="#56DFFF" font-weight="800">${displaySite}</tspan>${sigPhone ? `<tspan fill="#93C5FD" font-weight="700">&#160;&#160;|&#160;&#160;</tspan><tspan fill="#FFFFFF" font-weight="800">☎ ${sigPhone}</tspan>` : ''}</text>
     `;
     })() : ''}
 
@@ -617,9 +705,14 @@ export async function generateCardBackSvg(params: {
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
     template.secondaryColor && template.secondaryColor !== '#10B981' ? template.secondaryColor : '#0C236B';
-  const isSignatureTemplate =
-    template.backgroundStyle !== 'clean_pearl' || template.id === 'tpl_lifora_signature';
+  const customFrontUrl = (template.frontImageUrl || '').trim();
   const customBackUrl = (template.backImageUrl || '').trim();
+  const isSignatureTemplate =
+    template.backgroundStyle !== 'clean_pearl' ||
+    template.id === 'tpl_lifora_signature' ||
+    Boolean(customFrontUrl || customBackUrl || template.customTexts || template.fieldOffsets || template.layoutOptions);
+  const ct = resolveTemplateTexts(template);
+  const lo = resolveLayoutOptions(template);
   const primaryContact = patient.emergencyContacts?.find((c) => c.phone?.trim() || c.name?.trim());
   const secondaryContact = patient.emergencyContacts?.[1];
 
@@ -669,7 +762,7 @@ export async function generateCardBackSvg(params: {
     const allergyLines = wrapCardText(patient.allergies || 'None reported', 28, 2);
     const condRaw = (patient.conditions || 'No chronic conditions').trim();
     const condLines = wrapCardText(condRaw, 29, 2);
-    const medsRaw = `Meds: ${(patient.medications || 'None listed').trim()}`;
+    const medsRaw = `${ct.backMedsPrefix} ${(patient.medications || 'None listed').trim()}`;
     const medsDisplay = medsRaw.length > 36 ? `${medsRaw.slice(0, 35).trim()}…` : medsRaw;
 
     const sigBackNameSize = patient.fullName.length > 26 ? 24 : 28;
@@ -685,7 +778,17 @@ export async function generateCardBackSvg(params: {
       ? wrapCardText(clinicalSummaryText, 76, 1)
       : wrapCardText(clinicalSummaryText, 60, 2);
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1011 638" width="1011" height="638">
+    const cardBoxOpacity = customBackUrl ? lo.backBackdropOpacity.toFixed(2) : '1';
+    const hasTopBandSplit = Boolean(
+      template.fieldOffsets?.backName?.dx ||
+        template.fieldOffsets?.backName?.dy ||
+        template.fieldOffsets?.backBloodGroup?.dx ||
+        template.fieldOffsets?.backBloodGroup?.dy ||
+        template.fieldOffsets?.backOrganDonor?.dx ||
+        template.fieldOffsets?.backOrganDonor?.dy
+    );
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="1011" height="638">
   <defs>
     <linearGradient id="sigBackBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF" />
@@ -711,65 +814,87 @@ export async function generateCardBackSvg(params: {
     ${customBackUrl ? `
     <image href="${escapeXml(customBackUrl)}" xlink:href="${escapeXml(customBackUrl)}" x="0" y="0" width="1011" height="638" preserveAspectRatio="xMidYMid slice" />
     ` : ''}
+    ${!customBackUrl || lo.showTopRightSash ? `
     <rect x="0" y="0" width="1011" height="84" fill="${escapeXml(secondary)}" opacity="${customBackUrl ? '0.88' : '1'}" />
     <rect x="0" y="80" width="1011" height="5" fill="url(#sigBackStripe)" />
-    <text x="46" y="52" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">LIFORA™ SIGNATURE MEDICAL SUMMARY</text>
+    <text x="46" y="52" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">${escapeXml(ct.backHeaderTitle)}</text>
     <text x="965" y="52" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
+    ` : ''}
 
     <!-- Top Identity Band -->
-    <rect x="42" y="96" width="927" height="94" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.6" />
-    <text x="66" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">CARDHOLDER FULL NAME</text>
-    <text x="66" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigBackNameSize}" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
+    ${!hasTopBandSplit ? `<rect x="42" y="96" width="927" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
 
-    <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">BLOOD GROUP</text>
-    <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
-    <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    <g data-movable-id="backName"${getFieldTransform(template, 'backName')}>
+      ${hasTopBandSplit ? `<rect x="42" y="96" width="554" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
+      <text x="66" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backNameLabel)}</text>
+      <text x="66" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigBackNameSize}" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
+    </g>
 
-    <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">ORGAN DONOR</text>
-    <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
+    <g data-movable-id="backBloodGroup"${getFieldTransform(template, 'backBloodGroup')}>
+      ${hasTopBandSplit ? `<rect x="602" y="96" width="152" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
+      <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backBloodLabel)}</text>
+      <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
+      <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+    </g>
 
-    <!-- Critical Clinical Details -->
-    <rect x="42" y="202" width="452" height="146" rx="16" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.6" />
-    <text x="66" y="232" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">CRITICAL ALLERGIES</text>
-    ${
-      allergyLines.length <= 1
-        ? `<text x="66" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(allergyLines[0] || 'None reported')}</text>`
-        : `<text x="66" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[0])}</text>
-           <text x="66" y="290" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[1])}</text>`
-    }
-    <text x="66" y="330" fill="#334155" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
+    <g data-movable-id="backOrganDonor"${getFieldTransform(template, 'backOrganDonor')}>
+      ${hasTopBandSplit ? `<rect x="760" y="96" width="209" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
+      <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backOrganDonorLabel)}</text>
+      <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
+    </g>
 
-    <rect x="510" y="202" width="459" height="146" rx="16" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.6" />
-    <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">CONDITIONS &amp; MEDICATIONS</text>
-    ${
-      condLines.length <= 1
-        ? `<text x="534" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(condLines[0] || 'No chronic conditions')}</text>`
-        : `<text x="534" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[0])}</text>
-           <text x="534" y="289" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[1])}</text>`
-    }
-    <text x="534" y="330" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="${medsDisplay.length > 32 ? 17 : 19}" font-weight="700">${escapeXml(medsDisplay)}</text>
+    <!-- Movable: Critical Clinical Details (Allergies) -->
+    <g data-movable-id="backAllergies"${getFieldTransform(template, 'backAllergies')}>
+      <rect x="42" y="202" width="452" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#FECACA" stroke-width="1.6" />
+      <text x="66" y="232" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backAllergiesTitle)}</text>
+      ${
+        allergyLines.length <= 1
+          ? `<text x="66" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(allergyLines[0] || 'None reported')}</text>`
+          : `<text x="66" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[0])}</text>
+             <text x="66" y="290" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[1])}</text>`
+      }
+      <text x="66" y="330" fill="#334155" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
+    </g>
 
-    <!-- Highlighted Emergency Contact Strip -->
-    <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#sigBackBar)" />
-    <text x="68" y="391" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1">PRIMARY EMERGENCY CONTACT</text>
-    <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(secondaryContact?.phone ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
-    ${secondaryContact?.phone ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
+    <!-- Movable: Conditions & Medications -->
+    <g data-movable-id="backConditions"${getFieldTransform(template, 'backConditions')}>
+      <rect x="510" y="202" width="459" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />
+      <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backConditionsTitle)}</text>
+      ${
+        condLines.length <= 1
+          ? `<text x="534" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(condLines[0] || 'No chronic conditions')}</text>`
+          : `<text x="534" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[0])}</text>
+             <text x="534" y="289" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[1])}</text>`
+      }
+      <text x="534" y="330" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="${medsDisplay.length > 32 ? 17 : 19}" font-weight="700">${escapeXml(medsDisplay)}</text>
+    </g>
 
-    <!-- Physician & Hospital -->
-    <text x="48" y="476" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">PHYSICIAN / HOSPITAL / AMBULANCE</text>
-    ${
-      clinicalLines.length <= 1
-        ? `<text x="48" y="508" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="${clinicalSummaryText.length > 62 ? 19.5 : 21.5}" font-weight="700">${escapeXml(clinicalLines[0] || clinicalSummaryText)}</text>`
-        : `<text x="48" y="506" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[0])}</text>
-           <text x="48" y="536" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[1])}</text>`
-    }
-    ${notesOrAddressText ? `<text x="48" y="538" fill="#334155" font-family="DM Sans, sans-serif" font-size="17.5" font-weight="600">${escapeXml(notesOrAddressText.slice(0, 80))}</text>` : ''}
+    <!-- Movable: Highlighted Emergency Contact Strip -->
+    <g data-movable-id="backEmergencyBar"${getFieldTransform(template, 'backEmergencyBar')}>
+      <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#sigBackBar)" />
+      <text x="68" y="391" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1">${escapeXml(ct.backEmergencyTitle)}</text>
+      <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(secondaryContact?.phone ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
+      ${secondaryContact?.phone ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
+    </g>
 
-    ${footer.footerVisible ? `
+    <!-- Movable: Physician & Hospital -->
+    <g data-movable-id="backClinical"${getFieldTransform(template, 'backClinical')}>
+      ${customBackUrl ? `<rect x="42" y="454" width="927" height="96" rx="14" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" />` : ''}
+      <text x="48" y="476" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backClinicalTitle)}</text>
+      ${
+        clinicalLines.length <= 1
+          ? `<text x="48" y="508" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="${clinicalSummaryText.length > 62 ? 19.5 : 21.5}" font-weight="700">${escapeXml(clinicalLines[0] || clinicalSummaryText)}</text>`
+          : `<text x="48" y="506" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[0])}</text>
+             <text x="48" y="536" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="20.5" font-weight="700">${escapeXml(clinicalLines[1])}</text>`
+      }
+      ${notesOrAddressText ? `<text x="48" y="538" fill="#334155" font-family="DM Sans, sans-serif" font-size="17.5" font-weight="600">${escapeXml(notesOrAddressText.slice(0, 80))}</text>` : ''}
+    </g>
+
+    ${footer.footerVisible && lo.showFooterBar ? `
     <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
     <rect x="0" y="564" width="1011" height="4" fill="url(#sigBackStripe)" />
     <text x="46" y="610" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="19" font-weight="700">${backFooterLeft}</text>
-    <text x="965" y="610" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="17.5" font-weight="800">TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS</text>
+    <text x="965" y="610" text-anchor="end" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="17.5" font-weight="800">${escapeXml(ct.backFooterRightText)}</text>
     ` : ''}
 
     ${watermarkOverlay}

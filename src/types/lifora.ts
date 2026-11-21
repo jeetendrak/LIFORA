@@ -467,6 +467,107 @@ export interface ProductItem {
   updatedAt?: unknown;
 }
 
+export interface TemplateCustomTexts {
+  brandTitle?: string;
+  brandSup?: string;
+  brandTagline?: string;
+  sashLine1?: string;
+  sashLine2?: string;
+  bloodGroupLabel?: string;
+  allergyLabel?: string;
+  serialPrefix?: string;
+  organDonorLabel?: string;
+  emergencyLine1?: string;
+  emergencyLine2?: string;
+  scanLine1?: string;
+  scanLine2?: string;
+  tapOrScanText?: string;
+  footerPromptText?: string;
+  backHeaderTitle?: string;
+  backNameLabel?: string;
+  backBloodLabel?: string;
+  backOrganDonorLabel?: string;
+  backAllergiesTitle?: string;
+  backConditionsTitle?: string;
+  backMedsPrefix?: string;
+  backEmergencyTitle?: string;
+  backClinicalTitle?: string;
+  backFooterRightText?: string;
+}
+
+export interface TemplateLayoutOptions {
+  showBuiltInHeaderLogo?: boolean;
+  showTopRightSash?: boolean;
+  showEcgLine?: boolean;
+  showFooterBar?: boolean;
+  frontBackdropOpacity?: number;
+  backBackdropOpacity?: number;
+}
+
+export interface TemplateFieldOffset {
+  dx: number;
+  dy: number;
+}
+
+export type FrontMovableFieldKey =
+  | 'frontPhoto'
+  | 'frontName'
+  | 'frontBloodGroup'
+  | 'frontAllergy'
+  | 'frontSerial'
+  | 'frontEmergencyBar'
+  | 'frontQrBlock';
+
+export type BackMovableFieldKey =
+  | 'backName'
+  | 'backBloodGroup'
+  | 'backOrganDonor'
+  | 'backAllergies'
+  | 'backConditions'
+  | 'backEmergencyBar'
+  | 'backClinical';
+
+export type TemplateFieldKey = FrontMovableFieldKey | BackMovableFieldKey;
+
+export type TemplateFieldOffsets = Partial<Record<TemplateFieldKey, TemplateFieldOffset>>;
+
+export const DEFAULT_TEMPLATE_CUSTOM_TEXTS: Required<TemplateCustomTexts> = {
+  brandTitle: 'LIFORA',
+  brandSup: 'TM',
+  brandTagline: 'Tap or Scan to Access Medical Information',
+  sashLine1: 'EMERGENCY',
+  sashLine2: 'HEALTH ID',
+  bloodGroupLabel: 'Blood Group:',
+  allergyLabel: 'Allergy:',
+  serialPrefix: 'ID:',
+  organDonorLabel: 'ORGAN DONOR',
+  emergencyLine1: 'EMERGENCY',
+  emergencyLine2: 'CONTACT',
+  scanLine1: 'SCAN FOR',
+  scanLine2: 'MEDICAL INFORMATION',
+  tapOrScanText: 'TAP OR SCAN',
+  footerPromptText: 'Need a LIFORA Card? Get yours at:',
+  backHeaderTitle: 'LIFORA™ SIGNATURE MEDICAL SUMMARY',
+  backNameLabel: 'CARDHOLDER FULL NAME',
+  backBloodLabel: 'BLOOD GROUP',
+  backOrganDonorLabel: 'ORGAN DONOR',
+  backAllergiesTitle: 'CRITICAL ALLERGIES',
+  backConditionsTitle: 'CONDITIONS & MEDICATIONS',
+  backMedsPrefix: 'Meds:',
+  backEmergencyTitle: 'PRIMARY EMERGENCY CONTACT',
+  backClinicalTitle: 'PHYSICIAN / HOSPITAL / AMBULANCE',
+  backFooterRightText: 'TAP OR SCAN TO KNOW PATIENT MEDICAL DETAILS',
+};
+
+export const DEFAULT_TEMPLATE_LAYOUT_OPTIONS: Required<TemplateLayoutOptions> = {
+  showBuiltInHeaderLogo: true,
+  showTopRightSash: true,
+  showEcgLine: true,
+  showFooterBar: true,
+  frontBackdropOpacity: 0.3,
+  backBackdropOpacity: 0.92,
+};
+
 export interface CardTemplate {
   id: string;
   name: string;
@@ -479,6 +580,9 @@ export interface CardTemplate {
   showCaduceus?: boolean;
   showHexPattern?: boolean;
   showPlusPattern?: boolean;
+  customTexts?: TemplateCustomTexts;
+  layoutOptions?: TemplateLayoutOptions;
+  fieldOffsets?: TemplateFieldOffsets;
   enabled?: boolean;
   isDefault: boolean;
   updatedAt?: unknown;

@@ -232,6 +232,9 @@
         "showCaduceus": { "type": "boolean" },
         "showHexPattern": { "type": "boolean" },
         "showPlusPattern": { "type": "boolean" },
+        "customTexts": { "type": "object", "description": "Editable static template text labels and headers." },
+        "layoutOptions": { "type": "object", "description": "Toggles and opacity controls for template chrome and custom background." },
+        "fieldOffsets": { "type": "object", "description": "Admin-defined (dx, dy) layout offsets for movable patient data blocks." },
         "enabled": { "type": "boolean" },
         "isDefault": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }

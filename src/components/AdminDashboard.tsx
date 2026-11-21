@@ -7,7 +7,9 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Crop,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   FileText,
@@ -77,6 +79,7 @@ import {
   type AuditLogEntry,
   type CardFooterConfig,
   type CardRecord,
+  type CardTemplate,
   type OrderRecord,
   type OrderStatus,
   type PatientProfile,
@@ -90,11 +93,13 @@ import {
 } from '../types/lifora';
 import { ApprovedCardsPanel } from './ApprovedCardsPanel';
 import { CardArtworkStudio } from './CardArtworkStudio';
+import { CardTemplateEditorModal } from './CardTemplateEditorModal';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
 import { SearchFilterBar } from './SearchFilterBar';
 import { SupportTicketThread } from './SupportTicketThread';
+import { TemplateArtworkCropModal } from './TemplateArtworkCropModal';
 
-async function compressTemplateArtwork(file: File): Promise<string> {
+async function readTemplateImageAsDataUrl(file: File): Promise<string> {
   const mime = (file.type || '').toLowerCase();
   const isImage =
     mime.startsWith('image/') || /\.(png|jpe?g|webp|svg)$/i.test(file.name || '');
@@ -105,43 +110,12 @@ async function compressTemplateArtwork(file: File): Promise<string> {
     throw new Error('Template artwork file must be under 10 MB.');
   }
 
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Failed to read selected artwork file.'));
     reader.readAsDataURL(file);
   });
-
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Could not decode image artwork.'));
-    el.src = rawDataUrl;
-  });
-
-  const attempts = [
-    { w: 1011, h: 638, q: 0.86 },
-    { w: 1011, h: 638, q: 0.72 },
-    { w: 856, h: 540, q: 0.72 },
-    { w: 720, h: 454, q: 0.65 },
-  ];
-
-  for (const { w, h, q } of attempts) {
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context unavailable.');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    const webp = canvas.toDataURL('image/webp', q);
-    if (webp.length <= 350000) return webp;
-    const jpeg = canvas.toDataURL('image/jpeg', q);
-    if (jpeg.length <= 350000) return jpeg;
-  }
-
-  throw new Error('Template artwork is still too large after compression. Please use a simpler image.');
 }
 
 export interface ExtraTabItem {
@@ -298,6 +272,8 @@ export function AdminDashboard({
   const [tplBackImageUrl, setTplBackImageUrl] = useState('');
   const [tplUploadBusy, setTplUploadBusy] = useState(false);
   const [tplUploadError, setTplUploadError] = useState<string | null>(null);
+  const [cropModalState, setCropModalState] = useState<{ side: 'front' | 'back'; imageUrl: string } | null>(null);
+  const [editingTemplate, setEditingTemplate] = useState<CardTemplate | null>(null);
   const tplFrontInputRef = useRef<HTMLInputElement | null>(null);
   const tplBackInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2791,7 +2767,7 @@ export function AdminDashboard({
                     {/* Front Template Artwork Upload */}
                     <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-800">Front Card Artwork (Optional)</span>
+                        <span className="font-semibold text-slate-800">Front Image (Card Front Only)</span>
                         {tplFrontImageUrl && (
                           <button
                             type="button"
@@ -2814,8 +2790,8 @@ export function AdminDashboard({
                           setTplUploadBusy(true);
                           setTplUploadError(null);
                           try {
-                            const compressed = await compressTemplateArtwork(file);
-                            setTplFrontImageUrl(compressed);
+                            const rawDataUrl = await readTemplateImageAsDataUrl(file);
+                            setCropModalState({ side: 'front', imageUrl: rawDataUrl });
                           } catch (err) {
                             setTplUploadError(
                               err instanceof Error ? err.message : 'Failed to process front template artwork.'
@@ -2826,11 +2802,31 @@ export function AdminDashboard({
                         }}
                       />
                       {tplFrontImageUrl ? (
-                        <img
-                          src={tplFrontImageUrl}
-                          alt="Front template preview"
-                          className="w-full h-24 object-cover rounded-lg border border-slate-200 bg-white"
-                        />
+                        <div className="space-y-2">
+                          <img
+                            src={tplFrontImageUrl}
+                            alt="Front template preview"
+                            className="w-full aspect-[1011/638] object-contain rounded-lg border border-slate-200 bg-white"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setCropModalState({ side: 'front', imageUrl: tplFrontImageUrl })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-md"
+                            >
+                              <Crop className="w-3 h-3" />
+                              Auto-Fit / Resize / Move
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => tplFrontInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Replace
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -2847,7 +2843,7 @@ export function AdminDashboard({
                     {/* Back Template Artwork Upload */}
                     <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-800">Back Card Artwork (Optional)</span>
+                        <span className="font-semibold text-slate-800">Back Image (Card Back Only)</span>
                         {tplBackImageUrl && (
                           <button
                             type="button"
@@ -2870,8 +2866,8 @@ export function AdminDashboard({
                           setTplUploadBusy(true);
                           setTplUploadError(null);
                           try {
-                            const compressed = await compressTemplateArtwork(file);
-                            setTplBackImageUrl(compressed);
+                            const rawDataUrl = await readTemplateImageAsDataUrl(file);
+                            setCropModalState({ side: 'back', imageUrl: rawDataUrl });
                           } catch (err) {
                             setTplUploadError(
                               err instanceof Error ? err.message : 'Failed to process back template artwork.'
@@ -2882,11 +2878,31 @@ export function AdminDashboard({
                         }}
                       />
                       {tplBackImageUrl ? (
-                        <img
-                          src={tplBackImageUrl}
-                          alt="Back template preview"
-                          className="w-full h-24 object-cover rounded-lg border border-slate-200 bg-white"
-                        />
+                        <div className="space-y-2">
+                          <img
+                            src={tplBackImageUrl}
+                            alt="Back template preview"
+                            className="w-full aspect-[1011/638] object-contain rounded-lg border border-slate-200 bg-white"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setCropModalState({ side: 'back', imageUrl: tplBackImageUrl })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-md"
+                            >
+                              <Crop className="w-3 h-3" />
+                              Auto-Fit / Resize / Move
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => tplBackInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Replace
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -2905,21 +2921,60 @@ export function AdminDashboard({
                     <p className="text-xs font-medium text-red-600">{tplUploadError}</p>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={tplUploadBusy}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    {tplUploadBusy ? 'Processing Artwork...' : 'Upload & Publish Template'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={tplUploadBusy}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {tplUploadBusy ? 'Processing Artwork...' : 'Upload & Publish Template'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tplUploadBusy}
+                      onClick={async () => {
+                        const cleanName = tplName.trim();
+                        if (!cleanName) {
+                          setTplUploadError('Please enter a template name.');
+                          return;
+                        }
+                        setTplUploadError(null);
+                        const newTpl: CardTemplate = {
+                          id: makeId('tpl'),
+                          name: cleanName,
+                          accentColor: tplAccent,
+                          secondaryColor: tplSecondary,
+                          backgroundStyle: 'signature_emergency',
+                          showCaduceus: true,
+                          showHexPattern: true,
+                          showPlusPattern: true,
+                          frontImageUrl: tplFrontImageUrl || undefined,
+                          backImageUrl: tplBackImageUrl || undefined,
+                          isCustomUpload: Boolean(tplFrontImageUrl || tplBackImageUrl),
+                          enabled: true,
+                          isDefault: false,
+                        };
+                        await saveCardTemplate(newTpl, role);
+                        setTplName('Custom Brand Card Template');
+                        setTplFrontImageUrl('');
+                        setTplBackImageUrl('');
+                        setEditingTemplate(newTpl);
+                        notify(`Created template "${cleanName}" — opened visual designer.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-50 rounded-lg"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Publish &amp; Customize Layout
+                    </button>
+                  </div>
 
-                  {/* Enable / Disable & Manage Available Card Templates */}
+                  {/* Enable / Disable, Edit & Manage Available Card Templates */}
                   <div className="pt-3 border-t border-slate-100 space-y-2">
                     <p className="text-xs font-semibold text-slate-800">
                       Available Card Templates ({templates.length})
                     </p>
-                    <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                       {templates.map((t) => {
                         const isEnabled = t.enabled !== false;
                         const isSignatureCore = t.id === 'tpl_lifora_signature';
@@ -2932,31 +2987,51 @@ export function AdminDashboard({
                                 : 'bg-slate-50 border-slate-200 opacity-75'
                             }`}
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              {t.frontImageUrl ? (
-                                <img
-                                  src={t.frontImageUrl}
-                                  alt={t.name}
-                                  className="w-10 h-6 object-cover rounded border border-slate-200 shrink-0"
-                                />
-                              ) : (
-                                <span
-                                  className="w-3 h-3 rounded-full shrink-0 border border-slate-300"
-                                  style={{ backgroundColor: t.accentColor }}
-                                />
-                              )}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex items-center gap-1 shrink-0">
+                                {t.frontImageUrl ? (
+                                  <img
+                                    src={t.frontImageUrl}
+                                    alt={`${t.name} front`}
+                                    title="Front Artwork"
+                                    className="w-10 aspect-[1011/638] object-contain rounded border border-slate-200 bg-white"
+                                  />
+                                ) : null}
+                                {t.backImageUrl ? (
+                                  <img
+                                    src={t.backImageUrl}
+                                    alt={`${t.name} back`}
+                                    title="Back Artwork"
+                                    className="w-10 aspect-[1011/638] object-contain rounded border border-slate-200 bg-white"
+                                  />
+                                ) : null}
+                                {!t.frontImageUrl && !t.backImageUrl && (
+                                  <span
+                                    className="w-3 h-3 rounded-full shrink-0 border border-slate-300"
+                                    style={{ backgroundColor: t.accentColor }}
+                                  />
+                                )}
+                              </div>
                               <div className="min-w-0">
                                 <span className="font-medium text-slate-900 truncate block">{t.name}</span>
                                 <span className="text-[10px] text-slate-500">
                                   {isSignatureCore
                                     ? 'Primary LIFORA Default Template'
                                     : t.isCustomUpload || t.frontImageUrl || t.backImageUrl
-                                      ? 'Custom Uploaded Template'
+                                      ? `Custom Artwork (${[t.frontImageUrl ? 'Front' : '', t.backImageUrl ? 'Back' : ''].filter(Boolean).join(' + ') || 'Theme'})`
                                       : 'Custom Theme Template'}
                                 </span>
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setEditingTemplate(t)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-50 text-[#11126B] hover:bg-indigo-100 border border-indigo-200"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                Edit Design &amp; Layout
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -4441,6 +4516,34 @@ export function AdminDashboard({
               </div>
             </div>
           )}
+
+          <TemplateArtworkCropModal
+            isOpen={Boolean(cropModalState)}
+            sideLabel={cropModalState?.side === 'back' ? 'Back' : 'Front'}
+            initialImageUrl={cropModalState?.imageUrl || ''}
+            onClose={() => setCropModalState(null)}
+            onSave={(compressedDataUrl) => {
+              if (cropModalState?.side === 'back') {
+                setTplBackImageUrl(compressedDataUrl);
+              } else {
+                setTplFrontImageUrl(compressedDataUrl);
+              }
+              setCropModalState(null);
+            }}
+          />
+
+          <CardTemplateEditorModal
+            isOpen={Boolean(editingTemplate)}
+            template={editingTemplate}
+            samplePatient={selectedPatient}
+            footerConfig={cardFooter}
+            actorRole={role}
+            onClose={() => setEditingTemplate(null)}
+            onSaved={(updated) => {
+              setEditingTemplate(null);
+              notify(`Saved template design & layout for "${updated.name}".`);
+            }}
+          />
         </main>
       </div>
     </div>
