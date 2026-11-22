@@ -415,6 +415,11 @@ export async function generateCardFrontSvg(params: {
       <circle cx="138" cy="256" r="78" fill="${hasPhoto ? '#FFFFFF' : '#F1F5FF'}" />
       ${hasPhoto ? `
       <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="60" y="178" width="156" height="156" preserveAspectRatio="xMidYMid meet" clip-path="url(#sigCirclePhotoClip)" />
+      ` : patient.id === 'sample_preview' || patient.id === 'pat_template_preview' || fullName.trim().toLowerCase() === 'your name' ? `
+      <g fill="#94A3B8">
+        <circle cx="138" cy="232" r="24" />
+        <path d="M92 308 C92 280 112 264 138 264 C164 264 184 280 184 308 Z" clip-path="url(#sigCirclePhotoClip)" />
+      </g>
       ` : `
       <text x="138" y="272" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
       `}
