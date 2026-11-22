@@ -859,7 +859,7 @@ export const DEFAULT_CARD_FOOTER: CardFooterConfig = {
 export const DEFAULT_BRANDING: BrandingConfig = {
   brandName: 'LIFORA',
   tagline: 'Tap or Scan to Access Medical Information',
-  logoUrl: '/assets/aistudio/lifora-logo_c905edd0.png',
+  logoUrl: '/assets/aistudio/lifora-logo-tight.png',
   primaryColor: '#11126B',
   accentColor: '#354BFF',
 };

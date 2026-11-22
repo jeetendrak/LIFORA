@@ -57,7 +57,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
 
       {/* 3-Zone Top Bar Contract */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-6 py-2.5 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-6 py-2 flex items-center justify-between gap-8">
           <a
             href="#top"
             onClick={(e) => {
@@ -67,10 +67,10 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
             className="flex items-center gap-3 whitespace-nowrap shrink-0"
           >
             <img
-              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-14 sm:h-16 w-auto object-contain"
+              className="h-16 sm:h-[72px] w-auto object-contain"
             />
           </a>
 

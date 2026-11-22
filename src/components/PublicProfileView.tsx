@@ -362,10 +362,10 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
               <ArrowLeft className="w-4 h-4" />
             </button>
             <img
-              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-12 sm:h-14 w-auto object-contain"
+              className="h-14 sm:h-16 w-auto object-contain"
             />
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-indigo-50 text-[#11126B] border border-indigo-200">
               <ShieldCheck className="w-3.5 h-3.5 text-[#354BFF]" />

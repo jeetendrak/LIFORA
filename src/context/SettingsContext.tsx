@@ -143,6 +143,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               !payload.tagline || String(payload.tagline).trim() === 'Tap to Access Medical Information'
                 ? DEFAULT_BRANDING.tagline
                 : payload.tagline;
+            const normalizedLogoUrl =
+              !payload.logoUrl || String(payload.logoUrl).trim() === '/assets/aistudio/lifora-logo_c905edd0.png'
+                ? DEFAULT_BRANDING.logoUrl
+                : payload.logoUrl;
             setBranding({
               ...DEFAULT_BRANDING,
               ...payload,
@@ -150,6 +154,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 ? { primaryColor: DEFAULT_BRANDING.primaryColor, accentColor: DEFAULT_BRANDING.accentColor }
                 : {}),
               tagline: normalizedTagline,
+              logoUrl: normalizedLogoUrl,
             });
           }
           if (id === 'website_content') {

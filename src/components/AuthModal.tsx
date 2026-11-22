@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, LogIn, Mail, UserPlus, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 import type { UserRole } from '../types/lifora';
 
 interface AuthPanelProps {
@@ -12,6 +13,7 @@ interface AuthPanelProps {
 export function AuthPanel({ onSuccess, onClose, isModal = false }: AuthPanelProps) {
   const { signInWithGoogle, signInWithPassword, signUpWithPassword, sendResetPassword, authError, clearAuthError } =
     useAuth();
+  const { branding } = useSettings();
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [identifier, setIdentifier] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -75,10 +77,10 @@ export function AuthPanel({ onSuccess, onClose, isModal = false }: AuthPanelProp
 
       <div className="text-center">
         <img
-          src="/assets/aistudio/lifora-logo_c905edd0.png"
-          alt="LIFORA"
+          src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
+          alt={branding.brandName || 'LIFORA'}
           referrerPolicy="no-referrer"
-          className="h-14 w-auto mx-auto object-contain"
+          className="h-16 sm:h-20 w-auto mx-auto object-contain"
         />
         <h2 className="mt-3 text-lg font-bold text-slate-950">
           {mode === 'signin'

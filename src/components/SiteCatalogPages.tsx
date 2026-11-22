@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -85,6 +85,11 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [detailProduct, setDetailProduct] = useState<ProductItem | null>(null);
 
+  useEffect(() => {
+    setShopFilter('all');
+    setSearchQuery('');
+  }, [page]);
+
   const homePath = firebaseUser ? '/?site=1' : '/';
   const workspaceTarget =
     role === 'super_admin' ? '/super-admin' : role === 'admin' ? '/admin' : '/dashboard';
@@ -116,11 +121,15 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
     [activeProducts]
   );
 
+  const currentBaseProducts = useMemo(
+    () => (page === 'shop' ? shopVisibleProducts : activeProducts),
+    [page, shopVisibleProducts, activeProducts]
+  );
+
   const displayedProducts = useMemo(() => {
-    const base = page === 'shop' ? shopVisibleProducts : activeProducts;
     const q = searchQuery.trim().toLowerCase();
-    return base.filter((p) => {
-      if (page === 'shop' && shopFilter !== 'all') {
+    return currentBaseProducts.filter((p) => {
+      if ((page === 'shop' || page === 'products') && shopFilter !== 'all') {
         if (shopFilter === 'tags' && !isSmartTagProduct(p)) return false;
         if (
           shopFilter === 'helmet_tag' ||
@@ -153,10 +162,10 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
         formatProductTypeLabel(p.cardType).toLowerCase().includes(q)
       );
     });
-  }, [page, shopVisibleProducts, activeProducts, shopFilter, searchQuery]);
+  }, [page, currentBaseProducts, shopFilter, searchQuery]);
 
   const availableTagQuickFilters = useMemo(() => {
-    const counts = new Set(shopVisibleProducts.map((p) => p.cardType));
+    const counts = new Set(currentBaseProducts.map((p) => p.cardType));
     return [
       { id: 'helmet_tag' as const, label: 'Helmet Tag', present: counts.has('helmet_tag') },
       { id: 'pet_tag' as const, label: 'Pet Tag', present: counts.has('pet_tag') },
@@ -164,7 +173,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
       { id: 'kids_tag' as const, label: 'Kids Tag', present: counts.has('kids_tag') },
       { id: 'find_owner_tag' as const, label: 'Find My Owner Tag', present: counts.has('find_owner_tag') },
     ].filter((item) => item.present);
-  }, [shopVisibleProducts]);
+  }, [currentBaseProducts]);
 
   const renderProductCard = (product: ProductItem) => {
     const isSelfPrint =
@@ -259,7 +268,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
   return (
     <div className="min-h-screen bg-slate-50 text-[#050505] flex flex-col">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-6 py-2.5 flex items-center justify-between gap-6">
+        <div className="max-w-7xl mx-auto px-6 py-2 flex items-center justify-between gap-6">
           <a
             href={homePath}
             onClick={(e) => {
@@ -269,10 +278,10 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
             className="flex items-center gap-3 whitespace-nowrap shrink-0"
           >
             <img
-              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-14 sm:h-16 w-auto object-contain"
+              className="h-16 sm:h-[72px] w-auto object-contain"
             />
           </a>
 
@@ -432,12 +441,18 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
 
             {/* Filter Toolbar + Product Grid */}
             <section id="shop-catalogue" className="max-w-7xl mx-auto px-6 py-12 sm:py-16">
-              {page === 'shop' && (
+              {(page === 'shop' || page === 'products') && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 mb-8 space-y-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex flex-wrap gap-2">
                       {[
-                        { id: 'all', label: `All Shop Products (${shopVisibleProducts.length})` },
+                        {
+                          id: 'all',
+                          label:
+                            page === 'shop'
+                              ? `All Shop Products (${currentBaseProducts.length})`
+                              : `All Products (${currentBaseProducts.length})`,
+                        },
                         { id: 'tags', label: 'All Smart Tags' },
                         ...availableTagQuickFilters.map((t) => ({ id: t.id, label: t.label })),
                         { id: 'cards', label: 'Health ID Cards' },

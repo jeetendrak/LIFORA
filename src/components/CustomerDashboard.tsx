@@ -1686,14 +1686,14 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Customer-Only Top Bar (No Admin/SuperAdmin links exposed!) */}
-      <header className="bg-white border-b border-slate-200 px-6 py-2.5 no-print">
+      <header className="bg-white border-b border-slate-200 px-6 py-2 no-print">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-6">
           <div className="flex items-center gap-3 shrink-0">
             <img
-              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-14 w-auto object-contain"
+              className="h-16 sm:h-[72px] w-auto object-contain"
             />
           </div>
 

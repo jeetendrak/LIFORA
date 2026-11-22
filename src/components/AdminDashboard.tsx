@@ -1014,10 +1014,10 @@ export function AdminDashboard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex-1 bg-white rounded-xl px-3 py-2 flex items-center justify-center">
             <img
-              src={branding.logoUrl || '/assets/aistudio/lifora-logo_c905edd0.png'}
+              src={branding.logoUrl || '/assets/aistudio/lifora-logo-tight.png'}
               alt={branding.brandName}
               referrerPolicy="no-referrer"
-              className="h-12 w-auto object-contain"
+              className="h-16 w-auto object-contain"
             />
           </div>
           <button
