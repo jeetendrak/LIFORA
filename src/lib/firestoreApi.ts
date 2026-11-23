@@ -339,88 +339,80 @@ export async function syncPublicProfileProjection(
         isActive: true,
         revokedReason: '',
         profileCategory: category,
-        fullName: patient.fullName,
-        dateOfBirth: resolveFieldVisible('showDateOfBirth', vis, forced, publicMandatoryFields)
-          ? patient.dateOfBirth || ''
-          : '',
-        gender: resolveFieldVisible('showGender', vis, forced, publicMandatoryFields)
-          ? patient.gender && patient.gender !== 'Prefer not to say'
-            ? patient.gender
-            : ''
-          : '',
-        bloodGroup: resolveFieldVisible('showBloodGroup', vis, forced, publicMandatoryFields)
-          ? patient.bloodGroup || ''
-          : '',
+        fullName: (patient.fullName || '').slice(0, 120),
+        dateOfBirth: patient.dateOfBirth || '',
+        gender: patient.gender || '',
+        bloodGroup: (patient.bloodGroup || '').slice(0, 16),
         cardSerial: patient.cardSerial,
         mobileNumber:
           category === 'pet' || category === 'helmet'
-            ? patient.mobileNumber || ''
+            ? (patient.mobileNumber || '').slice(0, 30)
             : '',
         emailAddress:
           (category === 'pet' || category === 'helmet') && patient.emailAddress
-            ? patient.emailAddress
+            ? patient.emailAddress.slice(0, 254)
             : '',
         photoUrl: resolveFieldVisible('showPhoto', vis, forced, publicMandatoryFields)
-          ? patient.photoUrl || ''
+          ? (patient.photoUrl || '').slice(0, 200000)
           : '',
         allergies: resolveFieldVisible('showAllergies', vis, forced, publicMandatoryFields)
-          ? patient.allergies || ''
+          ? (patient.allergies || '').slice(0, 1000)
           : '',
         conditions: resolveFieldVisible('showConditions', vis, forced, publicMandatoryFields)
-          ? patient.conditions || ''
+          ? (patient.conditions || '').slice(0, 1000)
           : '',
         medications: resolveFieldVisible('showMedications', vis, forced, publicMandatoryFields)
-          ? patient.medications || ''
+          ? (patient.medications || '').slice(0, 1000)
           : '',
         medicalNotes: resolveFieldVisible('showMedicalNotes', vis, forced, publicMandatoryFields)
-          ? patient.medicalNotes || ''
+          ? (patient.medicalNotes || '').slice(0, 1500)
           : '',
         organDonor:
           isHumanMedicalCategory && resolveFieldVisible('showOrganDonor', vis, forced, publicMandatoryFields)
             ? Boolean(patient.organDonor)
             : false,
         emergencyContacts: resolveFieldVisible('showEmergencyContacts', vis, forced, publicMandatoryFields)
-          ? patient.emergencyContacts || []
+          ? (patient.emergencyContacts || []).slice(0, 5)
           : [],
         doctorName: isHumanMedicalCategory && resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
-          ? patient.doctorName || ''
+          ? (patient.doctorName || '').slice(0, 120)
           : '',
         doctorPhone: isHumanMedicalCategory && resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
-          ? patient.doctorPhone || ''
+          ? (patient.doctorPhone || '').slice(0, 30)
           : '',
         hospitalName: isHumanMedicalCategory && resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
-          ? patient.hospitalName || ''
+          ? (patient.hospitalName || '').slice(0, 120)
           : '',
         hospitalPhone: isHumanMedicalCategory && resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
-          ? patient.hospitalPhone || ''
+          ? (patient.hospitalPhone || '').slice(0, 30)
           : '',
         ambulanceNumber: isHumanMedicalCategory && resolveFieldVisible('showAmbulance', vis, forced, publicMandatoryFields)
-          ? patient.ambulanceNumber || ''
+          ? (patient.ambulanceNumber || '').slice(0, 30)
           : '',
         address: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields)
-          ? patient.address || ''
+          ? (patient.address || '').slice(0, 300)
           : '',
-        city: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.city || '' : '',
-        state: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.state || '' : '',
-        pinCode: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.pinCode || '' : '',
-        guardianName: category === 'kid' ? patient.guardianName || '' : '',
-        guardianRelation: category === 'kid' ? patient.guardianRelation || '' : '',
-        guardianPhone: category === 'kid' ? patient.guardianPhone || '' : '',
-        guardianAltPhone: patient.guardianAltPhone || '',
-        schoolName: category === 'kid' ? patient.schoolName || '' : '',
-        petType: category === 'pet' ? patient.petType || '' : '',
-        petBreed: category === 'pet' ? patient.petBreed || '' : '',
-        petColor: category === 'pet' ? patient.petColor || '' : '',
-        petMicrochipOrId: category === 'pet' ? patient.petMicrochipOrId || '' : '',
-        vaccinationDetails: category === 'pet' ? patient.vaccinationDetails || '' : '',
-        vetName: category === 'pet' ? patient.vetName || '' : '',
-        vetPhone: category === 'pet' ? patient.vetPhone || '' : '',
-        ownerName: category === 'pet' ? patient.ownerName || '' : '',
-        helmetType: category === 'helmet' ? patient.helmetType || '' : '',
-        helmetBrand: category === 'helmet' ? patient.helmetBrand || '' : '',
-        helmetColor: category === 'helmet' ? patient.helmetColor || '' : '',
-        helmetSerialNumber: category === 'helmet' ? patient.helmetSerialNumber || '' : '',
-        emergencyInstructions: category === 'helmet' ? patient.emergencyInstructions || '' : '',
+        city: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? (patient.city || '').slice(0, 100) : '',
+        state: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? (patient.state || '').slice(0, 100) : '',
+        pinCode: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? (patient.pinCode || '').slice(0, 20) : '',
+        guardianName: category === 'kid' ? (patient.guardianName || '').slice(0, 120) : '',
+        guardianRelation: category === 'kid' ? (patient.guardianRelation || '').slice(0, 60) : '',
+        guardianPhone: category === 'kid' ? (patient.guardianPhone || '').slice(0, 30) : '',
+        guardianAltPhone: (patient.guardianAltPhone || '').slice(0, 30),
+        schoolName: category === 'kid' ? (patient.schoolName || '').slice(0, 160) : '',
+        petType: category === 'pet' ? (patient.petType || '').slice(0, 40) : '',
+        petBreed: category === 'pet' ? (patient.petBreed || '').slice(0, 80) : '',
+        petColor: category === 'pet' ? (patient.petColor || '').slice(0, 60) : '',
+        petMicrochipOrId: category === 'pet' ? (patient.petMicrochipOrId || '').slice(0, 120) : '',
+        vaccinationDetails: category === 'pet' ? (patient.vaccinationDetails || '').slice(0, 500) : '',
+        vetName: category === 'pet' ? (patient.vetName || '').slice(0, 120) : '',
+        vetPhone: category === 'pet' ? (patient.vetPhone || '').slice(0, 30) : '',
+        ownerName: category === 'pet' ? (patient.ownerName || '').slice(0, 120) : '',
+        helmetType: category === 'helmet' ? (patient.helmetType || '').slice(0, 80) : '',
+        helmetBrand: category === 'helmet' ? (patient.helmetBrand || '').slice(0, 80) : '',
+        helmetColor: category === 'helmet' ? (patient.helmetColor || '').slice(0, 60) : '',
+        helmetSerialNumber: category === 'helmet' ? (patient.helmetSerialNumber || '').slice(0, 100) : '',
+        emergencyInstructions: category === 'helmet' ? (patient.emergencyInstructions || '').slice(0, 1000) : '',
         ...(patient.customCategoryFields ? { customCategoryFields: patient.customCategoryFields } : {}),
         maskedAadhaar:
           isHumanMedicalCategory && resolveFieldVisible('showAadhaar', vis, forced, publicMandatoryFields)
@@ -461,7 +453,7 @@ export async function syncPublicProfileProjection(
         publicVaultFolders: isHumanMedicalCategory ? vaultProjection.publicVaultFolders : [],
         publicVaultFiles: isHumanMedicalCategory ? vaultProjection.publicVaultFiles : [],
         publicVaultFileIds: isHumanMedicalCategory ? vaultProjection.publicVaultFileIds : [],
-        expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
+        expiresAt: patient.planType === 'trial' ? (patient.planExpiresAt || '').slice(0, 40) : '',
         updatedAt: serverTimestamp(),
       }
     : {
@@ -469,7 +461,7 @@ export async function syncPublicProfileProjection(
         patientId: patient.id,
         ownerId: patient.ownerId,
         isActive: false,
-        revokedReason,
+        revokedReason: revokedReason.slice(0, 300),
         profileCategory: category,
         fullName: '',
         dateOfBirth: '',
@@ -554,6 +546,17 @@ export async function upsertPatientProfile(
     bloodGroup: (patient.bloodGroup || '').slice(0, 16),
     mobileNumber: (patient.mobileNumber || '').slice(0, 30),
     emailAddress: (patient.emailAddress || '').slice(0, 254),
+    photoUrl: (patient.photoUrl || '').slice(0, 200000),
+    allergies: (patient.allergies || '').slice(0, 1000),
+    conditions: (patient.conditions || '').slice(0, 1000),
+    medications: (patient.medications || '').slice(0, 1000),
+    medicalNotes: (patient.medicalNotes || '').slice(0, 1500),
+    emergencyInstructions: (patient.emergencyInstructions || '').slice(0, 1000),
+    vaccinationDetails: (patient.vaccinationDetails || '').slice(0, 500),
+    address: (patient.address || '').slice(0, 300),
+    emergencyContacts: (patient.emergencyContacts || []).slice(0, 5),
+    healthInsurances: (patient.healthInsurances || []).slice(0, 10),
+    publicVaultFolderIds: (patient.publicVaultFolderIds || []).slice(0, 40),
     guardianName: (patient.guardianName || '').slice(0, 120),
     guardianPhone: (patient.guardianPhone || '').slice(0, 30),
     guardianAltPhone: (patient.guardianAltPhone || '').slice(0, 30),
@@ -603,25 +606,25 @@ export async function updateCustomerPatientFields(
   const category = updates.profileCategory ?? patient.profileCategory ?? 'adult';
   const allowedUpdates = {
     profileCategory: category,
-    fullName: updates.fullName ?? patient.fullName,
-    dateOfBirth: updates.dateOfBirth ?? patient.dateOfBirth ?? '',
-    gender: updates.gender ?? patient.gender ?? '',
+    fullName: (updates.fullName ?? patient.fullName ?? '').slice(0, 120),
+    dateOfBirth: (updates.dateOfBirth ?? patient.dateOfBirth ?? '').slice(0, 20),
+    gender: (updates.gender ?? patient.gender ?? '').slice(0, 30),
     bloodGroup: (updates.bloodGroup ?? patient.bloodGroup ?? '').slice(0, 16),
     mobileNumber: (updates.mobileNumber ?? patient.mobileNumber ?? '').slice(0, 30),
     emailAddress: (updates.emailAddress ?? patient.emailAddress ?? '').slice(0, 254),
-    photoUrl: updates.photoUrl ?? patient.photoUrl ?? '',
-    allergies: updates.allergies ?? patient.allergies ?? '',
-    conditions: updates.conditions ?? patient.conditions ?? '',
-    medications: updates.medications ?? patient.medications ?? '',
-    medicalNotes: updates.medicalNotes ?? patient.medicalNotes ?? '',
+    photoUrl: (updates.photoUrl ?? patient.photoUrl ?? '').slice(0, 200000),
+    allergies: (updates.allergies ?? patient.allergies ?? '').slice(0, 1000),
+    conditions: (updates.conditions ?? patient.conditions ?? '').slice(0, 1000),
+    medications: (updates.medications ?? patient.medications ?? '').slice(0, 1000),
+    medicalNotes: (updates.medicalNotes ?? patient.medicalNotes ?? '').slice(0, 1500),
     organDonor: updates.organDonor ?? Boolean(patient.organDonor),
     emergencyContacts: (updates.emergencyContacts ?? patient.emergencyContacts ?? []).slice(0, 5),
-    doctorName: updates.doctorName ?? patient.doctorName ?? '',
-    doctorPhone: updates.doctorPhone ?? patient.doctorPhone ?? '',
-    hospitalName: updates.hospitalName ?? patient.hospitalName ?? '',
-    hospitalPhone: updates.hospitalPhone ?? patient.hospitalPhone ?? '',
-    ambulanceNumber: updates.ambulanceNumber ?? patient.ambulanceNumber ?? '',
-    address: updates.address ?? patient.address ?? '',
+    doctorName: (updates.doctorName ?? patient.doctorName ?? '').slice(0, 120),
+    doctorPhone: (updates.doctorPhone ?? patient.doctorPhone ?? '').slice(0, 30),
+    hospitalName: (updates.hospitalName ?? patient.hospitalName ?? '').slice(0, 120),
+    hospitalPhone: (updates.hospitalPhone ?? patient.hospitalPhone ?? '').slice(0, 30),
+    ambulanceNumber: (updates.ambulanceNumber ?? patient.ambulanceNumber ?? '').slice(0, 30),
+    address: (updates.address ?? patient.address ?? '').slice(0, 300),
     city: (updates.city ?? patient.city ?? '').slice(0, 100),
     state: (updates.state ?? patient.state ?? '').slice(0, 100),
     pinCode: (updates.pinCode ?? patient.pinCode ?? '').slice(0, 20),
@@ -665,7 +668,7 @@ export async function updateCustomerPatientFields(
     ...(updates.cardCustomData !== undefined || patient.cardCustomData !== undefined
       ? { cardCustomData: updates.cardCustomData ?? patient.cardCustomData ?? {} }
       : {}),
-    templateId: updates.templateId ?? patient.templateId ?? getDefaultTemplateIdForCategory(category),
+    templateId: (updates.templateId ?? patient.templateId ?? getDefaultTemplateIdForCategory(category)).slice(0, 64),
     approvalRequested: updates.approvalRequested ?? Boolean(patient.approvalRequested),
     approvalRequestedAt: updates.approvalRequestedAt ?? patient.approvalRequestedAt ?? '',
     userCardApproved: updates.userCardApproved ?? Boolean(patient.userCardApproved),
@@ -684,6 +687,8 @@ export async function updateCustomerPatientFields(
       category: 'patientManagement',
       resourceId: patient.id,
       updatedValue: `publicVisible:${allowedUpdates.publicVisible}`,
+    }).catch((auditErr) => {
+      console.warn('Non-fatal audit log write skipped on customer update:', auditErr);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2391,6 +2396,8 @@ export async function toggleCustomerCardDisabled(params: {
       previousValue: `publicVisible:${patient.publicVisible}`,
       updatedValue: `publicVisible:${nextVisible}`,
       reason: reason || (disable ? 'Owner disabled card QR/NFC access' : 'Owner re-enabled card QR/NFC access'),
+    }).catch((auditErr) => {
+      console.warn('Non-fatal audit log write skipped on card toggle:', auditErr);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

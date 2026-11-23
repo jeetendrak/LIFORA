@@ -350,6 +350,8 @@ export function CardArtworkStudio({
         category: 'cardProduction',
         resourceId: patient.id,
         updatedValue: requestApproval ? `${activeTemplate.id} (${activeTemplate.name})` : 'withdrawn',
+      }).catch((auditErr) => {
+        console.warn('Non-fatal audit log write skipped:', auditErr);
       });
       setFeedback(
         requestApproval

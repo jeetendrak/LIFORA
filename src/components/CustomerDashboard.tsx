@@ -247,6 +247,19 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const formatCustomerError = (err: unknown, fallback: string): string => {
+    let readable = err instanceof Error && err.message ? err.message : fallback;
+    try {
+      const parsed = JSON.parse(readable) as { error?: string; path?: string };
+      if (parsed?.error) {
+        readable = parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+      }
+    } catch {
+      // Keep raw readable string
+    }
+    return readable;
+  };
   const [identityDocBusy, setIdentityDocBusy] = useState<'aadhaar' | 'pan' | null>(null);
   const [identityPreviewDoc, setIdentityPreviewDoc] = useState<{
     label: string;
@@ -860,6 +873,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const handleToggleDisableCard = async (disable: boolean) => {
     if (!activePatient) return;
     setBusy(true);
+    setProfileError(null);
     setStatusMsg(null);
     try {
       await toggleCustomerCardDisabled({
@@ -873,6 +887,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           ? `Card disabled for ${activePatient.fullName}. QR scans, NFC taps, downloads, and public URL access are now blocked.`
           : `Card re-enabled for ${activePatient.fullName}. Public emergency access is active.`
       );
+    } catch (err) {
+      setProfileError(formatCustomerError(err, 'Unable to update card access right now. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -926,6 +942,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const ensureActivePatientForDocUpload = async (): Promise<PatientProfile | null> => {
     if (!firebaseUser) return null;
     if (activePatient) return activePatient;
+    const cat: ProfileCategory = formState.profileCategory || 'adult';
     const newId = makeId('pat');
     const created = await upsertPatientProfile(
       {
@@ -933,10 +950,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         ownerId: firebaseUser.uid,
         publicSlug: makeSlug(),
         cardSerial: makeCardSerial(),
-        fullName: formState.fullName.trim() || userProfile?.displayName || 'New Patient',
+        profileCategory: cat,
+        fullName: formState.fullName.trim() || userProfile?.displayName || 'New Profile',
         dateOfBirth: formState.dateOfBirth || '',
         gender: formState.gender || 'Prefer not to say',
-        bloodGroup: formState.bloodGroup || 'O+',
+        bloodGroup: formState.bloodGroup || (cat === 'pet' || cat === 'helmet' ? '' : 'O+'),
+        mobileNumber: formState.mobileNumber || '',
+        emailAddress: formState.emailAddress || firebaseUser.email || '',
         photoUrl: formState.photoUrl || '',
         allergies: joinCsvEntries(allergyItems),
         conditions: joinCsvEntries(conditionItems),
@@ -950,6 +970,14 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         hospitalPhone: formState.hospitalPhone || '',
         ambulanceNumber: formState.ambulanceNumber || '108',
         address: formState.address || '',
+        city: formState.city || '',
+        state: formState.state || '',
+        pinCode: formState.pinCode || '',
+        guardianName: formState.guardianName || '',
+        guardianRelation: formState.guardianRelation || '',
+        guardianPhone: formState.guardianPhone || '',
+        guardianAltPhone: formState.guardianAltPhone || '',
+        schoolName: formState.schoolName || '',
         aadhaarNumber: formState.aadhaarNumber || '',
         panNumber: formState.panNumber || '',
         aadhaarDoc: formState.aadhaarDoc ?? null,
@@ -960,7 +988,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         publicVaultFolderIds: formState.publicVaultFolderIds,
         publicVisible: formState.publicVisible,
         cardStatus: 'pending_payment',
-        templateId: 'tpl_lifora_signature',
+        templateId: getDefaultTemplateIdForCategory(cat),
         approvalRequested: false,
         visibilitySettings: formState.visibilitySettings,
         cardVisibilitySettings: formState.cardVisibilitySettings,
@@ -971,6 +999,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       'Auto-created patient profile during document upload',
       formPolicies.publicMandatoryFields
     );
+    setPatients((prev) => (prev.some((p) => p.id === created.id) ? prev : [...prev, created]));
     setSelectedPatientId(created.id);
     return created;
   };
@@ -1188,6 +1217,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       }
       setStatusMsg(
         `Removed uploaded ${docType === 'aadhaar' ? 'Aadhaar Card' : 'PAN Card'} document.`
+      );
+    } catch (err) {
+      setProfileError(
+        formatCustomerError(err, `Failed to remove ${docType.toUpperCase()} document.`)
       );
     } finally {
       setIdentityDocBusy(null);
@@ -1447,7 +1480,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser) return;
+    if (!firebaseUser) {
+      setProfileError('Your login session is unavailable. Please refresh or sign in again.');
+      return;
+    }
     setProfileError(null);
     setStatusMsg(null);
 
@@ -1632,6 +1668,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           undefined,
           formPolicies.publicMandatoryFields
         );
+        setPatients((prev) => (prev.some((p) => p.id === created.id) ? prev : [...prev, created]));
         setSelectedPatientId(created.id);
       } else {
         await updateCustomerPatientFields(
@@ -1642,6 +1679,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         );
       }
       setStatusMsg(`${getProfileCategoryLabel(cat)} profile, card visibility, and public privacy settings saved.`);
+    } catch (err) {
+      setProfileError(
+        formatCustomerError(
+          err,
+          'Unable to save Medical Profile changes right now. Please verify your entries and try again.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -1737,6 +1781,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           origin: window.location.origin,
         });
         setStatusMsg('Complimentary order submitted for administrator activation.');
+      } catch (err) {
+        setStatusMsg(formatCustomerError(err, 'Unable to submit complimentary order.'));
       } finally {
         setBusy(false);
       }
@@ -1950,6 +1996,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           origin: window.location.origin,
         });
         setStatusMsg('Complimentary order submitted for administrator activation.');
+      } catch (err) {
+        setStatusMsg(formatCustomerError(err, 'Unable to submit complimentary order.'));
       } finally {
         setBusy(false);
       }
@@ -2166,6 +2214,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           `${formatPaymentMethodLabel(paymentMethod)} order submitted! Payment verification is pending administrator approval.`
         );
       }
+    } catch (err) {
+      setStatusMsg(formatCustomerError(err, 'Unable to place order. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -2193,6 +2243,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setTicketMessage('');
       setExpandedTicketId(newTicketId);
       setStatusMsg('Request submitted to LIFORA Support.');
+    } catch (err) {
+      setStatusMsg(formatCustomerError(err, 'Unable to submit support request. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -5212,11 +5264,25 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
+            {profileError && (
+              <div className="bg-red-50 border border-red-200 text-red-800 text-xs font-medium px-4 py-3 rounded-xl flex items-center justify-between gap-3">
+                <span>{profileError}</span>
+                <button
+                  type="button"
+                  onClick={() => setProfileError(null)}
+                  className="text-red-600 hover:text-red-800 shrink-0"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={busy}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg"
               >
                 {busy ? 'Saving...' : 'Save Medical Profile'}
               </button>

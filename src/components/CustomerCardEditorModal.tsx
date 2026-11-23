@@ -396,6 +396,8 @@ export function CustomerCardEditorModal({
           category: 'cardProduction',
           resourceId: patient.id,
           updatedValue: `Edited card elements (${Object.keys(compactCustomData).length} overrides)`,
+        }).catch((auditErr) => {
+          console.warn('Non-fatal audit log write skipped:', auditErr);
         });
       }
       onSaved?.('Card details, visibility, and layout saved.');
