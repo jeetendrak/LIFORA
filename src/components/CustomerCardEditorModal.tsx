@@ -108,6 +108,10 @@ export function CustomerCardEditorModal({
 
   const canEdit = (key: CardEditableElementKey): boolean =>
     isAdminMode || Boolean(editPolicy.allowUserCardEditing && editPolicy.editableElements[key]);
+  const profileCategory = patient.profileCategory || 'adult';
+  const isPet = profileCategory === 'pet';
+  const isHelmet = profileCategory === 'helmet';
+  const isKid = profileCategory === 'kid';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -607,7 +611,7 @@ export function CustomerCardEditorModal({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Cardholder Name</span>
+                        <span>{isPet ? 'Pet Name' : isKid ? 'Child Name' : isHelmet ? 'Rider / Owner Name' : 'Cardholder Name'}</span>
                         {renderLockBadge('fullName')}
                       </label>
                       <input
@@ -618,24 +622,27 @@ export function CustomerCardEditorModal({
                         className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100 disabled:text-slate-500"
                       />
                     </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Blood Group</span>
-                        {renderLockBadge('bloodGroup')}
-                      </label>
-                      <select
-                        disabled={!canEdit('bloodGroup')}
-                        value={customData.bloodGroup ?? 'O+'}
-                        onChange={(e) => setCustomData((p) => ({ ...p, bloodGroup: e.target.value }))}
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 bg-white disabled:bg-slate-100 disabled:text-slate-500"
-                      >
-                        {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
-                          <option key={bg} value={bg}>
-                            {bg}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    {!isPet && (
+                      <div>
+                        <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                          <span>{isHelmet ? 'Blood Group (Optional)' : 'Blood Group'}</span>
+                          {renderLockBadge('bloodGroup')}
+                        </label>
+                        <select
+                          disabled={!canEdit('bloodGroup')}
+                          value={customData.bloodGroup ?? (isHelmet ? '' : 'O+')}
+                          onChange={(e) => setCustomData((p) => ({ ...p, bloodGroup: e.target.value }))}
+                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 bg-white disabled:bg-slate-100 disabled:text-slate-500"
+                        >
+                          {isHelmet && <option value="">Not specified</option>}
+                          {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                            <option key={bg} value={bg}>
+                              {bg}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div>
                       <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
                         <span>Allergies Summary</span>
@@ -650,23 +657,25 @@ export function CustomerCardEditorModal({
                         className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100 disabled:text-slate-500"
                       />
                     </div>
-                    <div className="flex items-end pb-1">
-                      <label className="flex items-center justify-between w-full border border-slate-200 rounded-lg px-3 py-2 cursor-pointer">
-                        <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                          <input
-                            type="checkbox"
-                            disabled={!canEdit('organDonor')}
-                            checked={Boolean(customData.organDonor)}
-                            onChange={(e) =>
-                              setCustomData((p) => ({ ...p, organDonor: e.target.checked }))
-                            }
-                            className="accent-[#354BFF]"
-                          />
-                          Organ Donor
-                        </span>
-                        {renderLockBadge('organDonor')}
-                      </label>
-                    </div>
+                    {!isPet && !isHelmet && (
+                      <div className="flex items-end pb-1">
+                        <label className="flex items-center justify-between w-full border border-slate-200 rounded-lg px-3 py-2 cursor-pointer">
+                          <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                            <input
+                              type="checkbox"
+                              disabled={!canEdit('organDonor')}
+                              checked={Boolean(customData.organDonor)}
+                              onChange={(e) =>
+                                setCustomData((p) => ({ ...p, organDonor: e.target.checked }))
+                              }
+                              className="accent-[#354BFF]"
+                            />
+                            Organ Donor
+                          </span>
+                          {renderLockBadge('organDonor')}
+                        </label>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -738,38 +747,42 @@ export function CustomerCardEditorModal({
                 {/* Back Elements */}
                 <div className="border-t border-slate-100 pt-3 space-y-2.5">
                   <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
-                    Back Card Medical Summary Fields
+                    {isPet ? 'Back Tag Care & Recovery Fields' : isHelmet ? 'Back Tag Safety & Rider Fields' : 'Back Card Medical Summary Fields'}
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Date of Birth</span>
-                        {renderLockBadge('dateOfBirthAndGender')}
-                      </label>
-                      <input
-                        type="date"
-                        disabled={!canEdit('dateOfBirthAndGender')}
-                        value={customData.dateOfBirth ?? ''}
-                        onChange={(e) =>
-                          setCustomData((p) => ({ ...p, dateOfBirth: e.target.value }))
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Gender</span>
-                        {renderLockBadge('dateOfBirthAndGender')}
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!canEdit('dateOfBirthAndGender')}
-                        value={customData.gender ?? ''}
-                        placeholder="Male / Female / Other"
-                        onChange={(e) => setCustomData((p) => ({ ...p, gender: e.target.value }))}
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
+                    {!isHelmet && (
+                      <>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>{isPet ? 'Age / Date of Birth' : 'Date of Birth'}</span>
+                            {renderLockBadge('dateOfBirthAndGender')}
+                          </label>
+                          <input
+                            type={isPet ? 'text' : 'date'}
+                            disabled={!canEdit('dateOfBirthAndGender')}
+                            value={customData.dateOfBirth ?? ''}
+                            onChange={(e) =>
+                              setCustomData((p) => ({ ...p, dateOfBirth: e.target.value }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>Gender</span>
+                            {renderLockBadge('dateOfBirthAndGender')}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!canEdit('dateOfBirthAndGender')}
+                            value={customData.gender ?? ''}
+                            placeholder="Male / Female / Other"
+                            onChange={(e) => setCustomData((p) => ({ ...p, gender: e.target.value }))}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                      </>
+                    )}
                     <div>
                       <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
                         <span>Medical Conditions</span>
@@ -802,73 +815,77 @@ export function CustomerCardEditorModal({
                         className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
                       />
                     </div>
+                    {!isPet && !isHelmet && (
+                      <>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>Primary Doctor</span>
+                            {renderLockBadge('clinicalDetails')}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!canEdit('clinicalDetails')}
+                            value={customData.doctorName ?? ''}
+                            placeholder="Dr. Name"
+                            onChange={(e) =>
+                              setCustomData((p) => ({ ...p, doctorName: e.target.value }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>Doctor Phone</span>
+                            {renderLockBadge('clinicalDetails')}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!canEdit('clinicalDetails')}
+                            value={customData.doctorPhone ?? ''}
+                            placeholder="Doctor Phone"
+                            onChange={(e) =>
+                              setCustomData((p) => ({ ...p, doctorPhone: e.target.value }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>Preferred Hospital</span>
+                            {renderLockBadge('clinicalDetails')}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!canEdit('clinicalDetails')}
+                            value={customData.hospitalName ?? ''}
+                            placeholder="Hospital Name"
+                            onChange={(e) =>
+                              setCustomData((p) => ({ ...p, hospitalName: e.target.value }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
+                            <span>Ambulance Number</span>
+                            {renderLockBadge('clinicalDetails')}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!canEdit('clinicalDetails')}
+                            value={customData.ambulanceNumber ?? ''}
+                            placeholder="108"
+                            onChange={(e) =>
+                              setCustomData((p) => ({ ...p, ambulanceNumber: e.target.value }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
+                          />
+                        </div>
+                      </>
+                    )}
                     <div>
                       <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Primary Doctor</span>
-                        {renderLockBadge('clinicalDetails')}
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!canEdit('clinicalDetails')}
-                        value={customData.doctorName ?? ''}
-                        placeholder="Dr. Name"
-                        onChange={(e) =>
-                          setCustomData((p) => ({ ...p, doctorName: e.target.value }))
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Doctor Phone</span>
-                        {renderLockBadge('clinicalDetails')}
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!canEdit('clinicalDetails')}
-                        value={customData.doctorPhone ?? ''}
-                        placeholder="Doctor Phone"
-                        onChange={(e) =>
-                          setCustomData((p) => ({ ...p, doctorPhone: e.target.value }))
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Preferred Hospital</span>
-                        {renderLockBadge('clinicalDetails')}
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!canEdit('clinicalDetails')}
-                        value={customData.hospitalName ?? ''}
-                        placeholder="Hospital Name"
-                        onChange={(e) =>
-                          setCustomData((p) => ({ ...p, hospitalName: e.target.value }))
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Ambulance Number</span>
-                        {renderLockBadge('clinicalDetails')}
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!canEdit('clinicalDetails')}
-                        value={customData.ambulanceNumber ?? ''}
-                        placeholder="108"
-                        onChange={(e) =>
-                          setCustomData((p) => ({ ...p, ambulanceNumber: e.target.value }))
-                        }
-                        className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center justify-between font-medium text-slate-700 mb-1">
-                        <span>Medical Notes</span>
+                        <span>{isPet ? 'Care Notes' : isHelmet ? 'Emergency Notes' : 'Medical Notes'}</span>
                         {renderLockBadge('medicalNotesOrAddress')}
                       </label>
                       <input
@@ -1020,7 +1037,23 @@ export function CustomerCardEditorModal({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {CARD_VISIBILITY_FIELD_LABELS.map((item) => {
+                  {CARD_VISIBILITY_FIELD_LABELS.filter((item) => {
+                    if ((isPet || isHelmet) && (item.key === 'showOrganDonor' || item.key === 'showDoctor' || item.key === 'showHospital' || item.key === 'showAmbulance')) {
+                      return false;
+                    }
+                    if (isHelmet && (item.key === 'showDateOfBirth' || item.key === 'showGender')) {
+                      return false;
+                    }
+                    return true;
+                  }).map((item) => {
+                    const labelText =
+                      isPet && item.key === 'showBloodGroup'
+                        ? 'Pet Type / Breed'
+                        : isPet && item.key === 'showFullName'
+                          ? 'Pet Name'
+                          : isPet && item.key === 'showConditions'
+                            ? 'Vaccinations & Conditions'
+                            : item.label;
                     const checked = cardVisibility[item.key] !== false;
                     return (
                       <label
@@ -1043,7 +1076,7 @@ export function CustomerCardEditorModal({
                             }
                             className="accent-[#354BFF]"
                           />
-                          {item.label}
+                          {labelText}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400">{item.side}</span>
                       </label>

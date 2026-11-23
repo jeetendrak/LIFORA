@@ -158,12 +158,15 @@ service cloud.firestore {
         && data.ownerId is string && isValidId(data.ownerId)
         && data.publicSlug is string && data.publicSlug.size() >= 3 && data.publicSlug.size() <= 64 && data.publicSlug.matches('^[a-zA-Z0-9_\\-]+$')
         && data.cardSerial is string && data.cardSerial.size() >= 3 && data.cardSerial.size() <= 64
+        && (!('profileCategory' in data) || data.profileCategory in ['adult', 'kid', 'pet', 'helmet'])
         && data.fullName is string && data.fullName.size() <= 120
-        && data.bloodGroup is string && data.bloodGroup.size() <= 10
+        && data.bloodGroup is string && data.bloodGroup.size() <= 16
         && data.publicVisible is bool
         && data.cardStatus in ['pending_payment', 'pending_production', 'printed', 'dispatched', 'delivered', 'active', 'blocked', 'replaced', 'deactivated']
         && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20))
         && (!('gender' in data) || (data.gender is string && data.gender.size() <= 30))
+        && (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 30))
+        && (!('emailAddress' in data) || (data.emailAddress is string && data.emailAddress.size() <= 254))
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000))
         && (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 1000))
         && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 1000))
@@ -177,6 +180,28 @@ service cloud.firestore {
         && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
         && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('pinCode' in data) || (data.pinCode is string && data.pinCode.size() <= 20))
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 120))
+        && (!('guardianRelation' in data) || (data.guardianRelation is string && data.guardianRelation.size() <= 60))
+        && (!('guardianPhone' in data) || (data.guardianPhone is string && data.guardianPhone.size() <= 30))
+        && (!('guardianAltPhone' in data) || (data.guardianAltPhone is string && data.guardianAltPhone.size() <= 30))
+        && (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 160))
+        && (!('petType' in data) || (data.petType is string && data.petType.size() <= 40))
+        && (!('petBreed' in data) || (data.petBreed is string && data.petBreed.size() <= 80))
+        && (!('petColor' in data) || (data.petColor is string && data.petColor.size() <= 60))
+        && (!('petMicrochipOrId' in data) || (data.petMicrochipOrId is string && data.petMicrochipOrId.size() <= 120))
+        && (!('vaccinationDetails' in data) || (data.vaccinationDetails is string && data.vaccinationDetails.size() <= 500))
+        && (!('vetName' in data) || (data.vetName is string && data.vetName.size() <= 120))
+        && (!('vetPhone' in data) || (data.vetPhone is string && data.vetPhone.size() <= 30))
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120))
+        && (!('helmetType' in data) || (data.helmetType is string && data.helmetType.size() <= 80))
+        && (!('helmetBrand' in data) || (data.helmetBrand is string && data.helmetBrand.size() <= 80))
+        && (!('helmetColor' in data) || (data.helmetColor is string && data.helmetColor.size() <= 60))
+        && (!('helmetSerialNumber' in data) || (data.helmetSerialNumber is string && data.helmetSerialNumber.size() <= 100))
+        && (!('emergencyInstructions' in data) || (data.emergencyInstructions is string && data.emergencyInstructions.size() <= 1000))
+        && (!('customCategoryFields' in data) || (data.customCategoryFields is map && data.customCategoryFields.size() <= 30))
         && (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20))
         && (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 20))
         && (!('aadhaarDoc' in data) || data.aadhaarDoc == null || data.aadhaarDoc is map)
@@ -210,11 +235,14 @@ service cloud.firestore {
         && data.ownerId is string && isValidId(data.ownerId)
         && data.isActive is bool
         && (!('revokedReason' in data) || (data.revokedReason is string && data.revokedReason.size() <= 300))
+        && (!('profileCategory' in data) || data.profileCategory in ['adult', 'kid', 'pet', 'helmet'])
         && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120))
         && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20))
         && (!('gender' in data) || (data.gender is string && data.gender.size() <= 30))
-        && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 10))
+        && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 16))
         && (!('cardSerial' in data) || (data.cardSerial is string && data.cardSerial.size() <= 64))
+        && (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 30))
+        && (!('emailAddress' in data) || (data.emailAddress is string && data.emailAddress.size() <= 254))
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000))
         && (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 1000))
         && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 1000))
@@ -228,6 +256,28 @@ service cloud.firestore {
         && (!('hospitalPhone' in data) || (data.hospitalPhone is string && data.hospitalPhone.size() <= 30))
         && (!('ambulanceNumber' in data) || (data.ambulanceNumber is string && data.ambulanceNumber.size() <= 30))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('pinCode' in data) || (data.pinCode is string && data.pinCode.size() <= 20))
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 120))
+        && (!('guardianRelation' in data) || (data.guardianRelation is string && data.guardianRelation.size() <= 60))
+        && (!('guardianPhone' in data) || (data.guardianPhone is string && data.guardianPhone.size() <= 30))
+        && (!('guardianAltPhone' in data) || (data.guardianAltPhone is string && data.guardianAltPhone.size() <= 30))
+        && (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 160))
+        && (!('petType' in data) || (data.petType is string && data.petType.size() <= 40))
+        && (!('petBreed' in data) || (data.petBreed is string && data.petBreed.size() <= 80))
+        && (!('petColor' in data) || (data.petColor is string && data.petColor.size() <= 60))
+        && (!('petMicrochipOrId' in data) || (data.petMicrochipOrId is string && data.petMicrochipOrId.size() <= 120))
+        && (!('vaccinationDetails' in data) || (data.vaccinationDetails is string && data.vaccinationDetails.size() <= 500))
+        && (!('vetName' in data) || (data.vetName is string && data.vetName.size() <= 120))
+        && (!('vetPhone' in data) || (data.vetPhone is string && data.vetPhone.size() <= 30))
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120))
+        && (!('helmetType' in data) || (data.helmetType is string && data.helmetType.size() <= 80))
+        && (!('helmetBrand' in data) || (data.helmetBrand is string && data.helmetBrand.size() <= 80))
+        && (!('helmetColor' in data) || (data.helmetColor is string && data.helmetColor.size() <= 60))
+        && (!('helmetSerialNumber' in data) || (data.helmetSerialNumber is string && data.helmetSerialNumber.size() <= 100))
+        && (!('emergencyInstructions' in data) || (data.emergencyInstructions is string && data.emergencyInstructions.size() <= 1000))
+        && (!('customCategoryFields' in data) || (data.customCategoryFields is map && data.customCategoryFields.size() <= 30))
         && (!('maskedAadhaar' in data) || (data.maskedAadhaar is string && data.maskedAadhaar.size() <= 24))
         && (!('maskedPan' in data) || (data.maskedPan is string && data.maskedPan.size() <= 20))
         && (!('publicAadhaarDoc' in data) || data.publicAadhaarDoc == null || data.publicAadhaarDoc is map)
@@ -247,15 +297,23 @@ service cloud.firestore {
         && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254
         && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120))
         && data.patientId is string && isValidId(data.patientId)
+        && (!('profileCategory' in data) || data.profileCategory in ['adult', 'kid', 'pet', 'helmet'])
         && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 64
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
+        && (!('productType' in data) || (data.productType is string && data.productType.size() <= 64))
+        && (!('productPrice' in data) || (data.productPrice is number && data.productPrice >= 0))
+        && (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0))
         && data.amount is number && data.amount >= 0
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
         && data.paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id', 'online', 'offline_upi', 'bank_transfer', 'complimentary', 'trial']
         && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
         && (!('upiRequestStatus' in data) || data.upiRequestStatus in ['requested', 'verified', 'expired'])
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
-        && data.status in ['pending', 'approved', 'completed', 'done', 'verified', 'rejected', 'refunded']
+        && data.status in ['pending', 'payment_failed', 'paid', 'approved', 'completed', 'done', 'verified', 'rejected', 'cancelled', 'refunded']
+        && (!('fulfillmentStage' in data) || data.fulfillmentStage in ['pending_payment', 'payment_failed', 'paid', 'pending_approval', 'approved', 'rejected', 'processing', 'dispatched', 'delivered', 'cancelled'])
+        && (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 120))
+        && (!('gatewayPaymentId' in data) || (data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 120))
+        && (!('gatewayVerified' in data) || data.gatewayVerified is bool)
         && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
         && (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 300))
         && data.createdAt is timestamp
@@ -287,6 +345,9 @@ service cloud.firestore {
         && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
         && data.cardType in ['nfc_qr_pvc', 'metal_nfc', 'family_pack', 'digital_pass', 'helmet_tag', 'pet_tag', 'patient_tag', 'kids_tag', 'find_owner_tag']
         && (!('category' in data) || data.category in ['tag', 'card', 'plan'])
+        && (!('compatibleProfileCategories' in data) || (data.compatibleProfileCategories is list && data.compatibleProfileCategories.size() <= 10))
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && (!('legacyOnly' in data) || data.legacyOnly is bool)
         && (!('fulfillmentType' in data) || data.fulfillmentType in ['self_print', 'dispatched'])
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400000))
         && (!('backImageUrl' in data) || (data.backImageUrl is string && data.backImageUrl.size() <= 400000))
@@ -301,6 +362,10 @@ service cloud.firestore {
     function isValidCardTemplate(data) {
       return data.id is string && isValidId(data.id) && data.id.size() <= 64
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('profileCategory' in data) || data.profileCategory in ['adult', 'kid', 'pet', 'helmet', 'all'])
+        && (!('linkedProductIds' in data) || (data.linkedProductIds is list && data.linkedProductIds.size() <= 20))
+        && (!('qrPosition' in data) || data.qrPosition in ['right', 'left', 'bottom'])
+        && (!('enabledFields' in data) || (data.enabledFields is list && data.enabledFields.size() <= 40))
         && data.accentColor is string && data.accentColor.size() >= 3 && data.accentColor.size() <= 20
         && data.secondaryColor is string && data.secondaryColor.size() >= 3 && data.secondaryColor.size() <= 20
         && (!('backgroundStyle' in data) || (data.backgroundStyle is string && data.backgroundStyle.size() <= 40))
@@ -609,7 +674,23 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'activePlanId', 'activePlanName', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'ownerId', 'publicSlug', 'cardSerial', 'profileCategory',
+          'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'mobileNumber', 'emailAddress',
+          'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
+          'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone',
+          'ambulanceNumber', 'address', 'city', 'state', 'pinCode',
+          'guardianName', 'guardianRelation', 'guardianPhone', 'guardianAltPhone', 'schoolName',
+          'petType', 'petBreed', 'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone', 'ownerName',
+          'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber', 'emergencyInstructions', 'customCategoryFields',
+          'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances',
+          'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId',
+          'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'adminForcedVisibility',
+          'planType', 'planExpiresAt', 'activePlanId', 'activePlanName',
+          'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive',
+          'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId',
+          'createdAt', 'updatedAt'
+        ])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -626,11 +707,15 @@ service cloud.firestore {
         && (
           (existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl',
+              'profileCategory',
+              'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'mobileNumber', 'emailAddress', 'photoUrl',
               'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
               'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName',
-              'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber',
-              'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances',
+              'hospitalPhone', 'ambulanceNumber', 'address', 'city', 'state', 'pinCode',
+              'guardianName', 'guardianRelation', 'guardianPhone', 'guardianAltPhone', 'schoolName',
+              'petType', 'petBreed', 'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone', 'ownerName',
+              'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber', 'emergencyInstructions', 'customCategoryFields',
+              'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances',
               'publicVaultEnabled', 'publicVaultFolderIds',
               'publicVisible', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'templateId',
               'approvalRequested', 'approvalRequestedAt',
@@ -664,7 +749,19 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
-        && incoming().keys().hasOnly(['slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'publicVaultFileIds', 'expiresAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
+          'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'mobileNumber', 'emailAddress',
+          'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
+          'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone',
+          'ambulanceNumber', 'address', 'city', 'state', 'pinCode',
+          'guardianName', 'guardianRelation', 'guardianPhone', 'guardianAltPhone', 'schoolName',
+          'petType', 'petBreed', 'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone', 'ownerName',
+          'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber', 'emergencyInstructions', 'customCategoryFields',
+          'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances',
+          'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'publicVaultFileIds',
+          'expiresAt', 'updatedAt'
+        ])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
@@ -710,25 +807,45 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().keys().hasAll(['id', 'userId', 'customerEmail', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'userId', 'customerEmail', 'customerName', 'patientId', 'productId', 'productName', 'amount', 'currency', 'paymentMethod', 'upiId', 'upiRequestStatus', 'transactionRef', 'status', 'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'userId', 'customerEmail', 'customerName', 'patientId', 'profileCategory',
+          'productId', 'productName', 'productType', 'productPrice', 'taxAmount', 'amount', 'currency',
+          'paymentMethod', 'upiId', 'upiRequestStatus', 'transactionRef',
+          'status', 'fulfillmentStage', 'gatewayOrderId', 'gatewayPaymentId', 'gatewayVerified',
+          'reviewedBy', 'reviewReason', 'createdAt', 'updatedAt'
+        ])
         && incoming().id == orderId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
         && (
           (incoming().userId == request.auth.uid
-            && incoming().status == 'pending'
+            && incoming().status in ['pending', 'payment_failed']
             && incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id']
           ) ||
           hasPermission('paymentManagement')
         );
 
-      allow update: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
+      allow update: if isCustomerAuth() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
+        && incoming().patientId == existing().patientId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && hasPermission('paymentManagement');
+        && (
+          (isVerified() && hasPermission('paymentManagement')) ||
+          (existing().userId == request.auth.uid
+            && existing().status in ['pending', 'payment_failed']
+            && incoming().status in ['pending', 'payment_failed', 'cancelled']
+            && (!( 'fulfillmentStage' in incoming() ) || incoming().fulfillmentStage in ['pending_payment', 'payment_failed', 'pending_approval', 'cancelled'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'profileCategory', 'productId', 'productName', 'productType', 'productPrice',
+              'taxAmount', 'amount', 'currency', 'paymentMethod', 'upiId', 'upiRequestStatus',
+              'transactionRef', 'status', 'fulfillmentStage', 'gatewayOrderId', 'gatewayPaymentId',
+              'gatewayVerified', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(orderId) && (
         isSuperAdmin() ||
@@ -783,7 +900,7 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
         && incoming().keys().hasAll(['id', 'name', 'price', 'currency', 'cardType', 'active', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'tagline', 'description', 'price', 'currency', 'cardType', 'category', 'fulfillmentType', 'imageUrl', 'backImageUrl', 'badgeText', 'features', 'showOnShop', 'sortOrder', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'tagline', 'description', 'price', 'currency', 'cardType', 'category', 'compatibleProfileCategories', 'isDefault', 'legacyOnly', 'fulfillmentType', 'imageUrl', 'backImageUrl', 'badgeText', 'features', 'showOnShop', 'sortOrder', 'active', 'updatedAt'])
         && incoming().id == productId
         && incoming().updatedAt == request.time
         && hasPermission('productManagement');
@@ -799,7 +916,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create: if isVerified() && isValidId(templateId) && isValidCardTemplate(incoming())
         && incoming().keys().hasAll(['id', 'name', 'accentColor', 'secondaryColor', 'isDefault', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'name', 'accentColor', 'secondaryColor', 'backgroundStyle', 'frontImageUrl', 'backImageUrl', 'isCustomUpload', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'customTexts', 'layoutOptions', 'fieldOffsets', 'enabled', 'isDefault', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'name', 'profileCategory', 'linkedProductIds', 'qrPosition', 'enabledFields', 'accentColor', 'secondaryColor', 'backgroundStyle', 'frontImageUrl', 'backImageUrl', 'isCustomUpload', 'showCaduceus', 'showHexPattern', 'showPlusPattern', 'customTexts', 'layoutOptions', 'fieldOffsets', 'enabled', 'isDefault', 'updatedAt'])
         && incoming().id == templateId
         && incoming().updatedAt == request.time
         && (hasPermission('cardProduction') || hasPermission('brandingManagement'));

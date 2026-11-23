@@ -34,6 +34,8 @@ import {
 import { updateCustomerPatientFields, upsertPatientProfile, writeAuditLog } from '../lib/firestoreApi';
 import {
   DEFAULT_CARD_EDIT_POLICY,
+  getDefaultTemplateIdForCategory,
+  getProfileCategoryLabel,
   type CardTemplate,
   type PatientProfile,
 } from '../types/lifora';
@@ -46,6 +48,7 @@ interface CardArtworkStudioProps {
   isApproved?: boolean;
   disabledReason?: string;
   templateOverride?: CardTemplate;
+  onApprovalSent?: (patient: PatientProfile) => void;
 }
 
 export function CardArtworkStudio({
@@ -54,6 +57,7 @@ export function CardArtworkStudio({
   isApproved,
   disabledReason,
   templateOverride,
+  onApprovalSent,
 }: CardArtworkStudioProps) {
   const { role, getIdToken, hasPermission } = useAuth();
   const { cardFooter, templates, formPolicies } = useSettings();
@@ -129,10 +133,26 @@ export function CardArtworkStudio({
     [templates]
   );
 
+  const patientCategory = patient.profileCategory || 'adult';
+  const defaultTemplateIdForCat = getDefaultTemplateIdForCategory(patientCategory);
+
   const orderedTemplates = React.useMemo(() => {
-    const priorityOrder = ['tpl_lifora_signature'];
-    const pool = isCustomerMode ? templates.filter((t) => t.enabled !== false) : templates;
-    const effectivePool = pool.length > 0 ? pool : templates.slice(0, 1);
+    const enabledPool = isCustomerMode ? templates.filter((t) => t.enabled !== false) : templates;
+    const categoryMatched = enabledPool.filter((t) => {
+      if (!t.profileCategory || t.profileCategory === 'all') {
+        if (patientCategory === 'adult') return true;
+        return !['tpl_lifora_pet', 'tpl_lifora_helmet', 'tpl_lifora_kids'].includes(t.id);
+      }
+      return t.profileCategory === patientCategory;
+    });
+    const effectivePool =
+      categoryMatched.length > 0
+        ? categoryMatched
+        : enabledPool.length > 0
+          ? enabledPool
+          : templates.slice(0, 1);
+
+    const priorityOrder = [defaultTemplateIdForCat, 'tpl_lifora_signature'];
     return [...effectivePool].sort((a, b) => {
       const idxA = priorityOrder.indexOf(a.id);
       const idxB = priorityOrder.indexOf(b.id);
@@ -141,11 +161,12 @@ export function CardArtworkStudio({
       if (idxB !== -1) return 1;
       return a.name.localeCompare(b.name);
     });
-  }, [templates, isCustomerMode]);
+  }, [templates, isCustomerMode, patientCategory, defaultTemplateIdForCat]);
 
   const activeTemplate =
     templateOverride ||
     orderedTemplates.find((t) => t.id === patient.templateId) ||
+    orderedTemplates.find((t) => t.id === defaultTemplateIdForCat) ||
     orderedTemplates.find((t) => t.isDefault) ||
     orderedTemplates[0];
 
@@ -332,9 +353,18 @@ export function CardArtworkStudio({
       });
       setFeedback(
         requestApproval
-          ? `Card preview "${activeTemplate.name}" sent to Admin / Super Admin for direct approval or payment activation.`
+          ? `Card preview "${activeTemplate.name}" submitted. Proceeding to product confirmation & payment...`
           : 'Approval request withdrawn.'
       );
+      if (requestApproval) {
+        onApprovalSent?.({
+          ...patient,
+          templateId: activeTemplate.id,
+          approvalRequested: true,
+          userCardApproved: true,
+          userCardApprovedTemplateId: activeTemplate.id,
+        });
+      }
     } catch (err) {
       console.error('Send card for approval failed:', err);
       const raw = err instanceof Error ? err.message : '';
@@ -515,6 +545,32 @@ export function CardArtworkStudio({
       } else {
         setFeedback(err instanceof Error ? err.message : 'Export failed');
       }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadSingleSidePng = async (targetSide: 'front' | 'back') => {
+    if (!canExportAndShare) return;
+    setBusyAction(`card-${targetSide}-png`);
+    setFeedback(null);
+    try {
+      const targetSvg = targetSide === 'front' ? frontSvg : backSvg;
+      const blob = await svgToPngBlob(
+        targetSvg,
+        CR80_CARD_SPEC.pxWidth300Dpi,
+        CR80_CARD_SPEC.pxHeight300Dpi
+      );
+      const filename = `${patient.cardSerial}-${targetSide}.png`;
+      triggerFileDownload(blob, filename);
+      setFeedback(`Downloaded ${filename}`);
+      await writeAuditLog({
+        actorRole: role,
+        action: `CARD_${targetSide.toUpperCase()}_PNG_DOWNLOADED`,
+        category: 'cardProduction',
+        resourceId: patient.id,
+        updatedValue: filename,
+      });
     } finally {
       setBusyAction(null);
     }
@@ -718,7 +774,7 @@ export function CardArtworkStudio({
         </div>
 
         <div className="text-xs font-mono text-slate-500">
-          Serial: {patient.cardSerial} · Status: {patient.cardStatus}
+          {getProfileCategoryLabel(patientCategory)} · Serial: {patient.cardSerial} · Status: {patient.cardStatus}
         </div>
       </div>
 
@@ -737,7 +793,11 @@ export function CardArtworkStudio({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Front Side (85.60 × 53.98 mm)
+                  {patientCategory === 'helmet'
+                    ? 'Front Side · Helmet Sticker / Tag'
+                    : patientCategory === 'pet'
+                      ? 'Front Side · Pet Tag Format'
+                      : 'Front Side (85.60 × 53.98 mm)'}
                 </p>
                 <div
                   className="w-full aspect-[1011/638] overflow-hidden rounded-xl border border-indigo-200/80 bg-white shadow-sm [&>svg]:w-full [&>svg]:h-full [&>svg]:block"
@@ -746,7 +806,11 @@ export function CardArtworkStudio({
               </div>
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Back Side (85.60 × 53.98 mm)
+                  {patientCategory === 'helmet'
+                    ? 'Back Side · Helmet Summary Tag'
+                    : patientCategory === 'pet'
+                      ? 'Back Side · Pet Recovery Summary'
+                      : 'Back Side (85.60 × 53.98 mm)'}
                 </p>
                 <div
                   className="w-full aspect-[1011/638] overflow-hidden rounded-xl border border-indigo-200/80 bg-white shadow-sm [&>svg]:w-full [&>svg]:h-full [&>svg]:block"
@@ -990,42 +1054,88 @@ export function CardArtworkStudio({
                     <span className="text-[10px] font-mono text-slate-500">CR80</span>
                   </button>
 
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDownloadMenuOpen(false);
+                      void handleDownloadSingleSidePng('front');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-indigo-50/70 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-[#354BFF]" />
+                      Download Front Side PNG
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">FRONT PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDownloadMenuOpen(false);
+                      void handleDownloadSingleSidePng('back');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-indigo-50/70 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-[#354BFF]" />
+                      Download Back Side PNG
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">BACK PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDownloadMenuOpen(false);
+                      void requestSignedDownload('card-front-svg');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      Download Front Side SVG
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">FRONT SVG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDownloadMenuOpen(false);
+                      void requestSignedDownload('card-back-svg');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      Download Back Side SVG
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">BACK SVG</span>
+                  </button>
+
                   {side !== 'both' && (
-                    <>
-                      <div className="my-1 border-t border-slate-100" />
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setDownloadMenuOpen(false);
-                          void handleDownloadCardPng();
-                        }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Download className="w-3.5 h-3.5 text-slate-500" />
-                          Card PNG ({side === 'front' ? 'Front' : 'Back'} · 1013×638)
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-500">PNG</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setDownloadMenuOpen(false);
-                          void requestSignedDownload(side === 'front' ? 'card-front-svg' : 'card-back-svg');
-                        }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Download className="w-3.5 h-3.5 text-slate-500" />
-                          Card SVG ({side === 'front' ? 'Front' : 'Back'} · CR80)
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-500">SVG</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setDownloadMenuOpen(false);
+                        void handleDownloadCardPng();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Download className="w-3.5 h-3.5 text-slate-500" />
+                        Card PNG ({side === 'front' ? 'Front' : 'Back'} · 1013×638)
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500">PNG</span>
+                    </button>
                   )}
 
                   <div className="my-1 border-t border-slate-100" />
@@ -1085,6 +1195,36 @@ export function CardArtworkStudio({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleDownloadSingleSidePng('front')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Front Side
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleDownloadSingleSidePng('back')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Back Side
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleDownloadSideBySidePng()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Both Sides
+            </button>
 
             <button
               type="button"

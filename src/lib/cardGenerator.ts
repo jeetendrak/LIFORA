@@ -164,6 +164,28 @@ function applyCardCustomContext(
   return { patient, template, cv };
 }
 
+function resolveProfileCategory(patient: PatientProfile, template: CardTemplate): 'adult' | 'kid' | 'pet' | 'helmet' {
+  if (
+    patient.profileCategory === 'adult' ||
+    patient.profileCategory === 'kid' ||
+    patient.profileCategory === 'pet' ||
+    patient.profileCategory === 'helmet'
+  ) {
+    return patient.profileCategory;
+  }
+  if (
+    template.profileCategory === 'kid' ||
+    template.profileCategory === 'pet' ||
+    template.profileCategory === 'helmet'
+  ) {
+    return template.profileCategory;
+  }
+  if (template.id === 'tpl_lifora_pet' || patient.templateId === 'tpl_lifora_pet') return 'pet';
+  if (template.id === 'tpl_lifora_helmet' || patient.templateId === 'tpl_lifora_helmet') return 'helmet';
+  if (template.id === 'tpl_lifora_kids' || patient.templateId === 'tpl_lifora_kids') return 'kid';
+  return 'adult';
+}
+
 function buildBackDobLine(patient: PatientProfile, cv?: CardVisibilitySettings): string {
   const canShowDob = cv ? cv.showDateOfBirth !== false : patient.visibilitySettings?.showDateOfBirth !== false;
   const canShowGender = cv ? cv.showGender !== false : patient.visibilitySettings?.showGender !== false;
@@ -189,7 +211,11 @@ function getFieldTransform(template: CardTemplate, key: TemplateFieldKey): strin
   return ` transform="translate(${dx}, ${dy})"`;
 }
 
-function resolveTemplateTexts(template: CardTemplate, footer?: CardFooterConfig) {
+function resolveTemplateTexts(
+  template: CardTemplate,
+  footer?: CardFooterConfig,
+  category: 'adult' | 'kid' | 'pet' | 'helmet' = 'adult'
+) {
   const ct = template.customTexts || {};
   const hasTemplateCustomTagline =
     ct.brandTagline !== undefined &&
@@ -200,31 +226,110 @@ function resolveTemplateTexts(template: CardTemplate, footer?: CardFooterConfig)
       ? footer.logoTagline.trim()
       : (ct.brandTagline ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTagline).trim();
 
+  const pick = (customVal: string | undefined, catFallback: string, defaultVal: string) => {
+    const trimmed = customVal?.trim();
+    if (trimmed && trimmed !== defaultVal) return trimmed;
+    return catFallback;
+  };
+
+  const catDefaults =
+    category === 'pet'
+      ? {
+          sashLine1: 'PET RECOVERY',
+          sashLine2: 'SCAN IF FOUND',
+          bloodGroupLabel: 'Pet Type:',
+          emergencyLine1: 'OWNER',
+          emergencyLine2: 'CONTACT',
+          scanLine1: 'SCAN IF PET FOUND',
+          scanLine2: 'OWNER & CARE DETAILS',
+          backHeaderTitle: 'LIFORA™ PET RECOVERY & CARE SUMMARY',
+          backNameLabel: 'PET NAME',
+          backBloodLabel: 'PET TYPE',
+          backOrganDonorLabel: 'MICROCHIP / ID',
+          backAllergiesTitle: 'PET ALLERGIES & AGE',
+          backConditionsTitle: 'VACCINATIONS & CARE',
+          backEmergencyTitle: 'PRIMARY OWNER CONTACT',
+          backClinicalTitle: 'VETERINARIAN / ADDRESS',
+        }
+      : category === 'helmet'
+        ? {
+            sashLine1: 'HELMET SAFETY',
+            sashLine2: 'RIDER ICE TAG',
+            bloodGroupLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel,
+            emergencyLine1: 'RIDER ICE',
+            emergencyLine2: 'CONTACT',
+            scanLine1: 'SCAN FOR RIDER',
+            scanLine2: 'ICE & MEDICAL INFO',
+            backHeaderTitle: 'LIFORA™ RIDER HELMET SAFETY SUMMARY',
+            backNameLabel: 'RIDER / OWNER NAME',
+            backBloodLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel,
+            backOrganDonorLabel: 'HELMET BRAND / TYPE',
+            backAllergiesTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle,
+            backConditionsTitle: 'CONDITIONS & INSTRUCTIONS',
+            backEmergencyTitle: 'EMERGENCY ICE CONTACT',
+            backClinicalTitle: 'HELMET DETAILS & ADDRESS',
+          }
+        : category === 'kid'
+          ? {
+              sashLine1: 'KIDS HEALTH ID',
+              sashLine2: 'CHILD SAFETY',
+              bloodGroupLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel,
+              emergencyLine1: 'GUARDIAN',
+              emergencyLine2: 'CONTACT',
+              scanLine1: 'SCAN FOR CHILD',
+              scanLine2: 'MEDICAL & GUARDIAN',
+              backHeaderTitle: 'LIFORA™ KIDS MEDICAL & GUARDIAN SUMMARY',
+              backNameLabel: 'CHILD FULL NAME',
+              backBloodLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel,
+              backOrganDonorLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backOrganDonorLabel,
+              backAllergiesTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle,
+              backConditionsTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backConditionsTitle,
+              backEmergencyTitle: 'PARENT / GUARDIAN CONTACT',
+              backClinicalTitle: 'DOCTOR / HOSPITAL / SCHOOL',
+            }
+          : {
+              sashLine1: DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1,
+              sashLine2: DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2,
+              bloodGroupLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel,
+              emergencyLine1: DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine1,
+              emergencyLine2: DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine2,
+              scanLine1: DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine1,
+              scanLine2: DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine2,
+              backHeaderTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backHeaderTitle,
+              backNameLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backNameLabel,
+              backBloodLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel,
+              backOrganDonorLabel: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backOrganDonorLabel,
+              backAllergiesTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle,
+              backConditionsTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backConditionsTitle,
+              backEmergencyTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backEmergencyTitle,
+              backClinicalTitle: DEFAULT_TEMPLATE_CUSTOM_TEXTS.backClinicalTitle,
+            };
+
   return {
     brandTitle: (ct.brandTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandTitle).trim(),
     brandSup: (ct.brandSup ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.brandSup).trim(),
     brandTagline: resolvedBrandTagline,
-    sashLine1: (ct.sashLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1).trim(),
-    sashLine2: (ct.sashLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2).trim(),
-    bloodGroupLabel: (ct.bloodGroupLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel).trim(),
+    sashLine1: pick(ct.sashLine1, catDefaults.sashLine1, DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine1),
+    sashLine2: pick(ct.sashLine2, catDefaults.sashLine2, DEFAULT_TEMPLATE_CUSTOM_TEXTS.sashLine2),
+    bloodGroupLabel: pick(ct.bloodGroupLabel, catDefaults.bloodGroupLabel, DEFAULT_TEMPLATE_CUSTOM_TEXTS.bloodGroupLabel),
     allergyLabel: (ct.allergyLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.allergyLabel).trim(),
     serialPrefix: (ct.serialPrefix ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.serialPrefix).trim(),
     organDonorLabel: (ct.organDonorLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.organDonorLabel).trim(),
-    emergencyLine1: (ct.emergencyLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine1).trim(),
-    emergencyLine2: (ct.emergencyLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine2).trim(),
-    scanLine1: (ct.scanLine1 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine1).trim(),
-    scanLine2: (ct.scanLine2 ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine2).trim(),
+    emergencyLine1: pick(ct.emergencyLine1, catDefaults.emergencyLine1, DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine1),
+    emergencyLine2: pick(ct.emergencyLine2, catDefaults.emergencyLine2, DEFAULT_TEMPLATE_CUSTOM_TEXTS.emergencyLine2),
+    scanLine1: pick(ct.scanLine1, catDefaults.scanLine1, DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine1),
+    scanLine2: pick(ct.scanLine2, catDefaults.scanLine2, DEFAULT_TEMPLATE_CUSTOM_TEXTS.scanLine2),
     tapOrScanText: (ct.tapOrScanText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.tapOrScanText).trim(),
     footerPromptText: (ct.footerPromptText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.footerPromptText).trim(),
-    backHeaderTitle: (ct.backHeaderTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backHeaderTitle).trim(),
-    backNameLabel: (ct.backNameLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backNameLabel).trim(),
-    backBloodLabel: (ct.backBloodLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel).trim(),
-    backOrganDonorLabel: (ct.backOrganDonorLabel ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backOrganDonorLabel).trim(),
-    backAllergiesTitle: (ct.backAllergiesTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle).trim(),
-    backConditionsTitle: (ct.backConditionsTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backConditionsTitle).trim(),
+    backHeaderTitle: pick(ct.backHeaderTitle, catDefaults.backHeaderTitle, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backHeaderTitle),
+    backNameLabel: pick(ct.backNameLabel, catDefaults.backNameLabel, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backNameLabel),
+    backBloodLabel: pick(ct.backBloodLabel, catDefaults.backBloodLabel, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backBloodLabel),
+    backOrganDonorLabel: pick(ct.backOrganDonorLabel, catDefaults.backOrganDonorLabel, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backOrganDonorLabel),
+    backAllergiesTitle: pick(ct.backAllergiesTitle, catDefaults.backAllergiesTitle, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backAllergiesTitle),
+    backConditionsTitle: pick(ct.backConditionsTitle, catDefaults.backConditionsTitle, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backConditionsTitle),
     backMedsPrefix: (ct.backMedsPrefix ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backMedsPrefix).trim(),
-    backEmergencyTitle: (ct.backEmergencyTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backEmergencyTitle).trim(),
-    backClinicalTitle: (ct.backClinicalTitle ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backClinicalTitle).trim(),
+    backEmergencyTitle: pick(ct.backEmergencyTitle, catDefaults.backEmergencyTitle, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backEmergencyTitle),
+    backClinicalTitle: pick(ct.backClinicalTitle, catDefaults.backClinicalTitle, DEFAULT_TEMPLATE_CUSTOM_TEXTS.backClinicalTitle),
     backFooterRightText: (ct.backFooterRightText ?? DEFAULT_TEMPLATE_CUSTOM_TEXTS.backFooterRightText).trim(),
   };
 }
@@ -345,6 +450,7 @@ export async function generateCardFrontSvg(params: {
 }): Promise<string> {
   const { footer, publicUrl, watermarked } = params;
   const { patient, template, cv } = applyCardCustomContext(params.patient, params.template);
+  const profileCategory = resolveProfileCategory(patient, template);
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
@@ -355,7 +461,7 @@ export async function generateCardFrontSvg(params: {
     template.backgroundStyle !== 'clean_pearl' ||
     template.id === 'tpl_lifora_signature' ||
     Boolean(customFrontUrl || customBackUrl || template.customTexts || template.fieldOffsets || template.layoutOptions);
-  const ct = resolveTemplateTexts(template, footer);
+  const ct = resolveTemplateTexts(template, footer, profileCategory);
   const lo = resolveLayoutOptions(template);
 
   const showNfcIcon = footer.showNfcIcon !== false;
@@ -402,15 +508,25 @@ export async function generateCardFrontSvg(params: {
       : 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD';
   const cleanPromo = rawPromo.trim().slice(0, 72);
   const promoText = escapeXml(cleanPromo);
-  const fullName = patient.fullName || 'Patient Name';
+  const fullName = patient.fullName || (profileCategory === 'pet' ? 'Pet Name' : 'Your Name');
   const hasPhoto = Boolean(patient.photoUrl && patient.photoUrl.trim().length > 0);
   const primaryContact = patient.emergencyContacts?.find((c) => c.phone?.trim() || c.name?.trim());
-  const emergencyPhone = primaryContact?.phone?.trim() || 'Not Added';
+  const emergencyPhone =
+    profileCategory === 'pet'
+      ? (patient.mobileNumber || primaryContact?.phone || '').trim() || 'Not Added'
+      : profileCategory === 'kid'
+        ? (primaryContact?.phone || patient.guardianPhone || patient.mobileNumber || '').trim() || 'Not Added'
+        : (primaryContact?.phone || patient.mobileNumber || '').trim() || 'Not Added';
   const rawRelation = primaryContact?.relation?.trim() || '';
   const cleanRelation = rawRelation && rawRelation !== 'Emergency Contact' ? rawRelation : '';
-  const emergencyLabel = primaryContact?.name?.trim()
-    ? `${primaryContact.name.trim()}${cleanRelation ? ` (${cleanRelation})` : ''}`
-    : 'Primary Emergency Contact';
+  const emergencyLabel =
+    profileCategory === 'pet'
+      ? (patient.ownerName || primaryContact?.name || 'Pet Owner').trim()
+      : primaryContact?.name?.trim()
+        ? `${primaryContact.name.trim()}${cleanRelation ? ` (${cleanRelation})` : ''}`
+        : profileCategory === 'kid' && patient.guardianName
+          ? `${patient.guardianName}${patient.guardianRelation ? ` (${patient.guardianRelation})` : ''}`
+          : 'Primary Emergency Contact';
 
   if (isSignatureTemplate) {
     const sigNameFontSize = fullName.length > 22 ? 27 : fullName.length > 16 ? 32 : 36;
@@ -422,7 +538,18 @@ export async function generateCardFrontSvg(params: {
       264,
       Math.max(126, Math.round(allergyDisplay.length * (allergyFontSize * 0.58) + 36))
     );
-    const sigSerialFontSize = patient.organDonor ? 16.5 : 19.5;
+    const showOrganDonorFlag = Boolean(patient.organDonor) && (profileCategory === 'adult' || profileCategory === 'kid');
+    const sigSerialFontSize = showOrganDonorFlag ? 16.5 : 19.5;
+    const petBadgeText =
+      [patient.petType || 'Pet', patient.petBreed].filter(Boolean).join(' · ').slice(0, 22) || 'Pet';
+    const primaryStatPillText =
+      profileCategory === 'pet'
+        ? petBadgeText
+        : patient.bloodGroup || (profileCategory === 'helmet' ? 'N/A' : 'O+');
+    const primaryStatWidth =
+      profileCategory === 'pet'
+        ? Math.max(110, Math.min(240, Math.round(primaryStatPillText.length * 12.5 + 34)))
+        : 80;
     const sigWebsite = footer.websiteVisible && footer.websiteUrl ? escapeXml(footer.websiteUrl.replace(/^https?:\/\//, '')) : '';
     const sigPhone = footer.contactVisible && footer.contactNumber ? escapeXml(footer.contactNumber) : '';
     const allergyLabelWidth = Math.max(82, Math.round(ct.allergyLabel.length * 11.8 + 40));
@@ -531,13 +658,13 @@ export async function generateCardFrontSvg(params: {
     ` : ''}
 
     ${cv.showBloodGroup !== false ? `
-    <!-- Movable: Blood Group Row -->
+    <!-- Movable: Blood Group / Pet Type Row -->
     <g data-movable-id="frontBloodGroup"${getFieldTransform(template, 'frontBloodGroup')}>
       <g transform="translate(244, 222)">
-        <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.6" />
+        <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="${profileCategory === 'pet' ? '#059669' : '#DC2626'}" stroke-width="2.6" />
         <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(ct.bloodGroupLabel)}</text>
-        <rect x="${bloodLabelWidth}" y="0" width="80" height="34" rx="17" fill="#EDE9FE" />
-        <text x="${bloodLabelWidth + 40}" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+        <rect x="${bloodLabelWidth}" y="0" width="${primaryStatWidth}" height="34" rx="17" fill="${profileCategory === 'pet' ? '#ECFDF5' : '#EDE9FE'}" />
+        <text x="${bloodLabelWidth + primaryStatWidth / 2}" y="24" text-anchor="middle" fill="${profileCategory === 'pet' ? '#047857' : '#354BFF'}" font-family="Plus Jakarta Sans, sans-serif" font-size="${primaryStatPillText.length > 12 ? 17 : 23}" font-weight="800">${escapeXml(primaryStatPillText)}</text>
       </g>
     </g>
     ` : ''}
@@ -555,12 +682,12 @@ export async function generateCardFrontSvg(params: {
     </g>
     ` : ''}
 
-    ${(cv.showSerial !== false || (patient.organDonor && cv.showOrganDonor !== false)) ? (() => {
+    ${(cv.showSerial !== false || (showOrganDonorFlag && cv.showOrganDonor !== false)) ? (() => {
       const parts: string[] = [];
       if (cv.showSerial !== false) {
         parts.push(`${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}`);
       }
-      if (patient.organDonor && cv.showOrganDonor !== false) {
+      if (showOrganDonorFlag && cv.showOrganDonor !== false) {
         parts.push(escapeXml(ct.organDonorLabel));
       }
       return `
@@ -845,6 +972,7 @@ export async function generateCardBackSvg(params: {
 }): Promise<string> {
   const { footer, watermarked } = params;
   const { patient, template, cv } = applyCardCustomContext(params.patient, params.template);
+  const profileCategory = resolveProfileCategory(patient, template);
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
@@ -855,7 +983,7 @@ export async function generateCardBackSvg(params: {
     template.backgroundStyle !== 'clean_pearl' ||
     template.id === 'tpl_lifora_signature' ||
     Boolean(customFrontUrl || customBackUrl || template.customTexts || template.fieldOffsets || template.layoutOptions);
-  const ct = resolveTemplateTexts(template);
+  const ct = resolveTemplateTexts(template, footer, profileCategory);
   const lo = resolveLayoutOptions(template);
   const primaryContact = patient.emergencyContacts?.find((c) => c.phone?.trim() || c.name?.trim());
   const secondaryContact = patient.emergencyContacts?.[1];
@@ -876,13 +1004,18 @@ export async function generateCardBackSvg(params: {
   }
   const backFooterLeft = footerItems.join(' · ') || 'https://lifora-care.in';
 
-  const primaryContactText = primaryContact
-    ? `${primaryContact.name || 'Emergency Contact'}${
-        primaryContact.relation?.trim() && primaryContact.relation.trim() !== 'Emergency Contact'
-          ? ` (${primaryContact.relation.trim()})`
-          : ''
-      } — ${primaryContact.phone || 'No phone'}`
-    : 'Not specified — update in Medical Profile';
+  const primaryContactText =
+    profileCategory === 'pet'
+      ? `${patient.ownerName || primaryContact?.name || 'Pet Owner'} — ${patient.mobileNumber || primaryContact?.phone || 'No phone'}`
+      : primaryContact
+        ? `${primaryContact.name || (profileCategory === 'kid' ? patient.guardianName || 'Guardian' : 'Emergency Contact')}${
+            primaryContact.relation?.trim() && primaryContact.relation.trim() !== 'Emergency Contact'
+              ? ` (${primaryContact.relation.trim()})`
+              : ''
+          } — ${primaryContact.phone || patient.guardianPhone || patient.mobileNumber || 'No phone'}`
+        : profileCategory === 'kid' && (patient.guardianName || patient.guardianPhone)
+          ? `${patient.guardianName || 'Guardian'}${patient.guardianRelation ? ` (${patient.guardianRelation})` : ''} — ${patient.guardianPhone || 'No phone'}`
+          : 'Not specified — update in Medical Profile';
 
   const normalizedDoctorLabel = patient.doctorName?.trim()
     ? /^dr\.?\s/i.test(patient.doctorName.trim())
@@ -891,33 +1024,73 @@ export async function generateCardBackSvg(params: {
     : '';
 
   const clinicalSummaryText =
-    [
-      cv.showDoctor !== false ? normalizedDoctorLabel : '',
-      cv.showDoctor !== false ? patient.doctorPhone : '',
-      cv.showHospital !== false ? patient.hospitalName : '',
-      cv.showAmbulance !== false && patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ') || 'Tap NFC or scan QR for live clinical & hospital details';
+    profileCategory === 'pet'
+      ? [
+          patient.vetName ? `Vet: ${patient.vetName}` : '',
+          patient.vetPhone || '',
+          cv.showAddress !== false ? patient.address : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'Scan QR for full pet recovery, owner & veterinary details'
+      : profileCategory === 'helmet'
+        ? [
+            patient.helmetBrand ? `Helmet: ${patient.helmetBrand}` : '',
+            patient.helmetType || '',
+            patient.helmetColor || '',
+            patient.helmetSerialNumber ? `ID: ${patient.helmetSerialNumber}` : '',
+            cv.showAddress !== false ? patient.address : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'Scan QR for live rider emergency & medical details'
+        : [
+            cv.showDoctor !== false ? normalizedDoctorLabel : '',
+            cv.showDoctor !== false ? patient.doctorPhone : '',
+            cv.showHospital !== false ? patient.hospitalName : '',
+            cv.showAmbulance !== false && patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',
+            profileCategory === 'kid' && patient.schoolName ? `School: ${patient.schoolName}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'Tap NFC or scan QR for live clinical & hospital details';
 
-  const notesOrAddressText = [
-    cv.showMedicalNotes !== false ? (patient.medicalNotes || '').trim() : '',
-    cv.showAddress !== false ? (patient.address || '').trim() : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const notesOrAddressText =
+    profileCategory === 'pet' || profileCategory === 'helmet'
+      ? cv.showMedicalNotes !== false
+        ? (patient.medicalNotes || '').trim()
+        : ''
+      : [
+          cv.showMedicalNotes !== false ? (patient.medicalNotes || '').trim() : '',
+          cv.showAddress !== false ? (patient.address || '').trim() : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
 
   if (isSignatureTemplate) {
     const allergyLines = cv.showAllergies !== false ? wrapCardText(patient.allergies || 'None reported', 28, 2) : [];
-    const condRaw = (patient.conditions || 'No chronic conditions').trim();
+    const condRaw =
+      profileCategory === 'pet'
+        ? (patient.vaccinationDetails || patient.conditions || 'Vaccinations up to date').trim()
+        : (patient.conditions || 'No chronic conditions').trim();
     const condLines = cv.showConditions !== false ? wrapCardText(condRaw, 29, 2) : [];
-    const medsRaw = `${ct.backMedsPrefix} ${(patient.medications || 'None listed').trim()}`;
+    const medsRaw =
+      profileCategory === 'helmet' && patient.emergencyInstructions?.trim()
+        ? `ICE Note: ${patient.emergencyInstructions.trim()}`
+        : `${ct.backMedsPrefix} ${(patient.medications || 'None listed').trim()}`;
     const medsDisplay = medsRaw.length > 36 ? `${medsRaw.slice(0, 35).trim()}…` : medsRaw;
-    const dobLine = buildBackDobLine(patient, cv);
+    const dobLine =
+      profileCategory === 'pet'
+        ? [
+            patient.petColor ? `Color: ${patient.petColor}` : '',
+            formatDobDdmmyyyy(patient.dateOfBirth) ? `Age/DOB: ${formatDobDdmmyyyy(patient.dateOfBirth)}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : buildBackDobLine(patient, cv);
     const showTopRowBand = cv.showFullName !== false || cv.showBloodGroup !== false || cv.showOrganDonor !== false;
     const showBackAllergyBlock = cv.showAllergies !== false || Boolean(dobLine);
     const showBackCondBlock = cv.showConditions !== false || cv.showMedications !== false;
     const showBackClinicalBlock =
+      profileCategory === 'pet' ||
+      profileCategory === 'helmet' ||
       cv.showDoctor !== false ||
       cv.showHospital !== false ||
       cv.showAmbulance !== false ||
@@ -925,7 +1098,13 @@ export async function generateCardBackSvg(params: {
       cv.showAddress !== false;
 
     const sigBackNameSize = patient.fullName.length > 26 ? 24 : 28;
-    const sigContactSize = secondaryContact?.phone
+    const altPhoneText =
+      secondaryContact?.phone ||
+      ((profileCategory === 'kid' || profileCategory === 'pet' || profileCategory === 'helmet') &&
+      patient.guardianAltPhone?.trim()
+        ? patient.guardianAltPhone.trim()
+        : '');
+    const sigContactSize = altPhoneText
       ? primaryContactText.length > 36
         ? 19.5
         : 22.5
@@ -946,6 +1125,18 @@ export async function generateCardBackSvg(params: {
         template.fieldOffsets?.backOrganDonor?.dx ||
         template.fieldOffsets?.backOrganDonor?.dy
     );
+    const backTopStatVal =
+      profileCategory === 'pet'
+        ? [patient.petType || 'Pet', patient.petBreed].filter(Boolean).join(' ')
+        : patient.bloodGroup || (profileCategory === 'helmet' ? 'N/A' : 'O+');
+    const backRightBoxVal =
+      profileCategory === 'pet'
+        ? (patient.petMicrochipOrId || patient.petColor || 'VERIFIED PET').slice(0, 18)
+        : profileCategory === 'helmet'
+          ? ([patient.helmetBrand, patient.helmetType].filter(Boolean).join(' ') || 'RIDER TAG').slice(0, 18)
+          : patient.organDonor
+            ? 'YES (REGISTERED)'
+            : 'NO';
 
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="1011" height="638">
   <defs>
@@ -995,16 +1186,16 @@ export async function generateCardBackSvg(params: {
     <g data-movable-id="backBloodGroup"${getFieldTransform(template, 'backBloodGroup')}>
       ${hasTopBandSplit ? `<rect x="602" y="96" width="152" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backBloodLabel)}</text>
-      <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
-      <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+      <rect x="616" y="138" width="${profileCategory === 'pet' ? 132 : 104}" height="40" rx="20" fill="${profileCategory === 'pet' ? '#ECFDF5' : '#EDE9FE'}" />
+      <text x="${profileCategory === 'pet' ? 682 : 668}" y="166" text-anchor="middle" fill="${profileCategory === 'pet' ? '#047857' : '#354BFF'}" font-family="Plus Jakarta Sans, sans-serif" font-size="${backTopStatVal.length > 6 ? 17 : 25}" font-weight="800">${escapeXml(backTopStatVal.slice(0, 12))}</text>
     </g>
     ` : ''}
 
-    ${cv.showOrganDonor !== false ? `
+    ${(cv.showOrganDonor !== false || profileCategory === 'pet' || profileCategory === 'helmet') ? `
     <g data-movable-id="backOrganDonor"${getFieldTransform(template, 'backOrganDonor')}>
       ${hasTopBandSplit ? `<rect x="760" y="96" width="209" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backOrganDonorLabel)}</text>
-      <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
+      <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${backRightBoxVal.length > 10 ? 18 : 22}" font-weight="800">${escapeXml(backRightBoxVal)}</text>
     </g>
     ` : ''}
 
@@ -1057,8 +1248,8 @@ export async function generateCardBackSvg(params: {
     <g data-movable-id="backEmergencyBar"${getFieldTransform(template, 'backEmergencyBar')}>
       <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#sigBackBar)" />
       <text x="68" y="391" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="1">${escapeXml(ct.backEmergencyTitle)}</text>
-      <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(secondaryContact?.phone ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
-      ${secondaryContact?.phone ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
+      <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(altPhoneText ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
+      ${altPhoneText ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(altPhoneText)}</text>` : ''}
     </g>
     ` : ''}
 

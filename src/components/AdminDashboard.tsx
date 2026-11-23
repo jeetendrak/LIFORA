@@ -84,9 +84,11 @@ import {
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   FORM_MANDATORY_FIELD_LABELS,
+  PROFILE_CATEGORY_OPTIONS,
   TRIAL_DURATION_DAYS,
   VISIBILITY_FIELD_LABELS,
   formatPaymentMethodLabel,
+  getProfileCategoryLabel,
   getTrialRemainingLabel,
   isPaidOrderStatus,
   isPatientPlanActive,
@@ -105,6 +107,7 @@ import {
   type PaymentMethodsConfig,
   type PermissionKey,
   type ProductItem,
+  type ProfileCategory,
   type SupportTicket,
   type SupportedLanguage,
   type UserProfile,
@@ -113,6 +116,7 @@ import { ApprovedCardsPanel } from './ApprovedCardsPanel';
 import { CardArtworkStudio } from './CardArtworkStudio';
 import { CardEditPolicyPanel } from './CardEditPolicyPanel';
 import { CardTemplateEditorModal } from './CardTemplateEditorModal';
+import { CategoryFieldPolicyPanel } from './CategoryFieldPolicyPanel';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
 import { SearchFilterBar } from './SearchFilterBar';
 import { SupportTicketThread } from './SupportTicketThread';
@@ -329,6 +333,8 @@ export function AdminDashboard({
   const [prodBackImageUrl, setProdBackImageUrl] = useState('');
   const [prodShowOnShop, setProdShowOnShop] = useState(true);
   const [prodActive, setProdActive] = useState(true);
+  const [prodCompatCats, setProdCompatCats] = useState<(ProfileCategory | 'all')[]>(['all']);
+  const [prodIsDefault, setProdIsDefault] = useState(false);
   const [prodImageBusy, setProdImageBusy] = useState(false);
   const [prodImageError, setProdImageError] = useState<string | null>(null);
   const [togglingProductId, setTogglingProductId] = useState<string | null>(null);
@@ -341,6 +347,9 @@ export function AdminDashboard({
   const [tplLogoTagline, setTplLogoTagline] = useState('');
   const [tplAccent, setTplAccent] = useState('#354BFF');
   const [tplSecondary, setTplSecondary] = useState('#11126B');
+  const [tplProfileCategory, setTplProfileCategory] = useState<ProfileCategory | 'all'>('all');
+  const [tplQrPosition, setTplQrPosition] = useState<'right' | 'left' | 'bottom'>('right');
+  const [tplLinkedProductIds, setTplLinkedProductIds] = useState<string[]>([]);
   const [tplFrontImageUrl, setTplFrontImageUrl] = useState('');
   const [tplBackImageUrl, setTplBackImageUrl] = useState('');
   const [tplUploadBusy, setTplUploadBusy] = useState(false);
@@ -3130,6 +3139,8 @@ export function AdminDashboard({
                     options: [
                       { value: 'all', label: 'All Statuses' },
                       { value: 'pending', label: 'Pending' },
+                      { value: 'payment_failed', label: 'Payment Failed' },
+                      { value: 'cancelled', label: 'Cancelled' },
                       { value: 'paid_all', label: 'All Paid (Approved/Completed/Done/Verified)' },
                       { value: 'approved', label: 'Approved' },
                       { value: 'completed', label: 'Completed' },
@@ -3162,11 +3173,11 @@ export function AdminDashboard({
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">Order ID</th>
-                    <th className="py-2 pr-3">Patient &amp; Account Owner</th>
-                    <th className="py-2 pr-3">Product</th>
-                    <th className="py-2 pr-3">Amount</th>
+                    <th className="py-2 pr-3">Profile &amp; Account Owner</th>
+                    <th className="py-2 pr-3">Product &amp; Type</th>
+                    <th className="py-2 pr-3">Amount (Locked)</th>
                     <th className="py-2 pr-3">Method / Ref</th>
-                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Status &amp; Stage</th>
                     <th className="py-2">Payment Actions</th>
                   </tr>
                 </thead>
@@ -3181,19 +3192,30 @@ export function AdminDashboard({
                     filteredOrders.map((ord) => {
                       const pat = patients.find((p) => p.id === ord.patientId);
                       const owner = getOwnerInfo(ord.userId);
+                      const snapshotPrice = ord.productPrice ?? ord.amount;
                       return (
                         <tr key={ord.id}>
                           <td className="py-2.5 pr-3 font-mono">{ord.id}</td>
                           <td className="py-2.5 pr-3">
                             <p className="font-semibold text-slate-900">
-                              Patient: {pat?.fullName || ord.patientId}
+                              {pat?.fullName || ord.patientId}
+                            </p>
+                            <p className="text-[10px] font-semibold text-[#11126B]">
+                              {getProfileCategoryLabel(ord.profileCategory || pat?.profileCategory)}
                             </p>
                             <p className="text-[11px] text-slate-500">
                               Owner: {ord.customerName || owner.name} ({ord.customerEmail})
                             </p>
                           </td>
-                          <td className="py-2.5 pr-3 font-medium">{ord.productName}</td>
-                          <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {ord.amount}</td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-medium text-slate-900">{ord.productName}</p>
+                            {ord.productType && (
+                              <p className="text-[10px] text-slate-500 font-mono">
+                                {formatProductTypeLabel(ord.productType as ProductItem['cardType'])}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono tabular-nums">{ord.currency} {snapshotPrice}</td>
                           <td className="py-2.5 pr-3 font-mono">
                             {formatPaymentMethodLabel(ord.paymentMethod)}
                             {ord.upiId ? ` (${ord.upiId})` : ''} · {ord.transactionRef || '—'}
@@ -3203,13 +3225,18 @@ export function AdminDashboard({
                               className={
                                 isPaidOrderStatus(ord.status)
                                   ? 'text-emerald-700'
-                                  : ord.status === 'rejected'
+                                  : ord.status === 'rejected' || ord.status === 'payment_failed'
                                     ? 'text-red-700'
                                     : 'text-amber-700'
                               }
                             >
-                              {ord.status}
+                              {ord.status.replace('_', ' ')}
                             </span>
+                            {ord.fulfillmentStage && (
+                              <p className="text-[10px] font-normal text-slate-500">
+                                {ord.fulfillmentStage.replace('_', ' ')}
+                              </p>
+                            )}
                           </td>
                           <td className="py-2.5 flex flex-wrap gap-1">
                             {(['approved', 'completed', 'done', 'verified'] as Exclude<OrderStatus, 'pending'>[]).map((st) => (
@@ -3566,6 +3593,9 @@ export function AdminDashboard({
                       {
                         id,
                         name: cleanName,
+                        profileCategory: tplProfileCategory,
+                        qrPosition: tplQrPosition,
+                        linkedProductIds: tplLinkedProductIds,
                         accentColor: tplAccent,
                         secondaryColor: tplSecondary,
                         backgroundStyle: 'signature_emergency',
@@ -3585,6 +3615,9 @@ export function AdminDashboard({
                     );
                     setTplName('Custom Brand Card Template');
                     setTplLogoTagline('');
+                    setTplProfileCategory('all');
+                    setTplQrPosition('right');
+                    setTplLinkedProductIds([]);
                     setTplFrontImageUrl('');
                     setTplBackImageUrl('');
                     notify(`Uploaded & published card template "${cleanName}"`);
@@ -3596,7 +3629,7 @@ export function AdminDashboard({
                       Card Design Templates &amp; Custom Template Upload ({templates.length})
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Upload Front and optional Back CR80 card template artwork (PNG/JPG/WebP/SVG, recommended 1011×638 px) or customize theme colors and logo tagline.
+                      Upload Front and optional Back CR80 card template artwork (PNG/JPG/WebP/SVG, recommended 1011×638 px), map templates to profile categories &amp; products, and choose QR placement.
                     </p>
                   </div>
 
@@ -3627,6 +3660,37 @@ export function AdminDashboard({
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Profile Category Mapping
+                      </label>
+                      <select
+                        value={tplProfileCategory}
+                        onChange={(e) => setTplProfileCategory(e.target.value as ProfileCategory | 'all')}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="all">All Categories</option>
+                        {PROFILE_CATEGORY_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        QR Placement
+                      </label>
+                      <select
+                        value={tplQrPosition}
+                        onChange={(e) => setTplQrPosition(e.target.value as 'right' | 'left' | 'bottom')}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                      >
+                        <option value="right">Right (Standard)</option>
+                        <option value="left">Left</option>
+                        <option value="bottom">Bottom</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
                         Accent Color
                       </label>
                       <input
@@ -3648,6 +3712,44 @@ export function AdminDashboard({
                         aria-label="Secondary Color"
                         className="h-9 w-full rounded border border-slate-300"
                       />
+                    </div>
+                  </div>
+
+                  {/* Linked Products Selector */}
+                  <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+                    <p className="text-[11px] font-semibold text-slate-700">
+                      Link Template to Compatible Products (Optional)
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {products
+                        .filter((p) => !p.legacyOnly && p.cardType !== 'find_owner_tag')
+                        .map((prod) => {
+                          const checked = tplLinkedProductIds.includes(prod.id);
+                          return (
+                            <label
+                              key={prod.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] cursor-pointer ${
+                                checked
+                                  ? 'bg-indigo-50 border-indigo-300 text-[#11126B] font-semibold'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const on = e.target.checked;
+                                  setTplLinkedProductIds((prev) =>
+                                    on
+                                      ? Array.from(new Set([...prev, prod.id]))
+                                      : prev.filter((id) => id !== prod.id)
+                                  );
+                                }}
+                              />
+                              <span>{prod.name}</span>
+                            </label>
+                          );
+                        })}
                     </div>
                   </div>
 
@@ -3831,6 +3933,9 @@ export function AdminDashboard({
                         const newTpl: CardTemplate = {
                           id: makeId('tpl'),
                           name: cleanName,
+                          profileCategory: tplProfileCategory,
+                          qrPosition: tplQrPosition,
+                          linkedProductIds: tplLinkedProductIds,
                           accentColor: tplAccent,
                           secondaryColor: tplSecondary,
                           backgroundStyle: 'signature_emergency',
@@ -3845,6 +3950,9 @@ export function AdminDashboard({
                         };
                         await saveCardTemplate(newTpl, role);
                         setTplName('Custom Brand Card Template');
+                        setTplProfileCategory('all');
+                        setTplQrPosition('right');
+                        setTplLinkedProductIds([]);
                         setTplFrontImageUrl('');
                         setTplBackImageUrl('');
                         setEditingTemplate(newTpl);
@@ -3862,10 +3970,11 @@ export function AdminDashboard({
                     <p className="text-xs font-semibold text-slate-800">
                       Available Card Templates ({templates.length})
                     </p>
-                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
                       {templates.map((t) => {
                         const isEnabled = t.enabled !== false;
                         const isSignatureCore = t.id === 'tpl_lifora_signature';
+                        const catVal = t.profileCategory || 'all';
                         return (
                           <div
                             key={t.id}
@@ -3903,15 +4012,34 @@ export function AdminDashboard({
                               <div className="min-w-0">
                                 <span className="font-medium text-slate-900 truncate block">{t.name}</span>
                                 <span className="text-[10px] text-slate-500">
-                                  {isSignatureCore
-                                    ? 'Primary LIFORA Default Template'
-                                    : t.isCustomUpload || t.frontImageUrl || t.backImageUrl
-                                      ? `Custom Artwork (${[t.frontImageUrl ? 'Front' : '', t.backImageUrl ? 'Back' : ''].filter(Boolean).join(' + ') || 'Theme'})`
-                                      : 'Custom Theme Template'}
+                                  Category: {catVal === 'all' ? 'All Profiles' : getProfileCategoryLabel(catVal)} · QR: {t.qrPosition || 'right'}
+                                  {t.linkedProductIds && t.linkedProductIds.length > 0
+                                    ? ` · ${t.linkedProductIds.length} linked product(s)`
+                                    : ''}
                                 </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <select
+                                value={catVal}
+                                onChange={(e) =>
+                                  saveCardTemplate(
+                                    { ...t, profileCategory: e.target.value as ProfileCategory | 'all' },
+                                    role
+                                  ).then(() =>
+                                    notify(`Mapped template "${t.name}" to ${e.target.value}.`)
+                                  )
+                                }
+                                title="Template Category Mapping"
+                                className="border border-slate-200 rounded px-2 py-1 text-[11px] bg-white"
+                              >
+                                <option value="all">All Categories</option>
+                                {PROFILE_CATEGORY_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
                               <button
                                 type="button"
                                 onClick={() => setEditingTemplate(t)}
@@ -4168,7 +4296,30 @@ export function AdminDashboard({
               setProdBackImageUrl('');
               setProdShowOnShop(true);
               setProdActive(true);
+              setProdCompatCats(['all']);
+              setProdIsDefault(false);
               setProdImageError(null);
+            };
+
+            const setSingleDefaultForCompatibleCategories = async (targetProd: ProductItem) => {
+              const targetCats = targetProd.compatibleProfileCategories?.length
+                ? targetProd.compatibleProfileCategories
+                : (['all'] as (ProfileCategory | 'all')[]);
+              // Clear isDefault on overlapping active products first
+              for (const other of products) {
+                if (other.id !== targetProd.id && other.isDefault) {
+                  const otherCats = other.compatibleProfileCategories?.length
+                    ? other.compatibleProfileCategories
+                    : (['all'] as (ProfileCategory | 'all')[]);
+                  const overlaps =
+                    targetCats.includes('all') ||
+                    otherCats.includes('all') ||
+                    targetCats.some((c) => otherCats.includes(c));
+                  if (overlaps) {
+                    await saveProduct({ ...other, isDefault: false }, role);
+                  }
+                }
+              }
             };
 
             return (
@@ -4180,7 +4331,7 @@ export function AdminDashboard({
                     Shop Products &amp; Plans ({enabledPlansCount} Enabled · {shownOnShopCount} Shown on Shop)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Add new products, replace images or copy anytime, toggle <strong>Show on Shop</strong> with the checkbox, or enable/disable plans for checkout.
+                    Add or edit LIFORA products, configure compatible profile categories, set one default product per category, or toggle <strong>Show on Shop</strong>. Historical orders keep their purchase-time prices.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -4198,11 +4349,11 @@ export function AdminDashboard({
                       setTogglingProductId('__all__');
                       try {
                         for (const item of products) {
-                          if (item.active === false) {
+                          if (item.active === false && !item.legacyOnly) {
                             await saveProduct({ ...item, active: true }, role);
                           }
                         }
-                        notify('All plans enabled for customers.');
+                        notify('All active catalog plans enabled for customers.');
                       } finally {
                         setTogglingProductId(null);
                       }
@@ -4221,44 +4372,54 @@ export function AdminDashboard({
                     const existing = editingProductId
                       ? products.find((item) => item.id === editingProductId)
                       : null;
+                    if (!existing && prodType === 'find_owner_tag') {
+                      setProdImageError('Personal Belongings / Find My Owner Tag cannot be created as a new product.');
+                      return;
+                    }
                     const numericPrice = Math.max(0, Number(prodPrice) || 0);
                     const parsedFeatures = prodFeaturesText
                       .split(/\r?\n/)
                       .map((line) => line.trim())
                       .filter(Boolean)
                       .slice(0, 10);
-                    await saveProduct(
-                      {
-                        id: existing?.id || makeId('prod'),
-                        name: prodName.trim(),
-                        tagline: prodTagline.trim() || undefined,
-                        badgeText: prodBadge.trim() || undefined,
-                        description:
-                          prodDesc.trim() ||
-                          existing?.description ||
-                          (prodFulfillment === 'self_print'
-                            ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
-                            : 'Printed LIFORA Smart Tag / Card dispatched to registered address'),
-                        price: numericPrice,
-                        currency: existing?.currency || 'INR',
-                        cardType: prodType,
-                        category: prodCategory,
-                        fulfillmentType: prodFulfillment,
-                        imageUrl: prodImageUrl.trim() || undefined,
-                        backImageUrl: prodBackImageUrl.trim() || undefined,
-                        features:
-                          parsedFeatures.length > 0
-                            ? parsedFeatures
-                            : existing?.features ||
-                              (prodFulfillment === 'self_print'
-                                ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
-                                : ['Dual NFC + QR Access', 'Printed & Dispatched to Registered Address']),
-                        showOnShop: prodShowOnShop,
-                        sortOrder: existing?.sortOrder ?? products.length + 1,
-                        active: prodActive,
-                      },
-                      role
-                    );
+                    const cleanCompatCats: (ProfileCategory | 'all')[] =
+                      prodCompatCats.length > 0 ? prodCompatCats : ['all'];
+                    const nextProductPayload: ProductItem = {
+                      id: existing?.id || makeId('prod'),
+                      name: prodName.trim(),
+                      tagline: prodTagline.trim() || undefined,
+                      badgeText: prodBadge.trim() || undefined,
+                      description:
+                        prodDesc.trim() ||
+                        existing?.description ||
+                        (prodFulfillment === 'self_print'
+                          ? 'Self-Print LIFORA Health ID Plan (Download & Print At Your Own)'
+                          : 'Printed LIFORA Smart Tag / Card dispatched to registered address'),
+                      price: numericPrice,
+                      currency: existing?.currency || 'INR',
+                      cardType: prodType,
+                      category: prodCategory,
+                      fulfillmentType: prodFulfillment,
+                      compatibleProfileCategories: cleanCompatCats,
+                      isDefault: existing?.legacyOnly ? false : prodIsDefault,
+                      legacyOnly: existing?.legacyOnly || prodType === 'find_owner_tag',
+                      imageUrl: prodImageUrl.trim() || undefined,
+                      backImageUrl: prodBackImageUrl.trim() || undefined,
+                      features:
+                        parsedFeatures.length > 0
+                          ? parsedFeatures
+                          : existing?.features ||
+                            (prodFulfillment === 'self_print'
+                              ? ['Self-Print CR80 Card', 'Active Public Emergency QR Link']
+                              : ['Dual NFC + QR Access', 'Printed & Dispatched to Registered Address']),
+                      showOnShop: existing?.legacyOnly ? false : prodShowOnShop,
+                      sortOrder: existing?.sortOrder ?? products.length + 1,
+                      active: existing?.legacyOnly ? false : prodActive,
+                    };
+                    if (nextProductPayload.isDefault && nextProductPayload.active !== false) {
+                      await setSingleDefaultForCompatibleCategories(nextProductPayload);
+                    }
+                    await saveProduct(nextProductPayload, role);
                     notify(existing ? `Updated "${prodName.trim()}".` : `Created new product "${prodName.trim()}".`);
                     resetProductForm();
                   }}
@@ -4493,7 +4654,11 @@ export function AdminDashboard({
                         <option value="pet_tag">Pet Tag (QR + NFC)</option>
                         <option value="patient_tag">Patient Tag (QR + NFC)</option>
                         <option value="kids_tag">Kids Tag (QR + NFC)</option>
-                        <option value="find_owner_tag">Find My Owner Tag</option>
+                        {prodType === 'find_owner_tag' && (
+                          <option value="find_owner_tag" disabled>
+                            Find My Owner Tag (Legacy Only)
+                          </option>
+                        )}
                         <option value="nfc_qr_pvc">PVC NFC + QR Card</option>
                         <option value="metal_nfc">Metal NFC Card</option>
                         <option value="family_pack">Family Pack</option>
@@ -4528,7 +4693,63 @@ export function AdminDashboard({
                     </div>
                   </div>
 
+                  {/* Compatible Profile Categories */}
+                  <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/70 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      Compatible Profile Categories
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { id: 'all', label: 'All Categories' },
+                          ...PROFILE_CATEGORY_OPTIONS.map((c) => ({ id: c.id, label: c.label })),
+                        ] as { id: ProfileCategory | 'all'; label: string }[]
+                      ).map((opt) => {
+                        const checked = prodCompatCats.includes(opt.id);
+                        return (
+                          <label
+                            key={opt.id}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] cursor-pointer ${
+                              checked
+                                ? 'bg-indigo-50 border-indigo-300 text-[#11126B] font-semibold'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                if (opt.id === 'all') {
+                                  setProdCompatCats(on ? ['all'] : ['adult']);
+                                } else {
+                                  setProdCompatCats((prev) => {
+                                    const filtered = prev.filter((x) => x !== 'all');
+                                    const next = on
+                                      ? Array.from(new Set([...filtered, opt.id]))
+                                      : filtered.filter((x) => x !== opt.id);
+                                    return next.length > 0 ? next : ['adult'];
+                                  });
+                                }
+                              }}
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="space-y-2 pt-1 border-t border-slate-100">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-emerald-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={prodIsDefault}
+                        onChange={(e) => setProdIsDefault(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600"
+                      />
+                      Set as Default Product for Selected Category(ies)
+                    </label>
                     <label className="flex items-center gap-2 text-xs font-semibold text-[#11126B] cursor-pointer">
                       <input
                         type="checkbox"
@@ -4661,6 +4882,19 @@ export function AdminDashboard({
                                   <span className="font-mono text-slate-500">
                                     {formatProductTypeLabel(p.cardType)} · {isSelfPrint ? 'Self-Print' : 'Dispatched'}
                                   </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-[#11126B] font-semibold">
+                                    Categories: {(p.compatibleProfileCategories?.length ? p.compatibleProfileCategories : ['all']).join(', ')}
+                                  </span>
+                                  {p.isDefault && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                                      Category Default
+                                    </span>
+                                  )}
+                                  {p.legacyOnly && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-semibold">
+                                      Legacy Historical Only
+                                    </span>
+                                  )}
                                   <span
                                     className={`font-semibold ${
                                       isEnabled ? 'text-emerald-700' : 'text-rose-700'
@@ -4674,29 +4908,50 @@ export function AdminDashboard({
 
                             <div className="flex flex-col sm:items-end gap-2 shrink-0">
                               {/* Direct Show-on-Shop Checkbox */}
-                              <label className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-200 text-[#11126B] font-semibold cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  disabled={isBusy}
-                                  checked={isShownOnShop}
-                                  onChange={async (ev) => {
-                                    const nextShop = ev.target.checked;
-                                    setTogglingProductId(p.id);
-                                    try {
-                                      await saveProduct({ ...p, showOnShop: nextShop }, role);
-                                      notify(
-                                        `"${p.name}" ${nextShop ? 'is now shown on' : 'was hidden from'} the /shop page.`
-                                      );
-                                    } finally {
-                                      setTogglingProductId(null);
-                                    }
-                                  }}
-                                  className="rounded border-slate-300 text-[#354BFF]"
-                                />
-                                <span>Show on Shop</span>
-                              </label>
+                              {!p.legacyOnly && (
+                                <label className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-200 text-[#11126B] font-semibold cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={isBusy}
+                                    checked={isShownOnShop}
+                                    onChange={async (ev) => {
+                                      const nextShop = ev.target.checked;
+                                      setTogglingProductId(p.id);
+                                      try {
+                                        await saveProduct({ ...p, showOnShop: nextShop }, role);
+                                        notify(
+                                          `"${p.name}" ${nextShop ? 'is now shown on' : 'was hidden from'} the /shop page.`
+                                        );
+                                      } finally {
+                                        setTogglingProductId(null);
+                                      }
+                                    }}
+                                    className="rounded border-slate-300 text-[#354BFF]"
+                                  />
+                                  <span>Show on Shop</span>
+                                </label>
+                              )}
 
                               <div className="flex flex-wrap items-center gap-1.5">
+                                {!p.legacyOnly && isEnabled && !p.isDefault && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setTogglingProductId(p.id);
+                                      try {
+                                        await setSingleDefaultForCompatibleCategories(p);
+                                        await saveProduct({ ...p, isDefault: true }, role);
+                                        notify(`"${p.name}" set as Category Default.`);
+                                      } finally {
+                                        setTogglingProductId(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold"
+                                  >
+                                    Set as Default
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -4719,6 +4974,12 @@ export function AdminDashboard({
                                     setProdFulfillment(
                                       p.fulfillmentType || (isSelfPrint ? 'self_print' : 'dispatched')
                                     );
+                                    setProdCompatCats(
+                                      p.compatibleProfileCategories?.length
+                                        ? p.compatibleProfileCategories
+                                        : ['all']
+                                    );
+                                    setProdIsDefault(Boolean(p.isDefault));
                                     setProdImageUrl(p.imageUrl || '');
                                     setProdBackImageUrl(p.backImageUrl || '');
                                     setProdShowOnShop(isShownOnShop);
@@ -4730,29 +4991,31 @@ export function AdminDashboard({
                                   <Edit3 className="w-3.5 h-3.5" />
                                   Edit / Image
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={async () => {
-                                    setTogglingProductId(p.id);
-                                    try {
-                                      await saveProduct({ ...p, active: !isEnabled }, role);
-                                      notify(
-                                        `Plan "${p.name}" ${!isEnabled ? 'enabled' : 'disabled'} for customers.`
-                                      );
-                                    } finally {
-                                      setTogglingProductId(null);
-                                    }
-                                  }}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-50 ${
-                                    isEnabled
-                                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                  }`}
-                                >
-                                  <Power className="w-3.5 h-3.5" />
-                                  {isBusy ? 'Saving...' : isEnabled ? 'Disable' : 'Enable'}
-                                </button>
+                                {!p.legacyOnly && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setTogglingProductId(p.id);
+                                      try {
+                                        await saveProduct({ ...p, active: !isEnabled }, role);
+                                        notify(
+                                          `Plan "${p.name}" ${!isEnabled ? 'enabled' : 'disabled'} for customers.`
+                                        );
+                                      } finally {
+                                        setTogglingProductId(null);
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-colors disabled:opacity-50 ${
+                                      isEnabled
+                                        ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    }`}
+                                  >
+                                    <Power className="w-3.5 h-3.5" />
+                                    {isBusy ? 'Saving...' : isEnabled ? 'Disable' : 'Enable'}
+                                  </button>
+                                )}
                                 {confirmDeleteProductId === p.id ? (
                                   <button
                                     type="button"
@@ -5318,7 +5581,7 @@ export function AdminDashboard({
                 Save Mandatory Field Settings
               </button>
             </form>
-            <div className="mt-6">
+            <div className="mt-6 space-y-6">
               <CardEditPolicyPanel
                 policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
                 saving={savingCardEditPolicy}
@@ -5330,6 +5593,25 @@ export function AdminDashboard({
                   try {
                     await saveOperationalSetting('form_policies', formPolicyDraft, role);
                     notify('User card editing permissions updated.');
+                  } finally {
+                    setSavingCardEditPolicy(false);
+                  }
+                }}
+              />
+              <CategoryFieldPolicyPanel
+                configs={formPolicyDraft.categoryFieldConfigs}
+                saving={savingCardEditPolicy}
+                onChange={(nextConfigs) =>
+                  setFormPolicyDraft((prev) => ({
+                    ...prev,
+                    categoryFieldConfigs: nextConfigs,
+                  }))
+                }
+                onSave={async () => {
+                  setSavingCardEditPolicy(true);
+                  try {
+                    await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                    notify('Category field configuration updated.');
                   } finally {
                     setSavingCardEditPolicy(false);
                   }

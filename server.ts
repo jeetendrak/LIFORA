@@ -593,7 +593,64 @@ async function buildServerCardFrontSvg(
     template?.backgroundStyle !== 'clean_pearl' ||
     patient.templateId === 'tpl_lifora_signature' ||
     Boolean(customFrontUrl || customBackUrl || template?.customTexts || template?.fieldOffsets || template?.layoutOptions);
-  const ct = resolveServerTemplateTexts(template);
+  const profileCategory: 'adult' | 'kid' | 'pet' | 'helmet' =
+    patient.profileCategory === 'kid' ||
+    patient.profileCategory === 'pet' ||
+    patient.profileCategory === 'helmet' ||
+    patient.profileCategory === 'adult'
+      ? patient.profileCategory
+      : patient.templateId === 'tpl_lifora_pet'
+        ? 'pet'
+        : patient.templateId === 'tpl_lifora_helmet'
+          ? 'helmet'
+          : patient.templateId === 'tpl_lifora_kids'
+            ? 'kid'
+            : 'adult';
+
+  const ctBase = resolveServerTemplateTexts(template);
+  const ct = {
+    ...ctBase,
+    sashLine1:
+      profileCategory === 'pet' && !template?.customTexts?.sashLine1
+        ? 'PET RECOVERY'
+        : profileCategory === 'helmet' && !template?.customTexts?.sashLine1
+          ? 'HELMET SAFETY'
+          : profileCategory === 'kid' && !template?.customTexts?.sashLine1
+            ? 'KIDS HEALTH ID'
+            : ctBase.sashLine1,
+    sashLine2:
+      profileCategory === 'pet' && !template?.customTexts?.sashLine2
+        ? 'SCAN IF FOUND'
+        : profileCategory === 'helmet' && !template?.customTexts?.sashLine2
+          ? 'RIDER ICE TAG'
+          : profileCategory === 'kid' && !template?.customTexts?.sashLine2
+            ? 'CHILD SAFETY'
+            : ctBase.sashLine2,
+    bloodGroupLabel:
+      profileCategory === 'pet' && !template?.customTexts?.bloodGroupLabel
+        ? 'Pet Type:'
+        : ctBase.bloodGroupLabel,
+    emergencyLine1:
+      profileCategory === 'pet' && !template?.customTexts?.emergencyLine1
+        ? 'OWNER'
+        : ctBase.emergencyLine1,
+    emergencyLine2:
+      profileCategory === 'pet' && !template?.customTexts?.emergencyLine2
+        ? 'CONTACT'
+        : ctBase.emergencyLine2,
+    scanLine1:
+      profileCategory === 'pet' && !template?.customTexts?.scanLine1
+        ? 'SCAN IF PET FOUND'
+        : profileCategory === 'helmet' && !template?.customTexts?.scanLine1
+          ? 'SCAN FOR RIDER'
+          : ctBase.scanLine1,
+    scanLine2:
+      profileCategory === 'pet' && !template?.customTexts?.scanLine2
+        ? 'OWNER & CARE DETAILS'
+        : profileCategory === 'helmet' && !template?.customTexts?.scanLine2
+          ? 'ICE & MEDICAL INFO'
+          : ctBase.scanLine2,
+  };
   const lo = resolveServerLayoutOptions(template);
   const showNfcIcon = footer?.showNfcIcon !== false;
   const showTapOrScanText = footer?.showTapOrScanText !== false;
@@ -622,16 +679,26 @@ async function buildServerCardFrontSvg(
       : 'SCAN QR CODE OR TAP ON PHONE / NFC READER FOR PATIENT RECORD';
   const cleanPromo = rawPromo.trim().slice(0, 72);
   const promo = escapeXml(cleanPromo);
-  const fullName = String(patient.fullName || 'Patient Name');
+  const fullName = String(patient.fullName || (profileCategory === 'pet' ? 'Pet Name' : 'Your Name'));
   const hasPhoto = Boolean(patient.photoUrl && String(patient.photoUrl).trim().length > 0);
   const contacts = Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts : [];
   const primaryContact = contacts.find((c: any) => c?.phone?.trim() || c?.name?.trim());
-  const emergencyPhone = String(primaryContact?.phone || '').trim() || 'Not Added';
+  const emergencyPhone =
+    profileCategory === 'pet'
+      ? String(patient.mobileNumber || primaryContact?.phone || '').trim() || 'Not Added'
+      : profileCategory === 'kid'
+        ? String(primaryContact?.phone || patient.guardianPhone || patient.mobileNumber || '').trim() || 'Not Added'
+        : String(primaryContact?.phone || patient.mobileNumber || '').trim() || 'Not Added';
   const rawRel = String(primaryContact?.relation || '').trim();
   const cleanRel = rawRel && rawRel !== 'Emergency Contact' ? rawRel : '';
-  const emergencyLabel = primaryContact?.name?.trim()
-    ? `${primaryContact.name.trim()}${cleanRel ? ` (${cleanRel})` : ''}`
-    : 'Primary Emergency Contact';
+  const emergencyLabel =
+    profileCategory === 'pet'
+      ? String(patient.ownerName || primaryContact?.name || 'Pet Owner').trim()
+      : primaryContact?.name?.trim()
+        ? `${primaryContact.name.trim()}${cleanRel ? ` (${cleanRel})` : ''}`
+        : profileCategory === 'kid' && patient.guardianName
+          ? `${patient.guardianName}${patient.guardianRelation ? ` (${patient.guardianRelation})` : ''}`
+          : 'Primary Emergency Contact';
 
   if (isSignatureTemplate) {
     const sigNameSize = fullName.length > 22 ? 27 : fullName.length > 16 ? 32 : 36;
@@ -643,7 +710,12 @@ async function buildServerCardFrontSvg(
       264,
       Math.max(126, Math.round(allergyDisplay.length * (allergyFontSize * 0.58) + 36))
     );
-    const sigSerialFontSize = patient.organDonor ? 16.5 : 19.5;
+    const sigSerialFontSize = patient.organDonor && (profileCategory === 'adult' || profileCategory === 'kid') ? 16.5 : 19.5;
+    const petBadgeText =
+      [patient.petType || 'Pet', patient.petBreed].filter(Boolean).join(' · ').slice(0, 22) || 'Pet';
+    const primaryStatPillText =
+      profileCategory === 'pet' ? petBadgeText : String(patient.bloodGroup || (profileCategory === 'helmet' ? 'N/A' : 'O+'));
+    const primaryStatWidth = profileCategory === 'pet' ? Math.max(110, Math.min(240, Math.round(primaryStatPillText.length * 13 + 32))) : 80;
     const sigWebsite =
       footer?.websiteVisible !== false && footer?.websiteUrl
         ? escapeXml(String(footer.websiteUrl).replace(/^https?:\/\//, ''))
@@ -732,10 +804,10 @@ async function buildServerCardFrontSvg(
     </g>
     <g data-movable-id="frontBloodGroup"${getServerFieldTransform(template, 'frontBloodGroup')}>
       <g transform="translate(244, 222)">
-        <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="#DC2626" stroke-width="2.6" />
+        <path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2 Z" fill="none" stroke="${profileCategory === 'pet' ? '#059669' : '#DC2626'}" stroke-width="2.6" />
         <text x="30" y="24" fill="#0F172A" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="22.5" font-weight="800">${escapeXml(ct.bloodGroupLabel)}</text>
-        <rect x="${bloodLabelWidth}" y="0" width="80" height="34" rx="17" fill="#EDE9FE" />
-        <text x="${bloodLabelWidth + 40}" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+        <rect x="${bloodLabelWidth}" y="0" width="${primaryStatWidth}" height="34" rx="17" fill="${profileCategory === 'pet' ? '#ECFDF5' : '#EDE9FE'}" />
+        <text x="${bloodLabelWidth + primaryStatWidth / 2}" y="24" text-anchor="middle" fill="${profileCategory === 'pet' ? '#047857' : '#354BFF'}" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${primaryStatPillText.length > 12 ? 17 : 23}" font-weight="800">${escapeXml(primaryStatPillText)}</text>
       </g>
     </g>
     <g data-movable-id="frontAllergy"${getServerFieldTransform(template, 'frontAllergy')}>
@@ -748,7 +820,7 @@ async function buildServerCardFrontSvg(
       </g>
     </g>
     <g data-movable-id="frontSerial"${getServerFieldTransform(template, 'frontSerial')}>
-      <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? ` · ${escapeXml(ct.organDonorLabel)}` : ''}</text>
+      <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor && (profileCategory === 'adult' || profileCategory === 'kid') ? ` · ${escapeXml(ct.organDonorLabel)}` : ''}</text>
     </g>
     <g data-movable-id="frontEmergencyBar"${getServerFieldTransform(template, 'frontEmergencyBar')}>
       <rect x="42" y="382" width="584" height="82" rx="41" fill="url(#srvSigBar)" />
@@ -893,9 +965,79 @@ async function buildServerCardBackSvg(
     template?.backgroundStyle !== 'clean_pearl' ||
     patient.templateId === 'tpl_lifora_signature' ||
     Boolean(customFrontUrl || customBackUrl || template?.customTexts || template?.fieldOffsets || template?.layoutOptions);
-  const ct = resolveServerTemplateTexts(template);
+  const profileCategory: 'adult' | 'kid' | 'pet' | 'helmet' =
+    patient.profileCategory === 'kid' ||
+    patient.profileCategory === 'pet' ||
+    patient.profileCategory === 'helmet' ||
+    patient.profileCategory === 'adult'
+      ? patient.profileCategory
+      : patient.templateId === 'tpl_lifora_pet'
+        ? 'pet'
+        : patient.templateId === 'tpl_lifora_helmet'
+          ? 'helmet'
+          : patient.templateId === 'tpl_lifora_kids'
+            ? 'kid'
+            : 'adult';
+
+  const ctBase = resolveServerTemplateTexts(template);
+  const ct = {
+    ...ctBase,
+    backHeaderTitle:
+      profileCategory === 'pet' && !template?.customTexts?.backHeaderTitle
+        ? 'LIFORA™ PET RECOVERY & CARE SUMMARY'
+        : profileCategory === 'helmet' && !template?.customTexts?.backHeaderTitle
+          ? 'LIFORA™ HELMET RIDER EMERGENCY SUMMARY'
+          : profileCategory === 'kid' && !template?.customTexts?.backHeaderTitle
+            ? 'LIFORA™ KIDS HEALTH & GUARDIAN SUMMARY'
+            : ctBase.backHeaderTitle,
+    backNameLabel:
+      profileCategory === 'pet' && !template?.customTexts?.backNameLabel
+        ? 'PET NAME'
+        : profileCategory === 'helmet' && !template?.customTexts?.backNameLabel
+          ? 'RIDER / OWNER NAME'
+          : profileCategory === 'kid' && !template?.customTexts?.backNameLabel
+            ? 'CHILD FULL NAME'
+            : ctBase.backNameLabel,
+    backBloodLabel:
+      profileCategory === 'pet' && !template?.customTexts?.backBloodLabel
+        ? 'PET TYPE'
+        : ctBase.backBloodLabel,
+    backOrganDonorLabel:
+      profileCategory === 'pet'
+        ? 'COLOUR / ID'
+        : profileCategory === 'helmet'
+          ? 'HELMET COLOUR'
+          : ctBase.backOrganDonorLabel,
+    backConditionsTitle:
+      profileCategory === 'pet'
+        ? 'VACCINATION & CARE CONDITIONS'
+        : profileCategory === 'helmet'
+          ? 'MEDICAL & EMERGENCY INSTRUCTIONS'
+          : ctBase.backConditionsTitle,
+    backEmergencyTitle:
+      profileCategory === 'pet'
+        ? 'OWNER PRIMARY CONTACT'
+        : profileCategory === 'kid'
+          ? 'PARENT / GUARDIAN EMERGENCY CONTACT'
+          : ctBase.backEmergencyTitle,
+    backClinicalTitle:
+      profileCategory === 'pet'
+        ? 'VETERINARIAN / CLINIC & MICROCHIP'
+        : profileCategory === 'helmet'
+          ? 'HELMET BRAND / TYPE / SERIAL'
+          : ctBase.backClinicalTitle,
+  };
   const lo = resolveServerLayoutOptions(template);
-  const dobLine = buildServerBackDobLine(patient);
+  const dobLine =
+    profileCategory === 'pet'
+      ? [patient.petBreed ? `Breed: ${patient.petBreed}` : '', patient.dateOfBirth ? `Age/DOB: ${patient.dateOfBirth}` : '']
+          .filter(Boolean)
+          .join(' · ') || 'Pet Identification Profile'
+      : profileCategory === 'helmet'
+        ? [patient.helmetType ? `Type: ${patient.helmetType}` : '', patient.mobileNumber ? `Rider: ${patient.mobileNumber}` : '']
+            .filter(Boolean)
+            .join(' · ') || 'Rider Safety Sticker'
+        : buildServerBackDobLine(patient);
   const cardBoxOpacity = customBackUrl ? lo.backBackdropOpacity.toFixed(2) : '1';
   const hasTopBandSplit = Boolean(
     template?.fieldOffsets?.backName?.dx ||
@@ -905,6 +1047,55 @@ async function buildServerCardBackSvg(
       template?.fieldOffsets?.backOrganDonor?.dx ||
       template?.fieldOffsets?.backOrganDonor?.dy
   );
+
+  const rightStatTop =
+    profileCategory === 'pet' ? String(patient.petType || 'Pet') : String(patient.bloodGroup || (profileCategory === 'helmet' ? 'N/A' : 'O+'));
+  const thirdStatValue =
+    profileCategory === 'pet'
+      ? String(patient.petColor || patient.petMicrochipOrId || 'Not Listed').slice(0, 18)
+      : profileCategory === 'helmet'
+        ? String(patient.helmetColor || patient.helmetType || 'Rider ID').slice(0, 18)
+        : patient.organDonor
+          ? 'YES (REGISTERED)'
+          : 'NO';
+  const backConditionsMain =
+    profileCategory === 'pet'
+      ? String(patient.vaccinationDetails || patient.conditions || 'Vaccinations up to date').slice(0, 38)
+      : profileCategory === 'helmet'
+        ? String(patient.emergencyInstructions || patient.conditions || 'Contact ICE immediately').slice(0, 38)
+        : String(patient.conditions || 'No chronic conditions').slice(0, 38);
+  const backClinicalText =
+    profileCategory === 'pet'
+      ? [
+          patient.vetName,
+          patient.vetPhone,
+          patient.petMicrochipOrId ? `ID: ${patient.petMicrochipOrId}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 78) || 'Scan QR or tap NFC tag for owner & veterinary details'
+      : profileCategory === 'helmet'
+        ? [
+            patient.helmetBrand,
+            patient.helmetType,
+            patient.helmetSerialNumber ? `ID: ${patient.helmetSerialNumber}` : '',
+            patient.city,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+            .slice(0, 78) || 'Scan QR or tap NFC tag for full rider emergency instructions'
+        : [patient.doctorName, patient.doctorPhone, patient.hospitalName, patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '']
+            .filter(Boolean)
+            .join(' · ')
+            .slice(0, 78) || 'Tap NFC or scan QR for live clinical & hospital details';
+  const backEmergencyDisplay =
+    profileCategory === 'pet'
+      ? `${patient.ownerName || contact?.name || 'Owner'} — ${patient.mobileNumber || contact?.phone || 'Not specified'}`
+      : contact
+        ? `${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`
+        : profileCategory === 'kid' && patient.guardianPhone
+          ? `${patient.guardianName || 'Guardian'} — ${patient.guardianPhone}`
+          : 'Not specified';
 
   if (isSignatureTemplate) {
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1011 638" width="85.60mm" height="53.98mm">
@@ -947,12 +1138,12 @@ async function buildServerCardBackSvg(
       ${hasTopBandSplit ? `<rect x="602" y="96" width="152" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15.5" font-weight="800">${escapeXml(ct.backBloodLabel)}</text>
       <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
-      <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
+      <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${rightStatTop.length > 5 ? 18 : 25}" font-weight="800">${escapeXml(rightStatTop)}</text>
     </g>
     <g data-movable-id="backOrganDonor"${getServerFieldTransform(template, 'backOrganDonor')}>
       ${hasTopBandSplit ? `<rect x="760" y="96" width="209" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15.5" font-weight="800">${escapeXml(ct.backOrganDonorLabel)}</text>
-      <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
+      <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="${thirdStatValue.length > 10 ? 17.5 : 22}" font-weight="800">${escapeXml(thirdStatValue)}</text>
     </g>
     <g data-movable-id="backAllergies"${getServerFieldTransform(template, 'backAllergies')}>
       <rect x="42" y="202" width="452" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#FECACA" stroke-width="1.6" />
@@ -963,18 +1154,18 @@ async function buildServerCardBackSvg(
     <g data-movable-id="backConditions"${getServerFieldTransform(template, 'backConditions')}>
       <rect x="510" y="202" width="459" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />
       <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16" font-weight="800">${escapeXml(ct.backConditionsTitle)}</text>
-      <text x="534" y="274" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="19.5" font-weight="700">${escapeXml(String(patient.conditions || 'No chronic conditions').slice(0, 38))}</text>
+      <text x="534" y="274" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="19.5" font-weight="700">${escapeXml(backConditionsMain)}</text>
       <text x="534" y="330" fill="#1E293B" font-family="DM Sans, Arial, sans-serif" font-size="17" font-weight="700">${escapeXml(`${ct.backMedsPrefix} ${String(patient.medications || 'None listed').slice(0, 34)}`)}</text>
     </g>
     <g data-movable-id="backEmergencyBar"${getServerFieldTransform(template, 'backEmergencyBar')}>
       <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#srvSigBackBar)" />
       <text x="68" y="391" fill="#56DFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15.5" font-weight="800">${escapeXml(ct.backEmergencyTitle)}</text>
-      <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="22" font-weight="800">${contact ? escapeXml(`${contact.name}${contact.relation?.trim() && contact.relation.trim() !== 'Emergency Contact' ? ` (${contact.relation.trim()})` : ''} — ${contact.phone}`) : 'Not specified'}</text>
+      <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="22" font-weight="800">${escapeXml(backEmergencyDisplay)}</text>
     </g>
     <g data-movable-id="backClinical"${getServerFieldTransform(template, 'backClinical')}>
       ${customBackUrl ? `<rect x="42" y="454" width="927" height="96" rx="14" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" />` : ''}
       <text x="48" y="476" fill="#2826A2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15.5" font-weight="800">${escapeXml(ct.backClinicalTitle)}</text>
-      <text x="48" y="508" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="19.5" font-weight="700">${escapeXml([patient.doctorName, patient.doctorPhone, patient.hospitalName, patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : ''].filter(Boolean).join(' · ').slice(0, 78) || 'Tap NFC or scan QR for live clinical & hospital details')}</text>
+      <text x="48" y="508" fill="#0F172A" font-family="DM Sans, Arial, sans-serif" font-size="19.5" font-weight="700">${escapeXml(backClinicalText)}</text>
     </g>
     ${footer?.footerVisible !== false && lo.showFooterBar ? `
     <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
@@ -1660,6 +1851,26 @@ async function startServer() {
     }
   });
 
+  async function fetchFirebaseStorageBuffer(downloadUrl?: string): Promise<Buffer | null> {
+    const clean = String(downloadUrl || '').trim();
+    if (
+      !clean ||
+      (!clean.startsWith('https://firebasestorage.googleapis.com/') &&
+        !clean.startsWith('https://storage.googleapis.com/'))
+    ) {
+      return null;
+    }
+    try {
+      const resp = await fetch(clean);
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > MAX_VAULT_FILE_BYTES) return null;
+      return Buffer.from(arr);
+    } catch {
+      return null;
+    }
+  }
+
   app.post('/api/vault/sign-read', requireAuth, async (req: AuthedRequest, res) => {
     try {
       pruneVaultReadTokens();
@@ -1702,7 +1913,9 @@ async function startServer() {
         const diskPath = safeVaultResolve(patient.ownerId, patientId, fileId);
         let hydratedBuffer: Buffer | undefined;
         if (!fs.existsSync(diskPath)) {
-          const restored = await hydrateVaultFileFromFirestore(fileId, diskPath, caller.idToken);
+          const restored =
+            (await hydrateVaultFileFromFirestore(fileId, diskPath, caller.idToken)) ||
+            (await fetchFirebaseStorageBuffer(docMeta.downloadUrl));
           if (!restored) {
             res.status(404).json({
               error: 'Document file is unavailable. Please re-upload this document to save a permanent copy.',
@@ -1748,7 +1961,9 @@ async function startServer() {
       const diskPath = safeVaultResolve(fileDoc.ownerId, fileDoc.patientId, fileId);
       let hydratedBuffer: Buffer | undefined;
       if (!fs.existsSync(diskPath)) {
-        const restored = await hydrateVaultFileFromFirestore(fileId, diskPath, caller.idToken);
+        const restored =
+          (await hydrateVaultFileFromFirestore(fileId, diskPath, caller.idToken)) ||
+          (await fetchFirebaseStorageBuffer(fileDoc.downloadUrl));
         if (!restored) {
           res.status(404).json({
             error: 'Document file is unavailable. Please re-upload this document to save a permanent copy.',
@@ -1795,7 +2010,11 @@ async function startServer() {
     const safeName = meta.fileName.replace(/["\r\n]/g, '_');
     res.setHeader('Content-Type', meta.mimeType);
     res.setHeader('Content-Disposition', `${meta.disposition}; filename="${safeName}"`);
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Robots-Tag', 'noindex, noarchive');
     if (meta.buffer) {
       res.send(meta.buffer);
     } else {
@@ -1952,33 +2171,157 @@ async function startServer() {
     }
   });
 
+  async function resolveAuthoritativeProductForOrder(params: {
+    caller: VerifiedCaller;
+    productId: string;
+    patientId: string;
+  }) {
+    const cleanProductId = String(params.productId || '').trim();
+    const cleanPatientId = String(params.patientId || '').trim();
+    if (!cleanProductId || !/^[a-zA-Z0-9_\-]{1,64}$/.test(cleanProductId)) {
+      throw new Error('400:Valid productId is required for server-side price validation');
+    }
+    if (!cleanPatientId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(cleanPatientId)) {
+      throw new Error('400:Valid patientId is required for payment order validation');
+    }
+
+    const [product, patient] = await Promise.all([
+      firestoreGetDoc(`products/${cleanProductId}`, params.caller.idToken).catch(() => null),
+      firestoreGetDoc(`patients/${cleanPatientId}`, params.caller.idToken).catch(() => null),
+    ]);
+
+    if (!patient) {
+      throw new Error('404:Selected patient profile was not found');
+    }
+    const canPayForPatient =
+      patient.ownerId === params.caller.uid ||
+      params.caller.role === 'super_admin' ||
+      params.caller.permissions.paymentManagement === true;
+    if (!canPayForPatient) {
+      throw new Error('403:Forbidden: You are not authorized to initiate payment for this profile');
+    }
+
+    if (!product) {
+      throw new Error('404:Selected product was not found');
+    }
+    if (product.active === false || product.legacyOnly === true || product.cardType === 'find_owner_tag') {
+      throw new Error('400:Selected product is disabled or unavailable for new purchases');
+    }
+
+    const patientCategory = String(patient.profileCategory || 'adult');
+    if (
+      Array.isArray(product.compatibleProfileCategories) &&
+      product.compatibleProfileCategories.length > 0 &&
+      !product.compatibleProfileCategories.includes('all') &&
+      !product.compatibleProfileCategories.includes(patientCategory)
+    ) {
+      throw new Error(
+        `400:Product "${product.name}" is not compatible with ${patientCategory} profiles`
+      );
+    }
+
+    const authoritativeAmount = Number(product.price);
+    if (!Number.isFinite(authoritativeAmount) || authoritativeAmount <= 0 || authoritativeAmount > 1000000) {
+      throw new Error('400:Selected product must have a positive payable price for online gateway checkout');
+    }
+
+    return {
+      product,
+      patient,
+      patientCategory,
+      amount: Number(authoritativeAmount.toFixed(2)),
+      currency: String(product.currency || 'INR').toUpperCase().slice(0, 5),
+    };
+  }
+
+  async function recordServerVerifiedOrderGatewayProof(params: {
+    caller: VerifiedCaller;
+    firestoreOrderId?: string;
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+  }): Promise<void> {
+    const cleanOrderId = String(params.firestoreOrderId || '').trim();
+    if (!cleanOrderId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(cleanOrderId)) return;
+    const existing = await firestoreGetDoc(`orders/${cleanOrderId}`, params.caller.idToken).catch(() => null);
+    if (!existing) return;
+    const canModify =
+      existing.userId === params.caller.uid ||
+      params.caller.role === 'super_admin' ||
+      params.caller.permissions.paymentManagement === true;
+    if (!canModify) return;
+    if (existing.status !== 'pending' && existing.status !== 'payment_failed') return;
+
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents:commit`;
+    await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.caller.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: `projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents/orders/${cleanOrderId}`,
+              fields: {
+                ...encodeFirestoreValue({
+                  ...existing,
+                  status: 'pending',
+                  fulfillmentStage: 'pending_approval',
+                  transactionRef: params.gatewayPaymentId.slice(0, 120),
+                  gatewayOrderId: params.gatewayOrderId.slice(0, 120),
+                  gatewayPaymentId: params.gatewayPaymentId.slice(0, 120),
+                  gatewayVerified: true,
+                }).mapValue.fields,
+              },
+            },
+            updateTransforms: [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          },
+        ],
+      }),
+    }).catch(() => null);
+  }
+
   app.post('/api/payments/razorpay/create-order', requireAuth, async (req: AuthedRequest, res) => {
     try {
-      const { amount, currency, receipt, notes, fallbackKeyId } = req.body as {
-        amount?: number;
-        currency?: string;
+      const caller = req.caller!;
+      const { productId, patientId, receipt, notes, fallbackKeyId } = req.body as {
+        productId?: string;
+        patientId?: string;
         receipt?: string;
         notes?: Record<string, string>;
         fallbackKeyId?: string;
       };
-      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-        res.status(400).json({ error: 'Valid positive payment amount is required' });
-        return;
-      }
+
+      const resolved = await resolveAuthoritativeProductForOrder({
+        caller,
+        productId: String(productId || ''),
+        patientId: String(patientId || ''),
+      });
+
       const creds = readServerRazorpayCreds();
       const activeKeyId = creds.keyId || String(fallbackKeyId || '').trim();
       if (!activeKeyId) {
         res.status(400).json({ error: 'Razorpay Key ID is not configured by the administrator.' });
         return;
       }
+
+      const amountPaise = Math.round(resolved.amount * 100);
       if (!creds.keySecret) {
-        // Key ID configured without server Key Secret -> allow client-only Razorpay Checkout mode
         res.json({
           mode: 'client_only',
           keyId: activeKeyId,
           orderId: null,
-          amountPaise: Math.round(amount * 100),
-          currency: (currency || 'INR').toUpperCase(),
+          amountPaise,
+          amount: resolved.amount,
+          currency: resolved.currency,
+          productId: resolved.product.id,
+          productName: resolved.product.name,
+          productType: resolved.product.cardType,
+          profileCategory: resolved.patientCategory,
+          productPrice: resolved.amount,
         });
         return;
       }
@@ -1991,10 +2334,15 @@ async function startServer() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          amount: Math.round(amount * 100),
-          currency: (currency || 'INR').toUpperCase(),
+          amount: amountPaise,
+          currency: resolved.currency,
           receipt: (receipt || `lifora_${Date.now()}`).slice(0, 40),
-          notes: notes || {},
+          notes: {
+            ...(notes || {}),
+            productId: String(resolved.product.id),
+            patientId: String(resolved.patient.id),
+            profileCategory: resolved.patientCategory,
+          },
         }),
       });
       const rzpBody = (await rzpResp.json().catch(() => ({}))) as {
@@ -2013,20 +2361,34 @@ async function startServer() {
         mode: 'server_order',
         keyId: activeKeyId,
         orderId: rzpBody.id,
-        amountPaise: rzpBody.amount || Math.round(amount * 100),
-        currency: rzpBody.currency || (currency || 'INR').toUpperCase(),
+        amountPaise: rzpBody.amount || amountPaise,
+        amount: resolved.amount,
+        currency: rzpBody.currency || resolved.currency,
+        productId: resolved.product.id,
+        productName: resolved.product.name,
+        productType: resolved.product.cardType,
+        profileCategory: resolved.patientCategory,
+        productPrice: resolved.amount,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Razorpay order error' });
+      const msg = err instanceof Error ? err.message : 'Razorpay order error';
+      const match = msg.match(/^(\d{3}):(.*)$/);
+      if (match) {
+        res.status(Number(match[1])).json({ error: match[2] });
+        return;
+      }
+      res.status(500).json({ error: msg });
     }
   });
 
   app.post('/api/payments/razorpay/verify', requireAuth, async (req: AuthedRequest, res) => {
     try {
-      const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body as {
+      const caller = req.caller!;
+      const { razorpay_order_id, razorpay_payment_id, razorpay_signature, firestoreOrderId } = req.body as {
         razorpay_order_id?: string;
         razorpay_payment_id?: string;
         razorpay_signature?: string;
+        firestoreOrderId?: string;
       };
       if (!razorpay_payment_id) {
         res.status(400).json({ error: 'Missing razorpay_payment_id' });
@@ -2048,6 +2410,20 @@ async function startServer() {
         res.status(400).json({ verified: false, error: 'Invalid Razorpay payment signature' });
         return;
       }
+
+      await recordServerVerifiedOrderGatewayProof({
+        caller,
+        firestoreOrderId,
+        gatewayOrderId: razorpay_order_id,
+        gatewayPaymentId: razorpay_payment_id,
+      });
+      await firestoreCreateAuditLog(caller, {
+        action: 'RAZORPAY_PAYMENT_VERIFIED',
+        category: 'paymentManagement',
+        resourceId: firestoreOrderId || razorpay_order_id,
+        updatedValue: `paymentId:${razorpay_payment_id}`,
+      });
+
       res.json({ verified: true, paymentId: razorpay_payment_id, orderId: razorpay_order_id });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Razorpay verification failed' });
@@ -2183,10 +2559,8 @@ async function startServer() {
       const caller = req.caller!;
       const {
         orderId,
-        amount,
-        currency,
+        productId,
         patientId,
-        productName,
         customerName,
         customerEmail,
         customerPhone,
@@ -2194,10 +2568,8 @@ async function startServer() {
         fallbackEnvironment,
       } = req.body as {
         orderId?: string;
-        amount?: number;
-        currency?: string;
+        productId?: string;
         patientId?: string;
-        productName?: string;
         customerName?: string;
         customerEmail?: string;
         customerPhone?: string;
@@ -2205,10 +2577,12 @@ async function startServer() {
         fallbackEnvironment?: string;
       };
 
-      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
-        res.status(400).json({ error: 'Valid positive payment amount is required' });
-        return;
-      }
+      const resolved = await resolveAuthoritativeProductForOrder({
+        caller,
+        productId: String(productId || ''),
+        patientId: String(patientId || ''),
+      });
+
       const rawOrderId = String(orderId || `cf_${Date.now()}`).trim();
       if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
         res.status(400).json({ error: 'Invalid Cashfree order ID format' });
@@ -2248,8 +2622,8 @@ async function startServer() {
         },
         body: JSON.stringify({
           order_id: rawOrderId,
-          order_amount: Number(amount.toFixed(2)),
-          order_currency: String(currency || 'INR').toUpperCase().slice(0, 5),
+          order_amount: resolved.amount,
+          order_currency: resolved.currency,
           customer_details: {
             customer_id: caller.uid.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 50) || 'lifora_user',
             customer_email: String(customerEmail || caller.email || 'patient@lifora-care.in').slice(0, 120),
@@ -2259,7 +2633,7 @@ async function startServer() {
           order_meta: {
             return_url: `${safeReturnOrigin}/dashboard?cashfree_order_id={order_id}`,
           },
-          order_note: `${String(productName || 'LIFORA Health ID').slice(0, 120)} (${String(patientId || '').slice(0, 50)})`,
+          order_note: `${String(resolved.product.name || 'LIFORA Health ID').slice(0, 120)} (${String(resolved.patient.id).slice(0, 50)})`,
         }),
       });
 
@@ -2283,15 +2657,32 @@ async function startServer() {
         cfOrderId: cfBody.cf_order_id ? String(cfBody.cf_order_id) : '',
         paymentSessionId: cfBody.payment_session_id,
         environment: activeEnv,
+        amount: resolved.amount,
+        currency: resolved.currency,
+        productId: resolved.product.id,
+        productName: resolved.product.name,
+        productType: resolved.product.cardType,
+        profileCategory: resolved.patientCategory,
+        productPrice: resolved.amount,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Cashfree order creation error' });
+      const msg = err instanceof Error ? err.message : 'Cashfree order creation error';
+      const match = msg.match(/^(\d{3}):(.*)$/);
+      if (match) {
+        res.status(Number(match[1])).json({ error: match[2] });
+        return;
+      }
+      res.status(500).json({ error: msg });
     }
   });
 
   app.post('/api/payments/cashfree/verify', requireAuth, async (req: AuthedRequest, res) => {
     try {
-      const { orderId } = req.body as { orderId?: string };
+      const caller = req.caller!;
+      const { orderId, firestoreOrderId } = req.body as {
+        orderId?: string;
+        firestoreOrderId?: string;
+      };
       const rawOrderId = String(orderId || '').trim();
       if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
         res.status(400).json({ error: 'Valid Cashfree orderId is required' });
@@ -2353,6 +2744,18 @@ async function startServer() {
             }
           }
         }
+        await recordServerVerifiedOrderGatewayProof({
+          caller,
+          firestoreOrderId,
+          gatewayOrderId: orderData.order_id || rawOrderId,
+          gatewayPaymentId: paymentId || rawOrderId,
+        });
+        await firestoreCreateAuditLog(caller, {
+          action: 'CASHFREE_PAYMENT_VERIFIED',
+          category: 'paymentManagement',
+          resourceId: firestoreOrderId || rawOrderId,
+          updatedValue: `paymentId:${paymentId || rawOrderId}`,
+        });
       }
 
       res.json({
@@ -2376,6 +2779,22 @@ async function startServer() {
     return !Number.isNaN(ms) && Date.now() >= ms;
   };
 
+  function sanitizePublicProfileForVisitor(profile: Record<string, any>): Record<string, any> {
+    const stripDocUrl = (docObj: any) => {
+      if (!docObj || typeof docObj !== 'object') return docObj;
+      const { downloadUrl: _d, storagePath: _s, ...rest } = docObj;
+      return rest;
+    };
+    return {
+      ...profile,
+      publicAadhaarDoc: stripDocUrl(profile.publicAadhaarDoc),
+      publicPanDoc: stripDocUrl(profile.publicPanDoc),
+      publicVaultFiles: Array.isArray(profile.publicVaultFiles)
+        ? profile.publicVaultFiles.map(stripDocUrl)
+        : [],
+    };
+  }
+
   // Public Emergency Profile REST Lookup (for /p/:slug without auth)
   app.get('/api/public/patient/:slug', async (req, res) => {
     try {
@@ -2398,21 +2817,20 @@ async function startServer() {
         });
         return;
       }
-      res.json(profile);
+      res.json(sanitizePublicProfileForVisitor(profile));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Lookup error' });
     }
   });
 
-  // Public Emergency Profile Shared Medical Vault & Identity Doc Read Signer
+  // Public Emergency Profile Shared Medical Vault & Identity Doc Read Signer (strict inline only)
   app.post('/api/public/vault/sign-read', async (req, res) => {
     try {
       pruneVaultReadTokens();
-      const { slug, fileId, docType, disposition } = req.body as {
+      const { slug, fileId, docType } = req.body as {
         slug?: string;
         fileId?: string;
         docType?: 'aadhaar' | 'pan';
-        disposition?: 'inline' | 'attachment';
       };
       if (!slug || !/^[a-zA-Z0-9_\-]+$/.test(slug) || !fileId || !/^[a-zA-Z0-9_\-]+$/.test(fileId)) {
         res.status(400).json({ error: 'Invalid slug or fileId' });
@@ -2426,6 +2844,7 @@ async function startServer() {
 
       let resolvedName = 'medical-record';
       let resolvedMime = 'application/octet-stream';
+      let resolvedDownloadUrl = '';
 
       if (docType === 'aadhaar' || docType === 'pan') {
         const docMeta = docType === 'aadhaar' ? profile.publicAadhaarDoc : profile.publicPanDoc;
@@ -2435,6 +2854,7 @@ async function startServer() {
         }
         resolvedName = String(docMeta.fileName || `${docType}-card`);
         resolvedMime = String(docMeta.mimeType || 'application/octet-stream');
+        resolvedDownloadUrl = String(docMeta.downloadUrl || '');
       } else {
         if (profile.publicVaultEnabled !== true || !Array.isArray(profile.publicVaultFiles)) {
           res.status(403).json({ error: 'Shared Medical Vault is not enabled on this public profile' });
@@ -2447,12 +2867,15 @@ async function startServer() {
         }
         resolvedName = String(sharedFile.fileName || 'medical-record');
         resolvedMime = String(sharedFile.mimeType || 'application/octet-stream');
+        resolvedDownloadUrl = String(sharedFile.downloadUrl || '');
       }
 
       const diskPath = safeVaultResolve(profile.ownerId, profile.patientId, fileId);
       let hydratedBuffer: Buffer | undefined;
       if (!fs.existsSync(diskPath)) {
-        const restored = await hydrateVaultFileFromFirestore(fileId, diskPath);
+        const restored =
+          (await hydrateVaultFileFromFirestore(fileId, diskPath)) ||
+          (await fetchFirebaseStorageBuffer(resolvedDownloadUrl));
         if (!restored) {
           res.status(404).json({
             error:
@@ -2463,19 +2886,20 @@ async function startServer() {
         hydratedBuffer = restored;
       }
       const nonce = crypto.randomBytes(16).toString('hex');
-      const expiresAt = Date.now() + 120_000;
+      const expiresAt = Date.now() + 90_000;
       vaultReadTokens.set(nonce, {
         filePath: diskPath,
         buffer: hydratedBuffer,
         fileName: resolvedName,
         mimeType: resolvedMime,
-        disposition: disposition === 'attachment' ? 'attachment' : 'inline',
+        disposition: 'inline',
         expiresAt,
       });
       const token = signTokenPayload(nonce, expiresAt);
       res.json({
         url: `/api/vault/file?token=${encodeURIComponent(token)}`,
         expiresAt: new Date(expiresAt).toISOString(),
+        watermarked: true,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to sign public vault read' });
@@ -2495,7 +2919,7 @@ async function startServer() {
         res.status(404).json({ error: 'Active public medical profile not found or trial expired for this card serial' });
         return;
       }
-      res.json(profile);
+      res.json(sanitizePublicProfileForVisitor(profile));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Serial lookup error' });
     }

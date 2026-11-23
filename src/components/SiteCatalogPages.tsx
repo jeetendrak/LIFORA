@@ -71,7 +71,6 @@ type ShopCategoryTab =
   | 'pet_tag'
   | 'patient_tag'
   | 'kids_tag'
-  | 'find_owner_tag'
   | 'cards'
   | 'self_print';
 
@@ -109,10 +108,13 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
     }
   };
 
-  // For /shop, enforce BOTH active !== false AND showOnShop !== false.
-  // For /products, show active !== false products.
+  // For /shop, enforce active !== false, !legacyOnly, !find_owner_tag AND showOnShop !== false.
+  // For /products, show active !== false && !legacyOnly && cardType !== 'find_owner_tag'.
   const activeProducts = useMemo(
-    () => products.filter((p) => p.active !== false),
+    () =>
+      products.filter(
+        (p) => p.active !== false && !p.legacyOnly && p.cardType !== 'find_owner_tag'
+      ),
     [products]
   );
 
@@ -135,8 +137,7 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
           shopFilter === 'helmet_tag' ||
           shopFilter === 'pet_tag' ||
           shopFilter === 'patient_tag' ||
-          shopFilter === 'kids_tag' ||
-          shopFilter === 'find_owner_tag'
+          shopFilter === 'kids_tag'
         ) {
           if (p.cardType !== shopFilter) return false;
         }
@@ -171,7 +172,6 @@ export function SiteCatalogPage({ page, onNavigate }: SiteCatalogPageProps) {
       { id: 'pet_tag' as const, label: 'Pet Tag', present: counts.has('pet_tag') },
       { id: 'patient_tag' as const, label: 'Patient Tag', present: counts.has('patient_tag') },
       { id: 'kids_tag' as const, label: 'Kids Tag', present: counts.has('kids_tag') },
-      { id: 'find_owner_tag' as const, label: 'Find My Owner Tag', present: counts.has('find_owner_tag') },
     ].filter((item) => item.present);
   }, [currentBaseProducts]);
 

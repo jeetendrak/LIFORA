@@ -24,6 +24,7 @@ import {
   DEFAULT_FORM_POLICIES,
   DEFAULT_VISIBILITY_SETTINGS,
   TRIAL_DURATION_DAYS,
+  getDefaultTemplateIdForCategory,
   isBootstrapSuperAdminEmail,
   isPaidOrderStatus,
   isPatientTrialExpired,
@@ -34,6 +35,7 @@ import {
   type CardRecord,
   type CardTemplate,
   type FormPoliciesConfig,
+  type FulfillmentStage,
   type HealthInsurancePolicy,
   type MedicalFile,
   type MedicalFileCategory,
@@ -45,6 +47,7 @@ import {
   type PatientVisibilitySettings,
   type PlanActivationNotification,
   type ProductItem,
+  type ProfileCategory,
   type PublicProfileDoc,
   type PublicVaultFileSummary,
   type PublicVaultFolderSummary,
@@ -325,6 +328,9 @@ export async function syncPublicProfileProjection(
     ? await loadPublicVaultProjection(patient)
     : { publicVaultFolders: [], publicVaultFiles: [], publicVaultFileIds: [] };
 
+  const category: ProfileCategory = patient.profileCategory || 'adult';
+  const isHumanMedicalCategory = category === 'adult' || category === 'kid';
+
   const projection: PublicProfileDoc = isActive
     ? {
         slug: patient.publicSlug,
@@ -332,6 +338,7 @@ export async function syncPublicProfileProjection(
         ownerId: patient.ownerId,
         isActive: true,
         revokedReason: '',
+        profileCategory: category,
         fullName: patient.fullName,
         dateOfBirth: resolveFieldVisible('showDateOfBirth', vis, forced, publicMandatoryFields)
           ? patient.dateOfBirth || ''
@@ -345,6 +352,14 @@ export async function syncPublicProfileProjection(
           ? patient.bloodGroup || ''
           : '',
         cardSerial: patient.cardSerial,
+        mobileNumber:
+          category === 'pet' || category === 'helmet'
+            ? patient.mobileNumber || ''
+            : '',
+        emailAddress:
+          (category === 'pet' || category === 'helmet') && patient.emailAddress
+            ? patient.emailAddress
+            : '',
         photoUrl: resolveFieldVisible('showPhoto', vis, forced, publicMandatoryFields)
           ? patient.photoUrl || ''
           : '',
@@ -360,37 +375,63 @@ export async function syncPublicProfileProjection(
         medicalNotes: resolveFieldVisible('showMedicalNotes', vis, forced, publicMandatoryFields)
           ? patient.medicalNotes || ''
           : '',
-        organDonor: resolveFieldVisible('showOrganDonor', vis, forced, publicMandatoryFields)
-          ? Boolean(patient.organDonor)
-          : false,
+        organDonor:
+          isHumanMedicalCategory && resolveFieldVisible('showOrganDonor', vis, forced, publicMandatoryFields)
+            ? Boolean(patient.organDonor)
+            : false,
         emergencyContacts: resolveFieldVisible('showEmergencyContacts', vis, forced, publicMandatoryFields)
           ? patient.emergencyContacts || []
           : [],
-        doctorName: resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
+        doctorName: isHumanMedicalCategory && resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
           ? patient.doctorName || ''
           : '',
-        doctorPhone: resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
+        doctorPhone: isHumanMedicalCategory && resolveFieldVisible('showDoctor', vis, forced, publicMandatoryFields)
           ? patient.doctorPhone || ''
           : '',
-        hospitalName: resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
+        hospitalName: isHumanMedicalCategory && resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
           ? patient.hospitalName || ''
           : '',
-        hospitalPhone: resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
+        hospitalPhone: isHumanMedicalCategory && resolveFieldVisible('showHospital', vis, forced, publicMandatoryFields)
           ? patient.hospitalPhone || ''
           : '',
-        ambulanceNumber: resolveFieldVisible('showAmbulance', vis, forced, publicMandatoryFields)
+        ambulanceNumber: isHumanMedicalCategory && resolveFieldVisible('showAmbulance', vis, forced, publicMandatoryFields)
           ? patient.ambulanceNumber || ''
           : '',
         address: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields)
           ? patient.address || ''
           : '',
-        maskedAadhaar: resolveFieldVisible('showAadhaar', vis, forced, publicMandatoryFields)
-          ? maskAadhaarNumber(patient.aadhaarNumber)
-          : '',
-        maskedPan: resolveFieldVisible('showPan', vis, forced, publicMandatoryFields)
-          ? maskPanNumber(patient.panNumber)
-          : '',
+        city: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.city || '' : '',
+        state: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.state || '' : '',
+        pinCode: resolveFieldVisible('showAddress', vis, forced, publicMandatoryFields) ? patient.pinCode || '' : '',
+        guardianName: category === 'kid' ? patient.guardianName || '' : '',
+        guardianRelation: category === 'kid' ? patient.guardianRelation || '' : '',
+        guardianPhone: category === 'kid' ? patient.guardianPhone || '' : '',
+        guardianAltPhone: patient.guardianAltPhone || '',
+        schoolName: category === 'kid' ? patient.schoolName || '' : '',
+        petType: category === 'pet' ? patient.petType || '' : '',
+        petBreed: category === 'pet' ? patient.petBreed || '' : '',
+        petColor: category === 'pet' ? patient.petColor || '' : '',
+        petMicrochipOrId: category === 'pet' ? patient.petMicrochipOrId || '' : '',
+        vaccinationDetails: category === 'pet' ? patient.vaccinationDetails || '' : '',
+        vetName: category === 'pet' ? patient.vetName || '' : '',
+        vetPhone: category === 'pet' ? patient.vetPhone || '' : '',
+        ownerName: category === 'pet' ? patient.ownerName || '' : '',
+        helmetType: category === 'helmet' ? patient.helmetType || '' : '',
+        helmetBrand: category === 'helmet' ? patient.helmetBrand || '' : '',
+        helmetColor: category === 'helmet' ? patient.helmetColor || '' : '',
+        helmetSerialNumber: category === 'helmet' ? patient.helmetSerialNumber || '' : '',
+        emergencyInstructions: category === 'helmet' ? patient.emergencyInstructions || '' : '',
+        ...(patient.customCategoryFields ? { customCategoryFields: patient.customCategoryFields } : {}),
+        maskedAadhaar:
+          isHumanMedicalCategory && resolveFieldVisible('showAadhaar', vis, forced, publicMandatoryFields)
+            ? maskAadhaarNumber(patient.aadhaarNumber)
+            : '',
+        maskedPan:
+          isHumanMedicalCategory && resolveFieldVisible('showPan', vis, forced, publicMandatoryFields)
+            ? maskPanNumber(patient.panNumber)
+            : '',
         publicAadhaarDoc:
+          isHumanMedicalCategory &&
           resolveFieldVisible('showAadhaarDoc', vis, forced, publicMandatoryFields) &&
           patient.aadhaarDoc?.fileId
             ? {
@@ -402,6 +443,7 @@ export async function syncPublicProfileProjection(
               }
             : null,
         publicPanDoc:
+          isHumanMedicalCategory &&
           resolveFieldVisible('showPanDoc', vis, forced, publicMandatoryFields) &&
           patient.panDoc?.fileId
             ? {
@@ -412,11 +454,13 @@ export async function syncPublicProfileProjection(
                 storageBackend: patient.panDoc.storageBackend,
               }
             : null,
-        healthInsurances: publicInsurances,
-        publicVaultEnabled: Boolean(patient.publicVaultEnabled && vaultProjection.publicVaultFolders.length > 0),
-        publicVaultFolders: vaultProjection.publicVaultFolders,
-        publicVaultFiles: vaultProjection.publicVaultFiles,
-        publicVaultFileIds: vaultProjection.publicVaultFileIds,
+        healthInsurances: isHumanMedicalCategory ? publicInsurances : [],
+        publicVaultEnabled:
+          isHumanMedicalCategory &&
+          Boolean(patient.publicVaultEnabled && vaultProjection.publicVaultFolders.length > 0),
+        publicVaultFolders: isHumanMedicalCategory ? vaultProjection.publicVaultFolders : [],
+        publicVaultFiles: isHumanMedicalCategory ? vaultProjection.publicVaultFiles : [],
+        publicVaultFileIds: isHumanMedicalCategory ? vaultProjection.publicVaultFileIds : [],
         expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
         updatedAt: serverTimestamp(),
       }
@@ -426,11 +470,14 @@ export async function syncPublicProfileProjection(
         ownerId: patient.ownerId,
         isActive: false,
         revokedReason,
+        profileCategory: category,
         fullName: '',
         dateOfBirth: '',
         gender: '',
         bloodGroup: '',
         cardSerial: patient.cardSerial,
+        mobileNumber: '',
+        emailAddress: '',
         photoUrl: '',
         allergies: '',
         conditions: '',
@@ -444,6 +491,27 @@ export async function syncPublicProfileProjection(
         hospitalPhone: '',
         ambulanceNumber: '',
         address: '',
+        city: '',
+        state: '',
+        pinCode: '',
+        guardianName: '',
+        guardianRelation: '',
+        guardianPhone: '',
+        guardianAltPhone: '',
+        schoolName: '',
+        petType: '',
+        petBreed: '',
+        petColor: '',
+        petMicrochipOrId: '',
+        vaccinationDetails: '',
+        vetName: '',
+        vetPhone: '',
+        ownerName: '',
+        helmetType: '',
+        helmetBrand: '',
+        helmetColor: '',
+        helmetSerialNumber: '',
+        emergencyInstructions: '',
         maskedAadhaar: '',
         maskedPan: '',
         publicAadhaarDoc: null,
@@ -516,11 +584,15 @@ export async function updateCustomerPatientFields(
   publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields']
 ): Promise<void> {
   const path = `patients/${patient.id}`;
+  const category = updates.profileCategory ?? patient.profileCategory ?? 'adult';
   const allowedUpdates = {
+    profileCategory: category,
     fullName: updates.fullName ?? patient.fullName,
     dateOfBirth: updates.dateOfBirth ?? patient.dateOfBirth ?? '',
     gender: updates.gender ?? patient.gender ?? '',
-    bloodGroup: updates.bloodGroup ?? patient.bloodGroup,
+    bloodGroup: (updates.bloodGroup ?? patient.bloodGroup ?? '').slice(0, 16),
+    mobileNumber: (updates.mobileNumber ?? patient.mobileNumber ?? '').slice(0, 30),
+    emailAddress: (updates.emailAddress ?? patient.emailAddress ?? '').slice(0, 254),
     photoUrl: updates.photoUrl ?? patient.photoUrl ?? '',
     allergies: updates.allergies ?? patient.allergies ?? '',
     conditions: updates.conditions ?? patient.conditions ?? '',
@@ -534,6 +606,30 @@ export async function updateCustomerPatientFields(
     hospitalPhone: updates.hospitalPhone ?? patient.hospitalPhone ?? '',
     ambulanceNumber: updates.ambulanceNumber ?? patient.ambulanceNumber ?? '',
     address: updates.address ?? patient.address ?? '',
+    city: (updates.city ?? patient.city ?? '').slice(0, 100),
+    state: (updates.state ?? patient.state ?? '').slice(0, 100),
+    pinCode: (updates.pinCode ?? patient.pinCode ?? '').slice(0, 20),
+    guardianName: (updates.guardianName ?? patient.guardianName ?? '').slice(0, 120),
+    guardianRelation: (updates.guardianRelation ?? patient.guardianRelation ?? '').slice(0, 60),
+    guardianPhone: (updates.guardianPhone ?? patient.guardianPhone ?? '').slice(0, 30),
+    guardianAltPhone: (updates.guardianAltPhone ?? patient.guardianAltPhone ?? '').slice(0, 30),
+    schoolName: (updates.schoolName ?? patient.schoolName ?? '').slice(0, 160),
+    petType: (updates.petType ?? patient.petType ?? '').slice(0, 40),
+    petBreed: (updates.petBreed ?? patient.petBreed ?? '').slice(0, 80),
+    petColor: (updates.petColor ?? patient.petColor ?? '').slice(0, 60),
+    petMicrochipOrId: (updates.petMicrochipOrId ?? patient.petMicrochipOrId ?? '').slice(0, 120),
+    vaccinationDetails: (updates.vaccinationDetails ?? patient.vaccinationDetails ?? '').slice(0, 500),
+    vetName: (updates.vetName ?? patient.vetName ?? '').slice(0, 120),
+    vetPhone: (updates.vetPhone ?? patient.vetPhone ?? '').slice(0, 30),
+    ownerName: (updates.ownerName ?? patient.ownerName ?? '').slice(0, 120),
+    helmetType: (updates.helmetType ?? patient.helmetType ?? '').slice(0, 80),
+    helmetBrand: (updates.helmetBrand ?? patient.helmetBrand ?? '').slice(0, 80),
+    helmetColor: (updates.helmetColor ?? patient.helmetColor ?? '').slice(0, 60),
+    helmetSerialNumber: (updates.helmetSerialNumber ?? patient.helmetSerialNumber ?? '').slice(0, 100),
+    emergencyInstructions: (updates.emergencyInstructions ?? patient.emergencyInstructions ?? '').slice(0, 1000),
+    ...(updates.customCategoryFields !== undefined || patient.customCategoryFields !== undefined
+      ? { customCategoryFields: updates.customCategoryFields ?? patient.customCategoryFields ?? {} }
+      : {}),
     aadhaarNumber: (updates.aadhaarNumber ?? patient.aadhaarNumber ?? '').trim().slice(0, 20),
     panNumber: (updates.panNumber ?? patient.panNumber ?? '').trim().toUpperCase().slice(0, 20),
     aadhaarDoc: updates.aadhaarDoc !== undefined ? updates.aadhaarDoc : (patient.aadhaarDoc ?? null),
@@ -553,7 +649,7 @@ export async function updateCustomerPatientFields(
     ...(updates.cardCustomData !== undefined || patient.cardCustomData !== undefined
       ? { cardCustomData: updates.cardCustomData ?? patient.cardCustomData ?? {} }
       : {}),
-    templateId: updates.templateId ?? patient.templateId ?? 'tpl_lifora_signature',
+    templateId: updates.templateId ?? patient.templateId ?? getDefaultTemplateIdForCategory(category),
     approvalRequested: updates.approvalRequested ?? Boolean(patient.approvalRequested),
     approvalRequestedAt: updates.approvalRequestedAt ?? patient.approvalRequestedAt ?? '',
     userCardApproved: updates.userCardApproved ?? Boolean(patient.userCardApproved),
@@ -578,15 +674,55 @@ export async function updateCustomerPatientFields(
   }
 }
 
-export async function createOrderAndCard(params: {
+export async function upsertOrderForPatientCheckout(params: {
   order: Omit<OrderRecord, 'createdAt' | 'updatedAt'>;
   patient: PatientProfile;
   origin: string;
-}): Promise<void> {
+}): Promise<{ orderId: string; reused: boolean }> {
   const { order, patient, origin } = params;
   try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'orders'), where('userId', '==', order.userId))
+    );
+    const openOrderDoc = existingSnap.docs.find((d) => {
+      const data = d.data() as OrderRecord;
+      return (
+        data.patientId === patient.id &&
+        (data.status === 'pending' || data.status === 'payment_failed')
+      );
+    });
+
+    if (openOrderDoc) {
+      await updateDoc(doc(db, 'orders', openOrderDoc.id), {
+        profileCategory: order.profileCategory ?? patient.profileCategory ?? 'adult',
+        productId: order.productId,
+        productName: order.productName,
+        productType: order.productType || '',
+        productPrice: Number(order.productPrice ?? order.amount) || 0,
+        taxAmount: Number(order.taxAmount ?? 0) || 0,
+        amount: Number(order.amount) || 0,
+        currency: order.currency || 'INR',
+        paymentMethod: order.paymentMethod,
+        upiId: order.upiId || '',
+        ...(order.upiRequestStatus ? { upiRequestStatus: order.upiRequestStatus } : {}),
+        transactionRef: order.transactionRef || '',
+        status: 'pending',
+        fulfillmentStage: order.fulfillmentStage || 'pending_payment',
+        gatewayOrderId: order.gatewayOrderId || '',
+        gatewayPaymentId: order.gatewayPaymentId || '',
+        gatewayVerified: Boolean(order.gatewayVerified),
+        updatedAt: serverTimestamp(),
+      });
+      return { orderId: openOrderDoc.id, reused: true };
+    }
+
     await setDoc(doc(db, 'orders', order.id), {
       ...order,
+      profileCategory: order.profileCategory ?? patient.profileCategory ?? 'adult',
+      productPrice: Number(order.productPrice ?? order.amount) || 0,
+      taxAmount: Number(order.taxAmount ?? 0) || 0,
+      fulfillmentStage: order.fulfillmentStage || 'pending_payment',
+      gatewayVerified: Boolean(order.gatewayVerified),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -602,7 +738,8 @@ export async function createOrderAndCard(params: {
       publicSlug: patient.publicSlug,
       publicUrl: `${origin}/p/${patient.publicSlug}`,
       nfcUrl: `${origin}/nfc/${patient.cardSerial}`,
-      templateId: patient.templateId || 'tpl_lifora_signature',
+      templateId:
+        patient.templateId || getDefaultTemplateIdForCategory(patient.profileCategory),
       productionStatus: 'pending',
       trackingNumber: '',
       replacementReason: '',
@@ -610,9 +747,52 @@ export async function createOrderAndCard(params: {
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, 'cards', cardId), cardRecord);
+    return { orderId: order.id, reused: false };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `orders/${order.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
   }
+}
+
+export async function updateCustomerOrderPaymentResult(params: {
+  orderId: string;
+  status: 'pending' | 'payment_failed' | 'cancelled';
+  fulfillmentStage: FulfillmentStage;
+  paymentMethod?: OrderRecord['paymentMethod'];
+  transactionRef?: string;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  gatewayVerified?: boolean;
+}): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'orders', params.orderId), {
+      status: params.status,
+      fulfillmentStage: params.fulfillmentStage,
+      ...(params.paymentMethod ? { paymentMethod: params.paymentMethod } : {}),
+      ...(params.transactionRef !== undefined
+        ? { transactionRef: params.transactionRef.slice(0, 120) }
+        : {}),
+      ...(params.gatewayOrderId !== undefined
+        ? { gatewayOrderId: params.gatewayOrderId.slice(0, 120) }
+        : {}),
+      ...(params.gatewayPaymentId !== undefined
+        ? { gatewayPaymentId: params.gatewayPaymentId.slice(0, 120) }
+        : {}),
+      ...(params.gatewayVerified !== undefined
+        ? { gatewayVerified: params.gatewayVerified }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${params.orderId}`);
+  }
+}
+
+export async function createOrderAndCard(params: {
+  order: Omit<OrderRecord, 'createdAt' | 'updatedAt'>;
+  patient: PatientProfile;
+  origin: string;
+}): Promise<void> {
+  await upsertOrderForPatientCheckout(params);
 }
 
 export async function deleteCustomerPendingOrder(params: {
@@ -622,8 +802,13 @@ export async function deleteCustomerPendingOrder(params: {
   actorRole: UserRole;
 }): Promise<void> {
   const { order, pendingCardsForPatient, remainingOrdersForPatient, actorRole } = params;
-  if (order.status !== 'pending' && order.status !== 'rejected') {
-    throw new Error('Only pending or rejected orders can be removed.');
+  if (
+    order.status !== 'pending' &&
+    order.status !== 'rejected' &&
+    order.status !== 'payment_failed' &&
+    order.status !== 'cancelled'
+  ) {
+    throw new Error('Only pending, failed, cancelled, or rejected orders can be removed.');
   }
   try {
     await deleteDoc(doc(db, 'orders', order.id));
@@ -660,9 +845,19 @@ export async function adminReviewOrder(params: {
   reason: string;
 }): Promise<void> {
   const { order, newStatus, actorUid, actorRole, reason } = params;
+  const nextFulfillmentStage: FulfillmentStage = isPaidOrderStatus(newStatus)
+    ? 'approved'
+    : newStatus === 'rejected'
+      ? 'rejected'
+      : newStatus === 'cancelled'
+        ? 'cancelled'
+        : newStatus === 'payment_failed'
+          ? 'payment_failed'
+          : order.fulfillmentStage || 'pending_approval';
   try {
     await updateDoc(doc(db, 'orders', order.id), {
       status: newStatus,
+      fulfillmentStage: nextFulfillmentStage,
       reviewedBy: actorUid,
       reviewReason: reason.slice(0, 300),
       updatedAt: serverTimestamp(),
@@ -1000,11 +1195,16 @@ export async function saveProduct(product: ProductItem, actorRole: UserRole): Pr
       cardType: product.cardType,
       active: product.active !== false,
       showOnShop: product.showOnShop !== false,
+      isDefault: Boolean(product.isDefault),
+      legacyOnly: Boolean(product.legacyOnly),
       updatedAt: serverTimestamp(),
     };
     if (product.tagline?.trim()) cleanPayload.tagline = product.tagline.trim();
     if (product.description?.trim()) cleanPayload.description = product.description.trim();
     if (product.category) cleanPayload.category = product.category;
+    if (Array.isArray(product.compatibleProfileCategories) && product.compatibleProfileCategories.length > 0) {
+      cleanPayload.compatibleProfileCategories = product.compatibleProfileCategories.slice(0, 10);
+    }
     if (product.fulfillmentType) cleanPayload.fulfillmentType = product.fulfillmentType;
     if (product.imageUrl?.trim()) cleanPayload.imageUrl = product.imageUrl.trim();
     if (product.backImageUrl?.trim()) cleanPayload.backImageUrl = product.backImageUrl.trim();
@@ -1025,7 +1225,7 @@ export async function saveProduct(product: ProductItem, actorRole: UserRole): Pr
       action: 'PRODUCT_SAVED',
       category: 'productManagement',
       resourceId: product.id,
-      updatedValue: `${product.name} (${product.currency} ${product.price}) · shop=${cleanPayload.showOnShop ? 'shown' : 'hidden'} · active=${cleanPayload.active ? 'enabled' : 'disabled'}`,
+      updatedValue: `${product.name} (${product.currency} ${product.price}) · shop=${cleanPayload.showOnShop ? 'shown' : 'hidden'} · active=${cleanPayload.active ? 'enabled' : 'disabled'} · default=${cleanPayload.isDefault ? 'yes' : 'no'}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `products/${product.id}`);
@@ -1890,11 +2090,14 @@ export async function fetchPatientForAdminPublicView(params: {
     ownerId: patient.ownerId,
     isActive: true,
     revokedReason: publicInactiveReason,
+    profileCategory: patient.profileCategory || 'adult',
     fullName: patient.fullName,
     dateOfBirth: patient.dateOfBirth || '',
     gender: patient.gender && patient.gender !== 'Prefer not to say' ? patient.gender : '',
     bloodGroup: patient.bloodGroup || '',
     cardSerial: patient.cardSerial,
+    mobileNumber: patient.mobileNumber || '',
+    emailAddress: patient.emailAddress || '',
     photoUrl: patient.photoUrl || '',
     allergies: patient.allergies || '',
     conditions: patient.conditions || '',
@@ -1908,6 +2111,28 @@ export async function fetchPatientForAdminPublicView(params: {
     hospitalPhone: patient.hospitalPhone || '',
     ambulanceNumber: patient.ambulanceNumber || '',
     address: patient.address || '',
+    city: patient.city || '',
+    state: patient.state || '',
+    pinCode: patient.pinCode || '',
+    guardianName: patient.guardianName || '',
+    guardianRelation: patient.guardianRelation || '',
+    guardianPhone: patient.guardianPhone || '',
+    guardianAltPhone: patient.guardianAltPhone || '',
+    schoolName: patient.schoolName || '',
+    petType: patient.petType || '',
+    petBreed: patient.petBreed || '',
+    petColor: patient.petColor || '',
+    petMicrochipOrId: patient.petMicrochipOrId || '',
+    vaccinationDetails: patient.vaccinationDetails || '',
+    vetName: patient.vetName || '',
+    vetPhone: patient.vetPhone || '',
+    ownerName: patient.ownerName || '',
+    helmetType: patient.helmetType || '',
+    helmetBrand: patient.helmetBrand || '',
+    helmetColor: patient.helmetColor || '',
+    helmetSerialNumber: patient.helmetSerialNumber || '',
+    emergencyInstructions: patient.emergencyInstructions || '',
+    ...(patient.customCategoryFields ? { customCategoryFields: patient.customCategoryFields } : {}),
     maskedAadhaar: maskAadhaarNumber(patient.aadhaarNumber),
     maskedPan: maskPanNumber(patient.panNumber),
     publicAadhaarDoc: patient.aadhaarDoc?.fileId

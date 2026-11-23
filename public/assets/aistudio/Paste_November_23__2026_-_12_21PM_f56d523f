@@ -1,0 +1,954 @@
+# LIFORA – Complete Application Enhancement & Feature Implementation Requirements
+
+## 1. Project Objective
+
+Enhance the existing LIFORA application by improving its profile management, medical emergency identification products, card customization, payment workflow, document security, and administrative controls.
+
+LIFORA is primarily a **Smart Medical Identification and Emergency Assistance Platform**. Its purpose is to make important medical information and emergency contact details accessible when needed.
+
+The application should support the following four categories:
+
+1. Adult Health ID
+2. Kids Health ID
+3. Pet ID Tag
+4. Helmet Sticker / Tag
+
+Each category must have its own dedicated profile fields, templates, product configuration, and user experience while sharing the common LIFORA infrastructure.
+
+**Important: Do not rebuild the application from scratch.**
+
+Before making any changes, thoroughly inspect the existing application, including:
+
+- Frontend architecture and components.
+- Backend architecture and APIs.
+- Database schema and existing collections/tables.
+- Authentication and authorization.
+- User, Admin, Site Admin, and Super Admin roles.
+- Existing profile creation and management workflows.
+- Card Studio and template management.
+- Payment gateway integration.
+- Purchase and order management.
+- QR code generation and public profile functionality.
+- Existing file/document upload and storage mechanisms.
+
+Reuse existing functionality wherever possible.
+
+Preserve existing working features, UI design, branding, and database records. Implement enhancements within the existing architecture without introducing unnecessary changes.
+
+---
+
+# PART A – PROFILE & PRODUCT ARCHITECTURE
+
+## 2. Category-Based Profile & Product Architecture
+
+Implement a structured category-based architecture rather than treating every card or tag as the same type of profile.
+
+Each category should have:
+
+- A unique profile category.
+- Dedicated profile fields.
+- Category-specific validation.
+- Dedicated card/tag templates.
+- Appropriate front and back designs.
+- Category-specific public profile views.
+- Relevant document upload options.
+- Product and pricing configuration.
+- Unique QR code association.
+
+### Supported Categories
+
+| Category | Profile Type | Product Type |
+|---|---|---|
+| Adult | Adult Profile | LIFORA Smart Health ID |
+| Kid | Child Profile | LIFORA Kids Health ID |
+| Pet | Pet Profile | LIFORA Pet Tag |
+| Helmet | Helmet Profile | LIFORA Helmet Sticker / Tag |
+
+The profile category and product type should be linked but stored as separate attributes.
+
+For example, a user may have an Adult profile and purchase a PVC + NFC + QR Smart Health ID for that profile.
+
+Allow administrators to manage products independently of profile categories so that multiple product formats can be introduced for the same category in the future.
+
+### Recommended Technical Structure
+
+Use a common profile management system with category-specific configurations.
+
+Suggested logical entities:
+
+- Users
+- Profiles
+- Profile Categories
+- Profile Field Configurations
+- Products
+- Product Categories
+- Card Templates
+- Orders
+- Payments
+- Documents
+- QR Codes
+
+These are logical entities, not instructions to create duplicate database collections or tables. Reuse the existing schema wherever possible and introduce only necessary changes.
+
+Every profile must have a unique ID and retain its category association throughout its lifecycle.
+
+---
+
+## 3. New Profile – Select Profile Category
+
+When a user clicks **Create New Profile**, display a dropdown or selection interface.
+
+Options:
+
+1. SELECT (Default)
+2. Adult
+3. Kid
+4. Pet
+5. Helmet Sticker / Tag
+
+The default value must be SELECT.
+
+The user must select a category before proceeding.
+
+### User Experience
+
+Prefer a visually clear selection interface with category names and relevant icons or illustrations.
+
+After selecting a category:
+
+- Display the corresponding profile creation form.
+- Show only relevant fields.
+- Apply category-specific validation.
+- Automatically associate the appropriate profile category.
+- Display suitable card/tag templates.
+- Show relevant document upload options.
+- Preserve the category selection throughout the creation process.
+
+Users should not be required to enter information that is irrelevant to their selected category.
+
+---
+
+## 4. Category-Specific Profile Forms
+
+### 4.1 Adult Profile
+
+Display the following fields:
+
+**Personal Information**
+- Full Name
+- Date of Birth
+- Gender
+- Blood Group
+- Mobile Number
+- Email Address
+
+**Address**
+- Address
+- City
+- State
+- PIN Code
+
+**Emergency Information**
+- Emergency Contact Name
+- Emergency Contact Number
+- Relationship
+
+**Medical Information**
+- Allergies
+- Existing Medical Conditions
+- Current Medications
+- Important Medical Information
+- Medical History
+
+**Documents**
+- Aadhaar (optional, where appropriate)
+- PAN (optional, where appropriate)
+- Medical Reports
+- Prescriptions
+- Other relevant medical documents
+
+Do not make sensitive identification documents mandatory unless there is a clearly justified requirement.
+
+### 4.2 Kid Profile
+
+Display the following fields:
+
+**Child Information**
+- Child's Full Name
+- Date of Birth
+- Gender
+- Blood Group
+
+**Parent / Guardian Information**
+- Parent/Guardian Name
+- Parent/Guardian Mobile Number
+- Alternate Contact Number
+- Relationship
+
+**Address**
+- Address
+- City
+- State
+- PIN Code
+
+**Medical Information**
+- Allergies
+- Existing Medical Conditions
+- Current Medications
+- Important Medical Information
+
+**Documents**
+- Medical Reports
+- Prescriptions
+- Other relevant medical documents
+
+Aadhaar and PAN should not be mandatory.
+
+Ensure the parent or guardian can manage the child's profile through their account.
+
+### 4.3 Pet Profile
+
+Display the following fields:
+
+**Pet Information**
+- Pet Name
+- Pet Type (Dog, Cat, Bird, Other)
+- Breed
+- Age / Date of Birth
+- Gender
+- Colour
+- Identification Details
+- Photograph
+
+**Owner Information**
+- Owner's Full Name
+- Mobile Number
+- Alternate Contact Number
+- Email Address (optional)
+
+**Address**
+- Residential Address
+- City
+- State
+- PIN Code
+
+**Medical Information**
+- Allergies
+- Existing Medical Conditions
+- Vaccination Details
+- Veterinary Information
+- Current Medications
+- Additional Notes
+
+**Emergency Information**
+- Emergency Contact Name
+- Emergency Contact Number
+
+Do not display Aadhaar, PAN, or other irrelevant human identification fields.
+
+The Pet profile must prioritize owner contact information so that anyone finding the pet can easily contact its owner.
+
+Automatically assign the dedicated LIFORA Pet Tag template.
+
+### 4.4 Helmet Sticker / Tag Profile
+
+Create a dedicated profile category for Helmet Stickers / Tags.
+
+The purpose is to identify helmet owners and make important medical information and emergency contact details accessible in case of an accident or medical emergency.
+
+**Owner Information**
+- Owner's Full Name
+- Mobile Number
+- Alternate Contact Number
+- Email Address (optional)
+
+**Emergency Information**
+- Emergency Contact Name
+- Emergency Contact Number
+- Relationship
+- Blood Group (optional)
+- Important Medical Conditions (optional)
+- Allergies (optional)
+- Emergency Instructions (optional)
+
+**Address**
+- Residential Address (optional)
+- City (optional)
+- State (optional)
+- PIN Code (optional)
+
+**Helmet Information**
+- Helmet Type (optional)
+- Helmet Brand (optional)
+- Helmet Colour (optional)
+- Helmet Identification Number (optional)
+- Additional Notes (optional)
+
+**Helmet Sticker / Tag Behaviour**
+
+- Automatically assign the dedicated Helmet Sticker / Tag template.
+- Prioritize owner identification and emergency contact details.
+- Display a QR code that opens the associated public LIFORA profile.
+- Make important emergency information easy to locate.
+- Allow authorized contact actions from the public profile.
+- Do not display Aadhaar, PAN, or pet-related information.
+- Provide a compact, readable design suitable for helmet stickers and tags.
+
+### 4.5 Category-Based Field Configuration
+
+Design the application so that future medical emergency identification categories can be introduced without rewriting the entire profile creation system.
+
+Where practical, allow Admin/Super Admin to configure:
+
+- Field labels.
+- Field types.
+- Mandatory or optional status.
+- Field visibility.
+- Validation rules.
+- Display order.
+- Public profile visibility.
+- Card template mapping.
+
+Do not expose sensitive fields publicly by default.
+
+---
+
+## 5. Copy Information From Existing Profile
+
+Introduce a feature called:
+
+**Copy Information From Existing Profile**
+
+This is particularly useful for families managing multiple LIFORA profiles.
+
+### Functionality
+
+- Allow users to select an existing profile.
+- Display available information that can be reused.
+- Allow users to select the information they want to copy.
+- Populate the corresponding fields in the new profile.
+- Allow users to edit copied information before saving.
+
+Suggested reusable information:
+
+- Address
+- City
+- State
+- PIN Code
+- Emergency Contact
+- Alternate Contact Details
+- Other relevant common information
+
+### Smart Category-Based Copying
+
+Only copy fields that are compatible with the destination category.
+
+Examples:
+
+- Adult to Kid: Address and guardian contact information where appropriate.
+- Adult to Adult: Address and common emergency contact details.
+- Adult to Pet: Address and owner contact information.
+- Adult to Helmet: Owner contact information and emergency details.
+
+Do not copy irrelevant information such as Aadhaar, PAN, or human medical records into Pet profiles.
+
+### Data Independence
+
+- Each new profile must have its own independent record.
+- Editing one profile must not automatically modify another profile.
+- Copying information must not create a permanent dependency between profiles.
+- Ask for confirmation before overwriting existing values.
+
+---
+
+# PART B – CARD & TAG MANAGEMENT
+
+## 6. Dynamic Card & Tag Template Selection
+
+Automatically assign the correct card/tag template based on the selected profile category.
+
+### Template Mapping
+
+| Profile Category | Default Template |
+|---|---|
+| Adult | LIFORA Smart Health ID |
+| Kid | LIFORA Kids Health ID |
+| Pet | LIFORA Pet Tag |
+| Helmet | LIFORA Helmet Sticker / Tag |
+
+### Requirements
+
+- Each category should have its own template configuration.
+- Automatically load the relevant template during customization.
+- Display category-specific fields on the card/tag.
+- Ensure QR code integration.
+- Maintain consistent LIFORA branding.
+- Allow Admin/Super Admin to manage templates.
+- Support different layouts for different product formats.
+- Do not show irrelevant fields on any card.
+
+### Template Customization
+
+Users should be able to customize their card/tag wherever permitted by the existing application functionality.
+
+Preserve existing customization features.
+
+Ensure customization changes do not alter the original template.
+
+---
+
+## 7. Card Studio – Separate Front & Back Downloads
+
+Under the Admin / Super Admin panel, update the existing Card Studio and Templates section, particularly the **Download My Health Card** functionality.
+
+Currently, the application downloads the front and back sides together in a side-by-side layout.
+
+Add the following options:
+
+1. Download Front Side
+2. Download Back Side
+3. Download Both Sides
+
+### Requirements
+
+- Download Front Side should export only the front design.
+- Download Back Side should export only the back design.
+- Download Both Sides should retain the existing combined download functionality.
+- Maintain the original card dimensions and aspect ratio.
+- Preserve colours, text, QR codes, NFC information, and other design elements.
+- Generate high-resolution output suitable for professional PVC printing.
+- Avoid unwanted margins, distortion, scaling, and cropping.
+- Ensure QR codes remain sharp and scannable.
+
+These options must be available to Admin and Super Admin.
+
+For Helmet Stickers and Pet Tags, support the appropriate export format without forcing them into a PVC card layout.
+
+---
+
+# PART C – PUBLIC PROFILE & DOCUMENT SECURITY
+
+## 8. Public Profile – Document Security & Protection
+
+Improve document security on publicly accessible LIFORA profiles.
+
+Whenever a visitor opens a document such as Aadhaar, PAN, medical reports, or other uploaded medical documents, implement the following protections.
+
+### Watermark Protection
+
+- Display the watermark: **FOR MEDICAL USE ONLY**.
+- Apply it consistently across the document preview.
+- Maintain document readability.
+- Ensure the watermark remains visible during viewing.
+
+### Public Visitor Restrictions
+
+- Disable document downloading.
+- Prevent copying of document content wherever technically possible.
+- Disable right-click and context menu.
+- Restrict browser-based printing.
+- Implement screenshot deterrence wherever supported.
+- Prevent direct access to original document URLs.
+- Use a protected document viewing mechanism.
+
+### Administrator Privileges
+
+Admin and Super Admin should retain complete document access, including:
+
+- View
+- Download
+- Manage
+- Replace
+- Delete, subject to existing permissions
+
+### Security Implementation
+
+Do not depend only on frontend restrictions.
+
+Implement:
+- Server-side authorization.
+- Secure document delivery.
+- Protected or time-limited access.
+- Dynamic watermarking.
+- Private storage access.
+- Role-based document permissions.
+
+Browser-based screenshot prevention cannot be guaranteed. Implement reasonable deterrence and access protection.
+
+---
+
+# PART D – PURCHASE & PAYMENT MANAGEMENT
+
+## 9. Purchase Page – Update Payment Action
+
+On the Purchase page, locate the existing Pending Request or Payment Required action.
+
+Replace the existing action label:
+
+Old: Payment Required
+
+New: **Pay Now**
+
+### Functionality
+
+- Clicking Pay Now should redirect the user to the relevant payment page.
+- Automatically populate the correct order information.
+- Display the selected product and card/tag category.
+- Display the correct payable amount.
+- Allow users to resume pending payments.
+- Prevent duplicate orders when retrying payment.
+
+---
+
+## 10. Card Customization – Approval & Payment Flow
+
+Modify the existing card customization and approval workflow.
+
+### Required Workflow
+
+1. User creates a profile.
+2. User selects the appropriate product.
+3. User completes card/tag customization.
+4. User clicks Send Card for Approval.
+5. Successfully submitted card details are saved.
+6. Redirect the user to the payment page.
+7. Display the selected product and applicable amount.
+8. User completes payment.
+9. Verify payment through the payment gateway.
+10. Update payment and order status.
+11. Move the order into the appropriate approval and production stage.
+
+Preserve the existing approval process and avoid bypassing any required administrative checks.
+
+### Recommended Order Statuses
+
+Use clearly defined statuses:
+
+- Draft
+- Pending Submission
+- Pending Payment
+- Payment Failed
+- Paid
+- Pending Approval
+- Approved
+- Rejected
+- Processing
+- Dispatched
+- Delivered
+- Cancelled
+
+Use statuses relevant to the existing workflow and map existing statuses safely rather than creating unnecessary duplicates.
+
+---
+
+## 11. Payment Page – Default Product & Pricing
+
+Configure the following product as the initial default:
+
+**LIFORA Smart Health ID (PVC + NFC + QR) – ₹499**
+
+### Requirements
+
+- Select this product by default for new purchases whenever it is configured as the active default.
+- Display ₹499 as the applicable amount.
+- Keep product selection and pricing synchronized.
+- Automatically update the amount when another product is selected.
+- Validate product and pricing on the backend.
+- Never rely solely on frontend-submitted prices.
+
+Store:
+
+- Product ID
+- Product Name
+- Profile ID
+- Profile Category
+- Product Type
+- Product Price
+- Applicable Taxes
+- Final Payable Amount
+- Payment Status
+- Transaction ID
+- Order ID
+
+Ensure the order retains the product price at the time of purchase, even if the administrator changes the product price later.
+
+---
+
+## 12. Payment Page – Product Selection Confirmation Popup
+
+Before proceeding with payment, display a popup asking the user which card or tag product they want to purchase.
+
+### Popup Requirements
+
+- Display available products.
+- Show product name and description.
+- Display relevant product features.
+- Display applicable pricing.
+- Allow the user to select their preferred product.
+- Update the payment amount automatically.
+- Allow confirmation before proceeding.
+
+### Category-Based Product Filtering
+
+Only display products compatible with the selected profile category.
+
+Examples:
+
+- Adult Profile → Adult Health ID products.
+- Kid Profile → Kids Health ID products.
+- Pet Profile → Pet Tag products.
+- Helmet Profile → Helmet Sticker / Tag products.
+
+If multiple product formats are available within a category, allow users to select the preferred format.
+
+The selected product must be saved against the order and reflected in the payment record, admin dashboard, and production workflow.
+
+Do not allow an incompatible product to be selected.
+
+---
+
+## 13. Admin / Super Admin – Default Product & Plan Configuration
+
+Under:
+
+**Purchase LIFORA Health ID → Select Plan / Product**
+
+Provide Admin and Super Admin with the ability to configure the default purchase product.
+
+### Required Functionality
+
+- Allow administrators to view all available products and plans.
+- Allow them to select any active product as the default.
+- Allow only one active default product per relevant purchase context or category.
+- Automatically reflect the configured default on the user-facing purchase page.
+- Allow administrators to change the default selection.
+- Ensure product prices and descriptions remain synchronized.
+- Do not require code modifications to change default products.
+
+### Recommended Product Management Controls
+
+Where compatible with the existing admin architecture, allow authorized administrators to:
+
+- Create products.
+- Edit products.
+- Activate or deactivate products.
+- Configure pricing.
+- Assign products to profile categories.
+- Configure product descriptions.
+- Select the default product.
+- Configure product availability.
+
+A deactivated product must not be available for new purchases, but existing paid orders must retain their original product information.
+
+---
+
+# PART E – ADMINISTRATION & CONFIGURATION
+
+## 14. Centralized Product, Category & Template Management
+
+Introduce or improve a centralized management structure within the existing Admin/Super Admin panel.
+
+Administrators should be able to manage:
+
+### Profile Categories
+
+- Adult
+- Kid
+- Pet
+- Helmet
+
+### Products
+
+- Product Name
+- Product Description
+- Product Category
+- Product Price
+- Product Image
+- Product Format
+- Product Availability
+- Default Selection
+
+### Templates
+
+- Template Name
+- Associated Profile Category
+- Associated Product
+- Front Design
+- Back Design
+- Available Fields
+- QR Code Position
+- Template Status
+
+### Important
+
+Do not expose configuration controls to regular users.
+
+Respect existing role permissions and ensure Super Admin retains the appropriate higher-level privileges.
+
+---
+
+# PART F – PAYMENT, DATA & SECURITY
+
+## 15. Payment Security & Reliability
+
+- Verify payments using server-side payment gateway verification or webhooks.
+- Never mark an order as paid based only on a frontend success response.
+- Associate every payment with the correct order and product.
+- Prevent duplicate transactions and duplicate payment records.
+- Handle failed, pending, successful, and cancelled transactions.
+- Allow users to retry failed payments.
+- Maintain payment history.
+- Validate payable amounts against server-side product configuration.
+- Use appropriate transaction identifiers and idempotency mechanisms wherever supported by the payment gateway.
+
+---
+
+## 16. Role-Based Access Control
+
+Maintain clear permissions for:
+
+### Public Visitors
+- View permitted public profile information.
+- View protected document previews with restrictions.
+- Use authorized emergency contact options.
+
+### Regular Users
+- Create and manage their own profiles.
+- Create and customize eligible cards/tags.
+- View their purchases and payment history.
+- Manage their own documents.
+- Resume pending payments.
+
+### Admin / Site Admin
+- Manage authorized profiles and orders.
+- Manage templates and product configurations according to assigned permissions.
+- View and manage authorized documents.
+- Access applicable Card Studio download options.
+
+### Super Admin
+- Retain full authorized administrative control.
+- Manage users, roles, products, categories, templates, orders, and system configuration.
+
+Enforce permissions on the backend, not merely by hiding frontend controls.
+
+---
+
+## 17. Data Integrity & Backward Compatibility
+
+- Do not delete or overwrite existing user data.
+- Preserve existing profiles and public profile URLs.
+- Preserve existing QR code functionality.
+- Preserve existing card customization settings.
+- Preserve existing orders and payment records.
+- Handle old profiles without category assignments.
+- Implement safe and backward-compatible database migrations.
+- Ensure new fields do not break existing records.
+- Maintain independent profile records.
+- Avoid duplicate profiles, orders, or payment entries.
+- Keep historical product pricing intact for existing orders.
+
+If any legacy Personal Belongings functionality or data already exists, do not delete existing records automatically. Retain historical records and handle them through a safe migration or legacy compatibility strategy. Do not offer Personal Belongings as a new profile category or purchasable product.
+
+---
+
+# PART G – USER EXPERIENCE
+
+## 18. General UI / UX Requirements
+
+Maintain the existing LIFORA branding and design language.
+
+Ensure:
+
+- Consistent typography and colours.
+- Clear navigation.
+- Intuitive category selection.
+- Easy-to-understand forms.
+- Responsive layouts.
+- Clear validation messages.
+- Confirmation before important actions.
+- Loading indicators during API operations.
+- Success and failure notifications.
+- Easy navigation between profile, customization, purchase, and payment.
+- Preservation of entered information when moving between steps.
+
+### Recommended Profile Creation Journey
+
+1. Create New Profile.
+2. Select Profile Category.
+3. Enter Profile Information.
+4. Optionally Copy Information From Existing Profile.
+5. Upload Relevant Documents.
+6. Save Profile.
+7. Select Compatible Product.
+8. Customize Card / Tag.
+9. Send for Approval.
+10. Proceed to Payment.
+11. Complete Payment.
+12. Track Order Status.
+
+Avoid unnecessary duplicate data entry or repeated form submissions.
+
+---
+
+# PART H – IMPLEMENTATION & TESTING
+
+## 19. Final Implementation Checklist
+
+### Profile Management
+- [ ] Adult profile creation works.
+- [ ] Kid profile creation works.
+- [ ] Pet profile creation works.
+- [ ] Helmet Sticker / Tag profile creation works.
+- [ ] SELECT is the default category.
+- [ ] Only the four supported categories are available for new profiles.
+- [ ] Category-specific forms display correctly.
+- [ ] Irrelevant fields are hidden.
+- [ ] Users can reuse information from existing profiles.
+- [ ] Copied information can be edited independently.
+
+### Templates & Card Studio
+- [ ] Correct templates are assigned automatically.
+- [ ] Category-specific fields display correctly.
+- [ ] QR codes are generated correctly.
+- [ ] Separate front-side download works.
+- [ ] Separate back-side download works.
+- [ ] Combined download continues working.
+- [ ] High-resolution exports are suitable for printing.
+- [ ] Helmet and Pet tag formats use appropriate layouts.
+
+### Public Profile Security
+- [ ] Medical-use watermark appears on documents.
+- [ ] Public document downloading is restricted.
+- [ ] Direct original document access is protected.
+- [ ] Right-click and copying deterrents are implemented.
+- [ ] Admin and Super Admin retain authorized document access.
+- [ ] Public profile field visibility respects privacy settings.
+
+### Purchase & Payment
+- [ ] Pay Now replaces Payment Required.
+- [ ] Pending payments can be resumed.
+- [ ] Product confirmation popup works.
+- [ ] Product selection is category-compatible.
+- [ ] Default product is selected correctly.
+- [ ] ₹499 is displayed for the configured default product.
+- [ ] Pricing updates correctly when products change.
+- [ ] Payment is verified server-side.
+- [ ] Failed payments can be retried.
+- [ ] Duplicate orders and transactions are prevented.
+- [ ] Order statuses update correctly.
+
+### Admin Configuration
+- [ ] Admin can manage authorized products.
+- [ ] Super Admin can manage all authorized configurations.
+- [ ] Default product selection works.
+- [ ] Product categories can be assigned.
+- [ ] Template mappings can be managed.
+- [ ] Existing orders remain unaffected by product changes.
+
+### Compatibility
+- [ ] Existing profiles remain functional.
+- [ ] Existing QR codes continue working.
+- [ ] Existing orders remain intact.
+- [ ] Existing payment records remain intact.
+- [ ] No existing features are broken.
+- [ ] Desktop, tablet, and mobile layouts work correctly.
+
+---
+
+## 20. Implementation Strategy
+
+Implement the enhancements in a controlled manner.
+
+### Phase 1 – Application Inspection
+- Review the existing architecture.
+- Identify existing reusable components.
+- Review database dependencies.
+- Identify payment and authorization workflows.
+- Prepare a list of required changes.
+
+### Phase 2 – Profile Architecture
+- Implement the four supported profile categories.
+- Implement dynamic forms.
+- Implement copy-existing-information functionality.
+- Implement category-specific validation.
+
+### Phase 3 – Product & Template Management
+- Configure separate product categories.
+- Implement category-to-template mapping.
+- Improve Card Studio downloads.
+- Implement product administration controls.
+
+### Phase 4 – Purchase & Payment
+- Update Pay Now actions.
+- Implement product confirmation popup.
+- Configure default product selection.
+- Integrate category-compatible product selection.
+- Verify payment and order status workflows.
+
+### Phase 5 – Public Profile Security
+- Implement document watermarking.
+- Secure document delivery.
+- Implement role-based access restrictions.
+- Verify public and administrator permissions.
+
+### Phase 6 – Testing & Validation
+- Test all four profile categories.
+- Test all product selection scenarios.
+- Test successful and failed payments.
+- Test administrator permissions.
+- Test document security.
+- Test existing application functionality.
+- Test mobile responsiveness.
+
+Do not move to the next phase while critical issues from the previous phase remain unresolved.
+
+---
+
+## 21. Final Instructions to Google AI Studio
+
+This is an enhancement project for an existing, operational LIFORA application.
+
+Do not rebuild the application or replace existing working modules unnecessarily.
+
+Follow these principles:
+
+1. Inspect before modifying.
+2. Reuse existing components and backend services.
+3. Maintain database compatibility.
+4. Implement category-based architecture.
+5. Keep profile categories separate from purchasable product formats.
+6. Keep product pricing and default selection configurable.
+7. Implement secure payment verification.
+8. Maintain strict role-based access.
+9. Preserve existing data and functionality.
+10. Test all affected workflows end-to-end.
+11. Keep LIFORA focused on medical emergency identification and assistance.
+12. Do not introduce Personal Belongings Tag / Sticker as a new category or product.
+
+If a required feature already exists, enhance or reuse it instead of creating a duplicate.
+
+If database changes are necessary, implement safe migrations and preserve existing data.
+
+Do not use dummy payment success responses, mock data, or frontend-only security restrictions in the production implementation.
+
+### Expected Final Deliverables
+
+After completing the implementation, provide a detailed report containing:
+
+1. Summary of all completed enhancements.
+2. Frontend components modified or created.
+3. Backend APIs and services modified or created.
+4. Database schema changes and migrations.
+5. Product and category configuration details.
+6. Payment workflow changes.
+7. Document security implementation.
+8. Role and permission changes.
+9. Testing results for each of the four profile categories.
+10. Confirmation that existing functionality remains operational.
+11. Any outstanding issues or features requiring additional attention.
+
+**FINAL GOAL**
+
+LIFORA should operate as a unified Smart Medical Identification and Emergency Assistance Platform where users can independently create Adult, Kid, Pet, and Helmet profiles, select compatible products, customize their cards or tags, complete secure payments, and manage everything through a simple interface.
+
+The system must remain flexible enough to support new medical emergency identification products and formats in the future without requiring major architectural changes.

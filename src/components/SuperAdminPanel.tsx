@@ -50,6 +50,7 @@ import {
 } from '../types/lifora';
 import { AdminDashboard, type AdminSharedData, type ExtraTabItem } from './AdminDashboard';
 import { CardEditPolicyPanel } from './CardEditPolicyPanel';
+import { CategoryFieldPolicyPanel } from './CategoryFieldPolicyPanel';
 import { SearchFilterBar } from './SearchFilterBar';
 
 interface SuperAdminPanelProps {
@@ -1080,22 +1081,43 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
               </form>
             )}
             {tabId === 'global-settings' && (
-              <CardEditPolicyPanel
-                policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
-                saving={savingCardEditPolicy}
-                onChange={(nextPolicy) =>
-                  setFormPolicyDraft((prev) => ({ ...prev, cardEditPolicy: nextPolicy }))
-                }
-                onSave={async () => {
-                  setSavingCardEditPolicy(true);
-                  try {
-                    await saveOperationalSetting('form_policies', formPolicyDraft, role);
-                    flash('User card editing permissions updated globally.');
-                  } finally {
-                    setSavingCardEditPolicy(false);
+              <>
+                <CardEditPolicyPanel
+                  policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
+                  saving={savingCardEditPolicy}
+                  onChange={(nextPolicy) =>
+                    setFormPolicyDraft((prev) => ({ ...prev, cardEditPolicy: nextPolicy }))
                   }
-                }}
-              />
+                  onSave={async () => {
+                    setSavingCardEditPolicy(true);
+                    try {
+                      await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                      flash('User card editing permissions updated globally.');
+                    } finally {
+                      setSavingCardEditPolicy(false);
+                    }
+                  }}
+                />
+                <CategoryFieldPolicyPanel
+                  configs={formPolicyDraft.categoryFieldConfigs}
+                  saving={savingCardEditPolicy}
+                  onChange={(nextConfigs) =>
+                    setFormPolicyDraft((prev) => ({
+                      ...prev,
+                      categoryFieldConfigs: nextConfigs,
+                    }))
+                  }
+                  onSave={async () => {
+                    setSavingCardEditPolicy(true);
+                    try {
+                      await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                      flash('Category-specific profile field rules updated globally.');
+                    } finally {
+                      setSavingCardEditPolicy(false);
+                    }
+                  }}
+                />
+              </>
             )}
           </div>
         )}

@@ -4,6 +4,79 @@ export type AccountStatus = 'active' | 'inactive' | 'suspended' | 'deleted';
 
 export type AccessType = 'standard' | 'complimentary' | 'trial';
 
+export type ProfileCategory = 'adult' | 'kid' | 'pet' | 'helmet';
+
+export const PROFILE_CATEGORY_OPTIONS: {
+  id: ProfileCategory;
+  label: string;
+  shortLabel: string;
+  productTitle: string;
+  defaultTemplateId: string;
+  description: string;
+}[] = [
+  {
+    id: 'adult',
+    label: 'Adult Health ID',
+    shortLabel: 'Adult',
+    productTitle: 'LIFORA Smart Health ID',
+    defaultTemplateId: 'tpl_lifora_signature',
+    description: 'Comprehensive medical profile, allergies, ICE contacts, doctor & hospital info, optional IDs & Medical Vault.',
+  },
+  {
+    id: 'kid',
+    label: 'Kid Health ID',
+    shortLabel: 'Kid',
+    productTitle: 'LIFORA Kids Health ID',
+    defaultTemplateId: 'tpl_lifora_kids',
+    description: 'Child profile with parent/guardian primary & alternate contact, allergies, school/notes & medical vault.',
+  },
+  {
+    id: 'pet',
+    label: 'Pet Tag Profile',
+    shortLabel: 'Pet',
+    productTitle: 'LIFORA Pet Tag',
+    defaultTemplateId: 'tpl_lifora_pet',
+    description: 'Dog, cat or bird recovery & medical profile with breed, microchip, vaccination & veterinarian details.',
+  },
+  {
+    id: 'helmet',
+    label: 'Helmet Sticker / Tag',
+    shortLabel: 'Helmet',
+    productTitle: 'LIFORA Helmet Sticker / Tag',
+    defaultTemplateId: 'tpl_lifora_helmet',
+    description: 'High-contrast rider safety sticker with emergency contact, blood group, allergies & helmet info.',
+  },
+];
+
+export function getDefaultTemplateIdForCategory(category?: ProfileCategory | null): string {
+  switch (category) {
+    case 'kid':
+      return 'tpl_lifora_kids';
+    case 'pet':
+      return 'tpl_lifora_pet';
+    case 'helmet':
+      return 'tpl_lifora_helmet';
+    case 'adult':
+    default:
+      return 'tpl_lifora_signature';
+  }
+}
+
+export function getProfileCategoryLabel(category?: ProfileCategory | null): string {
+  switch (category) {
+    case 'kid':
+      return 'Kid';
+    case 'pet':
+      return 'Pet';
+    case 'helmet':
+      return 'Helmet Sticker / Tag';
+    case 'adult':
+      return 'Adult';
+    default:
+      return 'Adult';
+  }
+}
+
 export type PermissionKey =
   | 'userManagement'
   | 'patientManagement'
@@ -421,10 +494,13 @@ export interface PatientProfile {
   ownerId: string;
   publicSlug: string;
   cardSerial: string;
+  profileCategory?: ProfileCategory;
   fullName: string;
   dateOfBirth?: string;
   gender?: string;
   bloodGroup: string;
+  mobileNumber?: string;
+  emailAddress?: string;
   photoUrl?: string;
   allergies?: string;
   conditions?: string;
@@ -438,6 +514,31 @@ export interface PatientProfile {
   hospitalPhone?: string;
   ambulanceNumber?: string;
   address?: string;
+  city?: string;
+  state?: string;
+  pinCode?: string;
+  // Kid specific
+  guardianName?: string;
+  guardianRelation?: string;
+  guardianPhone?: string;
+  guardianAltPhone?: string;
+  schoolName?: string;
+  // Pet specific
+  petType?: string;
+  petBreed?: string;
+  petColor?: string;
+  petMicrochipOrId?: string;
+  vaccinationDetails?: string;
+  vetName?: string;
+  vetPhone?: string;
+  ownerName?: string;
+  // Helmet specific
+  helmetType?: string;
+  helmetBrand?: string;
+  helmetColor?: string;
+  helmetSerialNumber?: string;
+  emergencyInstructions?: string;
+  customCategoryFields?: Record<string, string>;
   aadhaarNumber?: string;
   panNumber?: string;
   aadhaarDoc?: IdentityDocMeta | null;
@@ -473,11 +574,14 @@ export interface PublicProfileDoc {
   ownerId: string;
   isActive: boolean;
   revokedReason?: string;
+  profileCategory?: ProfileCategory;
   fullName?: string;
   dateOfBirth?: string;
   gender?: string;
   bloodGroup?: string;
   cardSerial?: string;
+  mobileNumber?: string;
+  emailAddress?: string;
   photoUrl?: string;
   allergies?: string;
   conditions?: string;
@@ -491,6 +595,28 @@ export interface PublicProfileDoc {
   hospitalPhone?: string;
   ambulanceNumber?: string;
   address?: string;
+  city?: string;
+  state?: string;
+  pinCode?: string;
+  guardianName?: string;
+  guardianRelation?: string;
+  guardianPhone?: string;
+  guardianAltPhone?: string;
+  schoolName?: string;
+  petType?: string;
+  petBreed?: string;
+  petColor?: string;
+  petMicrochipOrId?: string;
+  vaccinationDetails?: string;
+  vetName?: string;
+  vetPhone?: string;
+  ownerName?: string;
+  helmetType?: string;
+  helmetBrand?: string;
+  helmetColor?: string;
+  helmetSerialNumber?: string;
+  emergencyInstructions?: string;
+  customCategoryFields?: Record<string, string>;
   maskedAadhaar?: string;
   maskedPan?: string;
   publicAadhaarDoc?: PublicIdentityDocSummary | null;
@@ -504,19 +630,40 @@ export interface PublicProfileDoc {
   updatedAt?: unknown;
 }
 
-export const PAID_ORDER_STATUSES = ['approved', 'completed', 'done', 'verified'] as const;
+export const PAID_ORDER_STATUSES = ['approved', 'completed', 'done', 'verified', 'paid'] as const;
 
 export type OrderStatus =
   | 'pending'
+  | 'payment_failed'
+  | 'paid'
   | 'approved'
   | 'completed'
   | 'done'
   | 'verified'
   | 'rejected'
+  | 'cancelled'
   | 'refunded';
 
+export type FulfillmentStage =
+  | 'pending_payment'
+  | 'payment_failed'
+  | 'paid'
+  | 'pending_approval'
+  | 'approved'
+  | 'rejected'
+  | 'processing'
+  | 'dispatched'
+  | 'delivered'
+  | 'cancelled';
+
 export function isPaidOrderStatus(status?: string | null): boolean {
-  return status === 'approved' || status === 'completed' || status === 'done' || status === 'verified';
+  return (
+    status === 'approved' ||
+    status === 'completed' ||
+    status === 'done' ||
+    status === 'verified' ||
+    status === 'paid'
+  );
 }
 
 export interface OrderRecord {
@@ -525,8 +672,12 @@ export interface OrderRecord {
   customerEmail: string;
   customerName?: string;
   patientId: string;
+  profileCategory?: ProfileCategory;
   productId: string;
   productName: string;
+  productType?: string;
+  productPrice?: number;
+  taxAmount?: number;
   amount: number;
   currency: string;
   paymentMethod:
@@ -543,6 +694,10 @@ export interface OrderRecord {
   upiRequestStatus?: 'requested' | 'verified' | 'expired';
   transactionRef?: string;
   status: OrderStatus;
+  fulfillmentStage?: FulfillmentStage;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  gatewayVerified?: boolean;
   reviewedBy?: string;
   reviewReason?: string;
   createdAt?: unknown;
@@ -585,6 +740,9 @@ export interface ProductItem {
   currency: string;
   cardType: ProductCardType;
   category?: 'tag' | 'card' | 'plan';
+  compatibleProfileCategories?: Array<ProfileCategory | 'all'>;
+  isDefault?: boolean;
+  legacyOnly?: boolean;
   fulfillmentType?: 'self_print' | 'dispatched';
   imageUrl?: string;
   backImageUrl?: string;
@@ -700,6 +858,10 @@ export const DEFAULT_TEMPLATE_LAYOUT_OPTIONS: Required<TemplateLayoutOptions> = 
 export interface CardTemplate {
   id: string;
   name: string;
+  profileCategory?: ProfileCategory | 'all';
+  linkedProductIds?: string[];
+  qrPosition?: 'right' | 'left' | 'bottom';
+  enabledFields?: string[];
   accentColor: string;
   secondaryColor: string;
   backgroundStyle?: string;
@@ -865,6 +1027,94 @@ export const DEFAULT_CARD_EDIT_POLICY: CardEditPolicyConfig = {
   },
 };
 
+export type CategoryFieldInputType = 'text' | 'textarea' | 'date' | 'tel' | 'email' | 'select' | 'boolean';
+
+export interface CategoryFieldDefinition {
+  key: string;
+  label: string;
+  type: CategoryFieldInputType;
+  required: boolean;
+  visible: boolean;
+  order: number;
+  publicVisibleDefault: boolean;
+  showOnCardDefault?: boolean;
+  templateMapping?: string;
+  section?: 'identity' | 'contact' | 'medical' | 'emergency' | 'extra';
+  options?: string[];
+}
+
+export type CategoryFieldConfigs = Record<ProfileCategory, CategoryFieldDefinition[]>;
+
+export const DEFAULT_CATEGORY_FIELD_CONFIGS: CategoryFieldConfigs = {
+  adult: [
+    { key: 'fullName', label: 'Full Name', type: 'text', required: true, visible: true, order: 1, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'dateOfBirth', label: 'Date of Birth', type: 'date', required: false, visible: true, order: 2, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'gender', label: 'Gender', type: 'select', required: false, visible: true, order: 3, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['Male', 'Female', 'Non-Binary', 'Prefer Not to Say'] },
+    { key: 'bloodGroup', label: 'Blood Group', type: 'select', required: true, visible: true, order: 4, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'] },
+    { key: 'mobileNumber', label: 'Mobile Number', type: 'tel', required: false, visible: true, order: 5, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'emailAddress', label: 'Email Address', type: 'email', required: false, visible: true, order: 6, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'address', label: 'Residential Address', type: 'text', required: false, visible: true, order: 7, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'allergies', label: 'Allergies', type: 'text', required: false, visible: true, order: 8, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'conditions', label: 'Existing Medical Conditions', type: 'text', required: false, visible: true, order: 9, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medications', label: 'Current Medications', type: 'text', required: false, visible: true, order: 10, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medicalNotes', label: 'Important Medical Info', type: 'textarea', required: false, visible: true, order: 11, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'emergencyContacts', label: 'Emergency Contacts', type: 'text', required: true, visible: true, order: 12, publicVisibleDefault: true, showOnCardDefault: true, section: 'emergency' },
+    { key: 'aadhaarNumber', label: 'Aadhaar (Optional)', type: 'text', required: false, visible: true, order: 13, publicVisibleDefault: false, showOnCardDefault: false, section: 'extra' },
+    { key: 'panNumber', label: 'PAN (Optional)', type: 'text', required: false, visible: true, order: 14, publicVisibleDefault: false, showOnCardDefault: false, section: 'extra' },
+  ],
+  kid: [
+    { key: 'fullName', label: "Child's Full Name", type: 'text', required: true, visible: true, order: 1, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'dateOfBirth', label: 'Date of Birth', type: 'date', required: false, visible: true, order: 2, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'gender', label: 'Gender', type: 'select', required: false, visible: true, order: 3, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['Male', 'Female', 'Prefer Not to Say'] },
+    { key: 'bloodGroup', label: 'Blood Group', type: 'select', required: true, visible: true, order: 4, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'] },
+    { key: 'guardianName', label: 'Parent / Guardian Name', type: 'text', required: true, visible: true, order: 5, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'guardianPhone', label: 'Parent / Guardian Mobile', type: 'tel', required: true, visible: true, order: 6, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'guardianAltPhone', label: 'Alternate Contact Number', type: 'tel', required: false, visible: true, order: 7, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'guardianRelation', label: 'Relationship with Child', type: 'text', required: false, visible: true, order: 8, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'address', label: 'Address / City / PIN Code', type: 'text', required: false, visible: true, order: 9, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'allergies', label: 'Allergies', type: 'text', required: false, visible: true, order: 10, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'conditions', label: 'Existing Medical Conditions', type: 'text', required: false, visible: true, order: 11, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medications', label: 'Current Medications', type: 'text', required: false, visible: true, order: 12, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medicalNotes', label: 'Important Medical Notes', type: 'textarea', required: false, visible: true, order: 13, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+  ],
+  pet: [
+    { key: 'fullName', label: 'Pet Name', type: 'text', required: true, visible: true, order: 1, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'petType', label: 'Pet Type (Dog / Cat / Bird / Other)', type: 'select', required: true, visible: true, order: 2, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['Dog', 'Cat', 'Bird', 'Rabbit', 'Other'] },
+    { key: 'petBreed', label: 'Breed', type: 'text', required: false, visible: true, order: 3, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'dateOfBirth', label: 'Age / DOB', type: 'text', required: false, visible: true, order: 4, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'gender', label: 'Gender', type: 'select', required: false, visible: true, order: 5, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity', options: ['Male', 'Female', 'Unknown'] },
+    { key: 'petColor', label: 'Colour / Markings', type: 'text', required: false, visible: true, order: 6, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'petMicrochipOrId', label: 'Identification / Microchip Details', type: 'text', required: false, visible: true, order: 7, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'ownerName', label: 'Owner Name', type: 'text', required: true, visible: true, order: 8, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'mobileNumber', label: 'Owner Mobile Number', type: 'tel', required: true, visible: true, order: 9, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'guardianAltPhone', label: 'Alternate Contact Number', type: 'tel', required: false, visible: true, order: 10, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'emailAddress', label: 'Owner Email (Optional)', type: 'email', required: false, visible: true, order: 11, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'address', label: 'Residential Address / City / PIN', type: 'text', required: false, visible: true, order: 12, publicVisibleDefault: true, showOnCardDefault: true, section: 'contact' },
+    { key: 'allergies', label: 'Pet Allergies', type: 'text', required: false, visible: true, order: 13, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'conditions', label: 'Existing Medical Conditions', type: 'text', required: false, visible: true, order: 14, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'vaccinationDetails', label: 'Vaccination Details', type: 'text', required: false, visible: true, order: 15, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'vetName', label: 'Veterinary Doctor / Clinic', type: 'text', required: false, visible: true, order: 16, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medications', label: 'Current Medications', type: 'text', required: false, visible: true, order: 17, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'medicalNotes', label: 'Additional Care Notes', type: 'textarea', required: false, visible: true, order: 18, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+  ],
+  helmet: [
+    { key: 'fullName', label: 'Owner / Rider Full Name', type: 'text', required: true, visible: true, order: 1, publicVisibleDefault: true, showOnCardDefault: true, section: 'identity' },
+    { key: 'mobileNumber', label: 'Rider Mobile Number', type: 'tel', required: true, visible: true, order: 2, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'guardianAltPhone', label: 'Alternate Contact Number', type: 'tel', required: false, visible: true, order: 3, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'emailAddress', label: 'Email (Optional)', type: 'email', required: false, visible: true, order: 4, publicVisibleDefault: false, showOnCardDefault: false, section: 'contact' },
+    { key: 'emergencyContacts', label: 'Emergency Contact (ICE)', type: 'text', required: true, visible: true, order: 5, publicVisibleDefault: true, showOnCardDefault: true, section: 'emergency' },
+    { key: 'bloodGroup', label: 'Blood Group (Optional)', type: 'select', required: false, visible: true, order: 6, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical', options: ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'Unknown'] },
+    { key: 'conditions', label: 'Important Medical Conditions', type: 'text', required: false, visible: true, order: 7, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'allergies', label: 'Allergies', type: 'text', required: false, visible: true, order: 8, publicVisibleDefault: true, showOnCardDefault: true, section: 'medical' },
+    { key: 'emergencyInstructions', label: 'Emergency Instructions', type: 'textarea', required: false, visible: true, order: 9, publicVisibleDefault: true, showOnCardDefault: true, section: 'emergency' },
+    { key: 'address', label: 'Address / City / PIN (Optional)', type: 'text', required: false, visible: true, order: 10, publicVisibleDefault: true, showOnCardDefault: false, section: 'contact' },
+    { key: 'helmetType', label: 'Helmet Type (Optional)', type: 'text', required: false, visible: true, order: 11, publicVisibleDefault: true, showOnCardDefault: false, section: 'extra' },
+    { key: 'helmetBrand', label: 'Helmet Brand / Model (Optional)', type: 'text', required: false, visible: true, order: 12, publicVisibleDefault: true, showOnCardDefault: false, section: 'extra' },
+    { key: 'helmetColor', label: 'Helmet Colour (Optional)', type: 'text', required: false, visible: true, order: 13, publicVisibleDefault: true, showOnCardDefault: false, section: 'extra' },
+    { key: 'helmetSerialNumber', label: 'Helmet Serial / Plate ID (Optional)', type: 'text', required: false, visible: true, order: 14, publicVisibleDefault: true, showOnCardDefault: false, section: 'extra' },
+  ],
+};
+
 export interface FormPoliciesConfig {
   mandatoryFields: MandatoryFieldFlags;
   publicMandatoryFields: {
@@ -873,6 +1123,7 @@ export interface FormPoliciesConfig {
     emergencyContacts: boolean;
   };
   cardEditPolicy?: CardEditPolicyConfig;
+  categoryFieldConfigs?: CategoryFieldConfigs;
 }
 
 export interface GlobalSystemConfig {
@@ -1089,6 +1340,7 @@ export const DEFAULT_FORM_POLICIES: FormPoliciesConfig = {
     emergencyContacts: true,
   },
   cardEditPolicy: DEFAULT_CARD_EDIT_POLICY,
+  categoryFieldConfigs: DEFAULT_CATEGORY_FIELD_CONFIGS,
 };
 
 export const DEFAULT_GLOBAL_CONFIG: GlobalSystemConfig = {
@@ -1123,6 +1375,29 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentMethodsConfig = {
 
 export const DEFAULT_PRODUCTS: ProductItem[] = [
   {
+    id: 'prod_nfc_pvc',
+    name: 'LIFORA Smart Health ID (PVC + NFC + QR)',
+    tagline: 'Waterproof ISO CR80 Medical Identity Card',
+    description:
+      'Waterproof CR80 medical card with dual NFC chip and high-contrast QR code, professionally printed & dispatched to your registered address.',
+    price: 499,
+    currency: 'INR',
+    cardType: 'nfc_qr_pvc',
+    category: 'card',
+    compatibleProfileCategories: ['adult'],
+    isDefault: true,
+    fulfillmentType: 'dispatched',
+    badgeText: 'Default · Adult Health ID',
+    features: [
+      'Dual NFC + QR Access',
+      'Printed & Dispatched to Registered Address',
+      'Free Lifetime Medical Profile Updates',
+    ],
+    showOnShop: true,
+    sortOrder: 1,
+    active: true,
+  },
+  {
     id: 'prod_helmet_tag',
     name: 'LIFORA Helmet Tag',
     tagline: 'Rider & Cycling Emergency QR + NFC Decal',
@@ -1132,8 +1407,10 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     currency: 'INR',
     cardType: 'helmet_tag',
     category: 'tag',
+    compatibleProfileCategories: ['helmet'],
+    isDefault: true,
     fulfillmentType: 'dispatched',
-    badgeText: 'Rider Safety',
+    badgeText: 'Default · Helmet Safety',
     features: [
       '3M Weatherproof UV & Rain Resistant Sticker + NFC',
       'Instant Golden-Hour Blood Group & Allergy Lookup',
@@ -1141,7 +1418,7 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
       'Pack of 2 Matching Helmet Side + Rear Tags',
     ],
     showOnShop: true,
-    sortOrder: 1,
+    sortOrder: 2,
     active: true,
   },
   {
@@ -1154,8 +1431,10 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     currency: 'INR',
     cardType: 'pet_tag',
     category: 'tag',
+    compatibleProfileCategories: ['pet'],
+    isDefault: true,
     fulfillmentType: 'dispatched',
-    badgeText: 'Pet Recovery',
+    badgeText: 'Default · Pet Recovery',
     features: [
       'Waterproof & Chew-Resistant Steel Ring Tag',
       'Instant Owner Call & WhatsApp Recovery Link',
@@ -1163,34 +1442,12 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
       'Zero App Required for Finders to Scan',
     ],
     showOnShop: true,
-    sortOrder: 2,
-    active: true,
-  },
-  {
-    id: 'prod_patient_tag',
-    name: 'LIFORA Patient Tag',
-    tagline: 'Senior, Alzheimer’s & Chronic Care Smart Tag',
-    description:
-      'Designed for elderly parents, cardiac, diabetes, and memory-care patients. Clips easily onto wristbands, lanyards, or walking aids so hospital staff and helpers access full emergency care instructions immediately.',
-    price: 499,
-    currency: 'INR',
-    cardType: 'patient_tag',
-    category: 'tag',
-    fulfillmentType: 'dispatched',
-    badgeText: 'Clinical Care',
-    features: [
-      'High-Contrast Medical Emblem + Dual QR & NFC',
-      'Displays Conditions, Daily Meds & Doctor Info',
-      'Links Directly to Family Caregiver Numbers',
-      'Includes Health Insurance & Vault Sharing Options',
-    ],
-    showOnShop: true,
     sortOrder: 3,
     active: true,
   },
   {
     id: 'prod_kids_tag',
-    name: 'LIFORA Kids Tag',
+    name: 'LIFORA Kids Health ID Tag',
     tagline: 'School Bag, Excursion & Child Safety Tag',
     description:
       'Clip-on smart safety tag for school backpacks, sports kits, and field trips. Connects trusted adults or school staff immediately with parents while keeping home privacy fully controlled by parents.',
@@ -1198,8 +1455,10 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     currency: 'INR',
     cardType: 'kids_tag',
     category: 'tag',
+    compatibleProfileCategories: ['kid'],
+    isDefault: true,
     fulfillmentType: 'dispatched',
-    badgeText: 'Child Safety',
+    badgeText: 'Default · Child Safety',
     features: [
       'Child-Safe Rounded Silicone Sleeve & Lanyard Loop',
       'Parent & Guardian Multi-Contact Emergency Directory',
@@ -1208,91 +1467,6 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     ],
     showOnShop: true,
     sortOrder: 4,
-    active: true,
-  },
-  {
-    id: 'prod_find_owner_tag',
-    name: 'LIFORA Find My Owner Tag',
-    tagline: 'Universal Luggage, Keys, Laptop & Gadget Recovery',
-    description:
-      'Never lose keys, travel suitcases, camera bags, helmets, or vehicle documents. Finders simply scan the QR or tap NFC to contact the owner securely via your active LIFORA profile without app downloads.',
-    price: 349,
-    currency: 'INR',
-    cardType: 'find_owner_tag',
-    category: 'tag',
-    fulfillmentType: 'dispatched',
-    badgeText: 'Lost & Found',
-    features: [
-      'Heavy-Duty Keyring Fob + Back-of-Device Decal',
-      'Works Anywhere Globally on Any Smartphone Camera',
-      'Instant Owner Contact & Custom Finder Instructions',
-      'Pause or Deactivate Tag Anytime in 1 Click',
-    ],
-    showOnShop: true,
-    sortOrder: 5,
-    active: true,
-  },
-  {
-    id: 'prod_nfc_pvc',
-    name: 'LIFORA Smart Health ID (PVC + NFC + QR)',
-    tagline: 'Waterproof ISO CR80 Medical Identity Card',
-    description:
-      'Waterproof CR80 medical card with dual NFC chip and high-contrast QR code, professionally printed & dispatched to your registered address.',
-    price: 799,
-    currency: 'INR',
-    cardType: 'nfc_qr_pvc',
-    category: 'card',
-    fulfillmentType: 'dispatched',
-    badgeText: 'Most Popular Card',
-    features: [
-      'Dual NFC + QR Access',
-      'Printed & Dispatched to Registered Address',
-      'Free Lifetime Medical Profile Updates',
-    ],
-    showOnShop: true,
-    sortOrder: 6,
-    active: true,
-  },
-  {
-    id: 'prod_metal_nfc',
-    name: 'LIFORA Executive Metal Health ID',
-    tagline: 'Precision Brushed Steel NFC + QR Card',
-    description:
-      'Laser-etched brushed steel NFC & QR medical credential built for extreme durability and dispatched to your registered address.',
-    price: 1299,
-    currency: 'INR',
-    cardType: 'metal_nfc',
-    category: 'card',
-    fulfillmentType: 'dispatched',
-    badgeText: 'Executive Metal',
-    features: [
-      'Anodized Steel Core',
-      'Priority Printing & Dispatch',
-      '24/7 Instant Credential Revocation',
-    ],
-    showOnShop: true,
-    sortOrder: 7,
-    active: true,
-  },
-  {
-    id: 'prod_family_pack',
-    name: 'LIFORA Family Care Pack (4 Cards)',
-    tagline: 'Complete Family Protection Bundle',
-    description:
-      'Four linked smart Health ID cards for parents, children, and senior dependents, printed and dispatched to your registered address.',
-    price: 1699,
-    currency: 'INR',
-    cardType: 'family_pack',
-    category: 'card',
-    fulfillmentType: 'dispatched',
-    badgeText: '4-Card Bundle',
-    features: [
-      '4 Independent Patient Profiles',
-      'Printed & Dispatched to Registered Address',
-      'Priority Customer Support',
-    ],
-    showOnShop: true,
-    sortOrder: 8,
     active: true,
   },
   {
@@ -1305,6 +1479,8 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     currency: 'INR',
     cardType: 'digital_pass',
     category: 'plan',
+    compatibleProfileCategories: ['adult', 'kid'],
+    isDefault: false,
     fulfillmentType: 'self_print',
     badgeText: 'Self-Print',
     features: [
@@ -1313,7 +1489,53 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
       'Unlimited Profile Updates',
     ],
     showOnShop: true,
-    sortOrder: 9,
+    sortOrder: 5,
+    active: true,
+  },
+  {
+    id: 'prod_metal_nfc',
+    name: 'LIFORA Executive Metal Health ID',
+    tagline: 'Precision Brushed Steel NFC + QR Card',
+    description:
+      'Laser-etched brushed steel NFC & QR medical credential built for extreme durability and dispatched to your registered address.',
+    price: 1299,
+    currency: 'INR',
+    cardType: 'metal_nfc',
+    category: 'card',
+    compatibleProfileCategories: ['adult'],
+    isDefault: false,
+    fulfillmentType: 'dispatched',
+    badgeText: 'Executive Metal',
+    features: [
+      'Anodized Steel Core',
+      'Priority Printing & Dispatch',
+      '24/7 Instant Credential Revocation',
+    ],
+    showOnShop: true,
+    sortOrder: 6,
+    active: true,
+  },
+  {
+    id: 'prod_family_pack',
+    name: 'LIFORA Family Care Pack (4 Cards)',
+    tagline: 'Complete Family Protection Bundle',
+    description:
+      'Four linked smart Health ID cards for parents, children, and senior dependents, printed and dispatched to your registered address.',
+    price: 1699,
+    currency: 'INR',
+    cardType: 'family_pack',
+    category: 'card',
+    compatibleProfileCategories: ['adult', 'kid'],
+    isDefault: false,
+    fulfillmentType: 'dispatched',
+    badgeText: '4-Card Bundle',
+    features: [
+      '4 Independent Patient Profiles',
+      'Printed & Dispatched to Registered Address',
+      'Priority Customer Support',
+    ],
+    showOnShop: true,
+    sortOrder: 7,
     active: true,
   },
   {
@@ -1326,6 +1548,8 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
     currency: 'INR',
     cardType: 'digital_pass',
     category: 'plan',
+    compatibleProfileCategories: ['all'],
+    isDefault: false,
     fulfillmentType: 'self_print',
     badgeText: '3-Day Free Trial',
     features: [
@@ -1334,8 +1558,50 @@ export const DEFAULT_PRODUCTS: ProductItem[] = [
       'Auto-Expires After 3 Days',
     ],
     showOnShop: true,
-    sortOrder: 10,
+    sortOrder: 8,
     active: true,
+  },
+  {
+    id: 'prod_patient_tag',
+    name: 'LIFORA Patient Tag',
+    tagline: 'Senior, Alzheimer’s & Chronic Care Smart Tag',
+    description:
+      'Legacy senior and chronic care smart tag record preserved for existing orders.',
+    price: 499,
+    currency: 'INR',
+    cardType: 'patient_tag',
+    category: 'tag',
+    compatibleProfileCategories: ['adult'],
+    legacyOnly: true,
+    fulfillmentType: 'dispatched',
+    badgeText: 'Clinical Care (Legacy)',
+    features: [
+      'High-Contrast Medical Emblem + Dual QR & NFC',
+      'Displays Conditions, Daily Meds & Doctor Info',
+      'Links Directly to Family Caregiver Numbers',
+    ],
+    showOnShop: false,
+    sortOrder: 90,
+    active: false,
+  },
+  {
+    id: 'prod_find_owner_tag',
+    name: 'LIFORA Find My Owner Tag (Legacy)',
+    tagline: 'Legacy Recovery Tag Record',
+    description:
+      'Legacy tag product retained solely for backwards compatibility with existing historical orders.',
+    price: 349,
+    currency: 'INR',
+    cardType: 'find_owner_tag',
+    category: 'tag',
+    compatibleProfileCategories: [],
+    legacyOnly: true,
+    fulfillmentType: 'dispatched',
+    badgeText: 'Legacy Record',
+    features: ['Legacy compatibility record'],
+    showOnShop: false,
+    sortOrder: 99,
+    active: false,
   },
 ];
 
@@ -1480,13 +1746,88 @@ export const LEGACY_BUILT_IN_TEMPLATE_IDS = new Set([
 export const DEFAULT_CARD_TEMPLATES: CardTemplate[] = [
   {
     id: 'tpl_lifora_signature',
-    name: 'Signature Emergency Card (Circle Photo & Emergency Bar)',
+    name: 'LIFORA Smart Health ID (Adult Signature)',
+    profileCategory: 'adult',
+    linkedProductIds: ['prod_nfc_pvc', 'prod_self_print_499', 'prod_metal_nfc', 'prod_family_pack'],
+    qrPosition: 'right',
     accentColor: '#354BFF',
     secondaryColor: '#0C236B',
     backgroundStyle: 'signature_emergency',
     showCaduceus: true,
     showHexPattern: true,
     showPlusPattern: true,
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: 'tpl_lifora_kids',
+    name: 'LIFORA Kids Health ID (Child Safety)',
+    profileCategory: 'kid',
+    linkedProductIds: ['prod_kids_tag', 'prod_self_print_499'],
+    qrPosition: 'right',
+    accentColor: '#0284C7',
+    secondaryColor: '#1E3A8A',
+    backgroundStyle: 'kids_safety',
+    showCaduceus: false,
+    showHexPattern: true,
+    showPlusPattern: true,
+    customTexts: {
+      sashLine1: 'KIDS SAFETY',
+      sashLine2: 'HEALTH ID',
+      scanLine1: 'SCAN TO CONTACT',
+      scanLine2: 'PARENT / GUARDIAN',
+      backHeaderTitle: 'LIFORA™ KIDS SAFETY & MEDICAL SUMMARY',
+      backNameLabel: 'CHILD FULL NAME',
+      backEmergencyTitle: 'PARENT / GUARDIAN EMERGENCY CONTACT',
+    },
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: 'tpl_lifora_pet',
+    name: 'LIFORA Pet Tag (Collar & Recovery)',
+    profileCategory: 'pet',
+    linkedProductIds: ['prod_pet_tag'],
+    qrPosition: 'right',
+    accentColor: '#059669',
+    secondaryColor: '#064E3B',
+    backgroundStyle: 'pet_tag',
+    showCaduceus: false,
+    showHexPattern: false,
+    showPlusPattern: false,
+    customTexts: {
+      sashLine1: 'PET RECOVERY',
+      sashLine2: 'SCAN IF FOUND',
+      scanLine1: 'SCAN IF PET FOUND',
+      scanLine2: 'CALL OWNER IMMEDIATELY',
+      backHeaderTitle: 'LIFORA™ PET CARE & RECOVERY SUMMARY',
+      backNameLabel: 'PET NAME & BREED',
+      backEmergencyTitle: 'PET OWNER CONTACT',
+    },
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: 'tpl_lifora_helmet',
+    name: 'LIFORA Helmet Sticker / Tag (Rider ICE)',
+    profileCategory: 'helmet',
+    linkedProductIds: ['prod_helmet_tag'],
+    qrPosition: 'right',
+    accentColor: '#EA580C',
+    secondaryColor: '#111827',
+    backgroundStyle: 'helmet_sticker',
+    showCaduceus: false,
+    showHexPattern: false,
+    showPlusPattern: true,
+    customTexts: {
+      sashLine1: 'HELMET ICE',
+      sashLine2: 'RIDER SAFETY',
+      scanLine1: 'SCAN IN EMERGENCY',
+      scanLine2: 'VIEW RIDER ICE & BLOOD',
+      backHeaderTitle: 'LIFORA™ HELMET RIDER EMERGENCY DECAL',
+      backNameLabel: 'RIDER / OWNER NAME',
+      backEmergencyTitle: 'PRIMARY RIDER EMERGENCY CONTACT (ICE)',
+    },
     enabled: true,
     isDefault: true,
   },

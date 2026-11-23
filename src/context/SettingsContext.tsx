@@ -7,6 +7,7 @@ import {
   DEFAULT_CARD_FOOTER,
   DEFAULT_CARD_TEMPLATE_ID,
   DEFAULT_CARD_TEMPLATES,
+  DEFAULT_CATEGORY_FIELD_CONFIGS,
   DEFAULT_FORM_POLICIES,
   DEFAULT_GLOBAL_CONFIG,
   DEFAULT_PAYMENT_CONFIG,
@@ -17,6 +18,7 @@ import {
   type BrandingConfig,
   type CardFooterConfig,
   type CardTemplate,
+  type CategoryFieldConfigs,
   type FormPoliciesConfig,
   type GlobalSystemConfig,
   type PaymentMethodsConfig,
@@ -73,12 +75,19 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 : p.cardType === 'digital_pass'
                   ? 'plan'
                   : 'card');
+            const legacyOnly = Boolean(p.legacyOnly ?? fallback?.legacyOnly);
             return {
               ...p,
               category: inferredCategory,
+              compatibleProfileCategories:
+                Array.isArray(p.compatibleProfileCategories)
+                  ? p.compatibleProfileCategories
+                  : fallback?.compatibleProfileCategories ?? ['adult'],
+              isDefault: typeof p.isDefault === 'boolean' ? p.isDefault : Boolean(fallback?.isDefault),
+              legacyOnly,
               tagline: p.tagline ?? fallback?.tagline,
               badgeText: p.badgeText ?? fallback?.badgeText,
-              showOnShop: p.showOnShop !== false,
+              showOnShop: legacyOnly ? false : p.showOnShop !== false,
               sortOrder: typeof p.sortOrder === 'number' ? p.sortOrder : (fallback?.sortOrder ?? 50),
               fulfillmentType: (
                 p.fulfillmentType ||
@@ -174,6 +183,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             });
           }
           if (id === 'form_policies') {
+            const rawCats = (payload.categoryFieldConfigs || {}) as Partial<CategoryFieldConfigs>;
             setFormPolicies({
               mandatoryFields: {
                 ...DEFAULT_FORM_POLICIES.mandatoryFields,
@@ -189,6 +199,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                   ...DEFAULT_FORM_POLICIES.cardEditPolicy!.editableElements,
                   ...(payload.cardEditPolicy?.editableElements || {}),
                 },
+              },
+              categoryFieldConfigs: {
+                adult: Array.isArray(rawCats.adult) && rawCats.adult.length > 0 ? rawCats.adult : DEFAULT_CATEGORY_FIELD_CONFIGS.adult,
+                kid: Array.isArray(rawCats.kid) && rawCats.kid.length > 0 ? rawCats.kid : DEFAULT_CATEGORY_FIELD_CONFIGS.kid,
+                pet: Array.isArray(rawCats.pet) && rawCats.pet.length > 0 ? rawCats.pet : DEFAULT_CATEGORY_FIELD_CONFIGS.pet,
+                helmet: Array.isArray(rawCats.helmet) && rawCats.helmet.length > 0 ? rawCats.helmet : DEFAULT_CATEGORY_FIELD_CONFIGS.helmet,
               },
             });
           }
@@ -224,13 +240,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       collection(db, 'card_templates'),
       (snap) => {
         if (!snap.empty) {
+          const defTplMap = new Map(DEFAULT_CARD_TEMPLATES.map((t) => [t.id, t]));
           const mapped: CardTemplate[] = snap.docs
             .map((d) => d.data() as CardTemplate)
             .filter((tpl) => !LEGACY_BUILT_IN_TEMPLATE_IDS.has(tpl.id))
-            .map((tpl) => ({
-              ...tpl,
-              enabled: tpl.enabled !== false,
-            }));
+            .map((tpl) => {
+              const fallback = defTplMap.get(tpl.id);
+              return {
+                ...tpl,
+                profileCategory: tpl.profileCategory ?? fallback?.profileCategory ?? 'adult',
+                linkedProductIds: tpl.linkedProductIds ?? fallback?.linkedProductIds,
+                qrPosition: tpl.qrPosition ?? fallback?.qrPosition ?? 'right',
+                enabled: tpl.enabled !== false,
+              };
+            });
           const seenIds = new Set(mapped.map((m) => m.id));
           for (const defTpl of DEFAULT_CARD_TEMPLATES) {
             if (!seenIds.has(defTpl.id)) {
@@ -264,11 +287,31 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         } else {
           const existingProdMap = new Map(prodSnap.docs.map((d) => [d.id, d.data() as ProductItem]));
           for (const defProd of DEFAULT_PRODUCTS) {
-            if (!existingProdMap.has(defProd.id)) {
+            const existingProd = existingProdMap.get(defProd.id);
+            if (!existingProd) {
               await setDoc(doc(db, 'products', defProd.id), {
                 ...defProd,
                 updatedAt: serverTimestamp(),
               });
+            } else if (!Array.isArray(existingProd.compatibleProfileCategories)) {
+              const patch: Record<string, unknown> = {
+                ...existingProd,
+                compatibleProfileCategories: defProd.compatibleProfileCategories ?? ['adult'],
+                isDefault: Boolean(defProd.isDefault),
+                legacyOnly: Boolean(defProd.legacyOnly),
+                updatedAt: serverTimestamp(),
+              };
+              if (defProd.id === 'prod_nfc_pvc') {
+                patch.price = 499;
+                patch.isDefault = true;
+                patch.badgeText = defProd.badgeText;
+              }
+              if (defProd.legacyOnly) {
+                patch.legacyOnly = true;
+                patch.showOnShop = false;
+                patch.active = false;
+              }
+              await setDoc(doc(db, 'products', defProd.id), patch);
             }
           }
         }
@@ -294,10 +337,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 ...tpl,
                 updatedAt: serverTimestamp(),
               });
-            } else if (!existingSig.isDefault) {
+            } else if (!existingSig.isDefault || !existingSig.profileCategory) {
               await setDoc(doc(db, 'card_templates', tpl.id), {
                 ...existingSig,
                 isDefault: true,
+                profileCategory: existingSig.profileCategory || tpl.profileCategory,
+                linkedProductIds: existingSig.linkedProductIds || tpl.linkedProductIds,
+                qrPosition: existingSig.qrPosition || tpl.qrPosition,
                 updatedAt: serverTimestamp(),
               });
             }
@@ -327,6 +373,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               })
             )
         );
+        const existingFormPolicies = existingDocs.get('form_policies')?.payload as
+          | FormPoliciesConfig
+          | undefined;
+        if (existingFormPolicies && !existingFormPolicies.categoryFieldConfigs) {
+          await setDoc(doc(db, 'app_settings', 'form_policies'), {
+            id: 'form_policies',
+            scope: 'operational',
+            payload: {
+              ...existingFormPolicies,
+              categoryFieldConfigs: DEFAULT_CATEGORY_FIELD_CONFIGS,
+            },
+            updatedBy: firebaseUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
         const existingBranding = existingDocs.get('branding')?.payload as BrandingConfig | undefined;
         if (
           existingBranding &&

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Baby,
   Bell,
   Calendar,
   Check,
@@ -13,10 +15,12 @@ import {
   Eye,
   FileText,
   Folder,
+  HardHat,
   HeartPulse,
   LifeBuoy,
   Lock,
   LogOut,
+  PawPrint,
   Plus,
   Power,
   Printer,
@@ -26,8 +30,10 @@ import {
   Shield,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -35,7 +41,6 @@ import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
 import {
-  createOrderAndCard,
   createSupportTicket,
   deleteCustomerAccountPermanently,
   deleteCustomerPendingOrder,
@@ -51,7 +56,9 @@ import {
   maskPanNumber,
   replyToSupportTicket,
   toggleCustomerCardDisabled,
+  updateCustomerOrderPaymentResult,
   updateCustomerPatientFields,
+  upsertOrderForPatientCheckout,
   upsertPatientProfile,
 } from '../lib/firestoreApi';
 import { formatProductTypeLabel } from '../lib/shopProductAssets';
@@ -59,11 +66,15 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
   DEFAULT_CARD_VISIBILITY_SETTINGS,
+  DEFAULT_CATEGORY_FIELD_CONFIGS,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   MAX_MEDICAL_FILE_BYTES,
+  PROFILE_CATEGORY_OPTIONS,
   VISIBILITY_FIELD_LABELS,
   formatPaymentMethodLabel,
+  getDefaultTemplateIdForCategory,
+  getProfileCategoryLabel,
   getTrialRemainingLabel,
   isPaidOrderStatus,
   isPatientPlanActive,
@@ -71,13 +82,17 @@ import {
   isValidUpiId,
   type CardRecord,
   type CardVisibilitySettings,
+  type CategoryFieldDefinition,
   type EmergencyContact,
+  type FulfillmentStage,
   type HealthInsurancePolicy,
   type IdentityDocMeta,
   type MedicalFolder,
   type OrderRecord,
   type PatientProfile,
   type PatientVisibilitySettings,
+  type ProductItem,
+  type ProfileCategory,
   type SupportTicket,
 } from '../types/lifora';
 import { CardArtworkStudio } from './CardArtworkStudio';
@@ -281,12 +296,34 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   };
 
+  // Create New Profile Category Selection Modal (Default MUST be SELECT = '')
+  const [showCreateCategoryModal, setShowCreateCategoryModal] = useState(false);
+  const [newProfileCategory, setNewProfileCategory] = useState<'' | ProfileCategory>('');
+  const [createCategoryError, setCreateCategoryError] = useState<string | null>(null);
+
+  // Copy Information From Existing Profile state
+  const [showCopyProfilePanel, setShowCopyProfilePanel] = useState(false);
+  const [copySourcePatientId, setCopySourcePatientId] = useState('');
+  const [copyGroupAddress, setCopyGroupAddress] = useState(true);
+  const [copyGroupEmergency, setCopyGroupEmergency] = useState(true);
+  const [copyGroupContact, setCopyGroupContact] = useState(true);
+  const [copyPendingConfirmOverwrite, setCopyPendingConfirmOverwrite] = useState(false);
+
+  // Product Selection Confirmation Popup (before checkout / after Send Card for Approval / on Pay Now)
+  const [showProductConfirmPopup, setShowProductConfirmPopup] = useState(false);
+  const [popupProductId, setPopupProductId] = useState<string>('');
+  const [popupPatientId, setPopupPatientId] = useState<string>('');
+  const checkoutFormRef = useRef<HTMLFormElement | null>(null);
+
   // Patient form state
   const [formState, setFormState] = useState({
+    profileCategory: 'adult' as ProfileCategory,
     fullName: '',
     dateOfBirth: '',
     gender: 'Prefer not to say',
     bloodGroup: 'O+',
+    mobileNumber: '',
+    emailAddress: '',
     photoUrl: '',
     allergies: '',
     conditions: '',
@@ -299,6 +336,31 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     hospitalPhone: '',
     ambulanceNumber: '108',
     address: '',
+    city: '',
+    state: '',
+    pinCode: '',
+    // Kid specific
+    guardianName: '',
+    guardianRelation: '',
+    guardianPhone: '',
+    guardianAltPhone: '',
+    schoolName: '',
+    // Pet specific
+    petType: 'Dog',
+    petBreed: '',
+    petColor: '',
+    petMicrochipOrId: '',
+    vaccinationDetails: '',
+    vetName: '',
+    vetPhone: '',
+    ownerName: '',
+    // Helmet specific
+    helmetType: '',
+    helmetBrand: '',
+    helmetColor: '',
+    helmetSerialNumber: '',
+    emergencyInstructions: '',
+    customCategoryFields: {} as Record<string, string>,
     aadhaarNumber: '',
     panNumber: '',
     aadhaarDoc: null as IdentityDocMeta | null,
@@ -316,13 +378,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const [conditionItems, setConditionItems] = useState<string[]>(['']);
   const [medicationItems, setMedicationItems] = useState<string[]>(['']);
 
-  // Order form state
+  // Order form state — exclude legacyOnly & find_owner_tag from active customer purchases
   const activeProducts = useMemo(
-    () => products.filter((p) => p.active !== false),
+    () =>
+      products.filter(
+        (p) => p.active !== false && !p.legacyOnly && p.cardType !== 'find_owner_tag'
+      ),
     [products]
   );
   const [selectedProductId, setSelectedProductId] = useState(
-    () => products.find((p) => p.active !== false)?.id || ''
+    () =>
+      products.find(
+        (p) => p.active !== false && !p.legacyOnly && p.cardType !== 'find_owner_tag' && p.isDefault
+      )?.id ||
+      products.find((p) => p.active !== false && !p.legacyOnly && p.cardType !== 'find_owner_tag')?.id ||
+      ''
   );
   const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'cashfree' | 'google_pay' | 'upi_id'>('razorpay');
   const [transactionRef, setTransactionRef] = useState('');
@@ -501,8 +571,79 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   }, [latestCustomerActiveId]);
 
+  const isProductCompatibleWithCategory = (
+    product: ProductItem,
+    category: ProfileCategory
+  ): boolean => {
+    if (product.legacyOnly || product.cardType === 'find_owner_tag') return false;
+    const compat = product.compatibleProfileCategories;
+    if (!compat || compat.length === 0) return true;
+    return compat.includes('all') || compat.includes(category);
+  };
+
+  const getCompatibleProductsForCategory = (category: ProfileCategory): ProductItem[] => {
+    const matched = activeProducts.filter((p) => isProductCompatibleWithCategory(p, category));
+    return matched;
+  };
+
+  const getDefaultProductForCategory = (category: ProfileCategory): ProductItem | null => {
+    const compat = getCompatibleProductsForCategory(category);
+    if (compat.length === 0) return null;
+    const explicitNonTrialDefault = compat.find(
+      (p) => p.isDefault && !p.id.includes('trial') && p.price > 0
+    );
+    if (explicitNonTrialDefault) return explicitNonTrialDefault;
+    const explicitDefault = compat.find((p) => p.isDefault);
+    if (explicitDefault) return explicitDefault;
+    if (category === 'adult') {
+      const adult499 = compat.find((p) => p.id === 'prod_nfc_pvc');
+      if (adult499) return adult499;
+    }
+    return compat[0] || null;
+  };
+
+  const activePatientCategory: ProfileCategory = activePatient?.profileCategory || 'adult';
+  const categoryCompatibleProducts = useMemo(
+    () => getCompatibleProductsForCategory(activePatientCategory),
+    [activeProducts, activePatientCategory]
+  );
+
+  const openProductConfirmationForPatient = (targetPatient?: PatientProfile | null) => {
+    const pat = targetPatient || activePatient;
+    if (!pat) {
+      setShowCreateCategoryModal(true);
+      setNewProfileCategory('');
+      setCreateCategoryError(null);
+      return;
+    }
+    const cat: ProfileCategory = pat.profileCategory || 'adult';
+    const compat = getCompatibleProductsForCategory(cat);
+    const openOrder = orders.find(
+      (o) =>
+        o.patientId === pat.id &&
+        (o.status === 'pending' || o.status === 'payment_failed' || o.status === 'cancelled')
+    );
+    const defaultProd = getDefaultProductForCategory(cat);
+    const initialProdId =
+      (openOrder && compat.some((p) => p.id === openOrder.productId)
+        ? openOrder.productId
+        : null) ||
+      (compat.some((p) => p.id === selectedProductId) ? selectedProductId : null) ||
+      defaultProd?.id ||
+      compat[0]?.id ||
+      '';
+
+    setSelectedPatientId(pat.id);
+    setPopupPatientId(pat.id);
+    setPopupProductId(initialProdId);
+    if (initialProdId) setSelectedProductId(initialProdId);
+    setTab('orders');
+    setShowProductConfirmPopup(true);
+  };
+
   useEffect(() => {
-    if (activeProducts.length === 0) {
+    const pool = categoryCompatibleProducts.length > 0 ? categoryCompatibleProducts : activeProducts;
+    if (pool.length === 0) {
       if (selectedProductId !== '') setSelectedProductId('');
       return;
     }
@@ -517,13 +658,17 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     } catch {
       // Ignore storage access errors
     }
-    if (!activeProducts.some((p) => p.id === selectedProductId)) {
-      setSelectedProductId(activeProducts[0].id);
+    if (!pool.some((p) => p.id === selectedProductId)) {
+      const def = getDefaultProductForCategory(activePatientCategory) || pool[0];
+      setSelectedProductId(def.id);
     }
-  }, [activeProducts, selectedProductId]);
+  }, [activeProducts, categoryCompatibleProducts, activePatientCategory, selectedProductId]);
 
   const selectedProduct =
-    activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0] || null;
+    categoryCompatibleProducts.find((p) => p.id === selectedProductId) ||
+    getDefaultProductForCategory(activePatientCategory) ||
+    categoryCompatibleProducts[0] ||
+    null;
   const publicProfilePath = activePatient ? `/p/${activePatient.publicSlug}` : '';
   const publicProfileFullUrl =
     typeof window !== 'undefined' && activePatient
@@ -556,11 +701,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   useEffect(() => {
     if (!activePatient) return;
     setProfileError(null);
+    setCopyPendingConfirmOverwrite(false);
     setFormState({
+      profileCategory: activePatient.profileCategory || 'adult',
       fullName: activePatient.fullName || '',
       dateOfBirth: activePatient.dateOfBirth || '',
       gender: activePatient.gender || 'Prefer not to say',
-      bloodGroup: activePatient.bloodGroup || 'O+',
+      bloodGroup: activePatient.bloodGroup || (activePatient.profileCategory === 'pet' ? '' : 'O+'),
+      mobileNumber: activePatient.mobileNumber || '',
+      emailAddress: activePatient.emailAddress || '',
       photoUrl: activePatient.photoUrl || '',
       allergies: activePatient.allergies || '',
       conditions: activePatient.conditions || '',
@@ -573,6 +722,28 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       hospitalPhone: activePatient.hospitalPhone || '',
       ambulanceNumber: activePatient.ambulanceNumber || '108',
       address: activePatient.address || '',
+      city: activePatient.city || '',
+      state: activePatient.state || '',
+      pinCode: activePatient.pinCode || '',
+      guardianName: activePatient.guardianName || '',
+      guardianRelation: activePatient.guardianRelation || '',
+      guardianPhone: activePatient.guardianPhone || '',
+      guardianAltPhone: activePatient.guardianAltPhone || '',
+      schoolName: activePatient.schoolName || '',
+      petType: activePatient.petType || 'Dog',
+      petBreed: activePatient.petBreed || '',
+      petColor: activePatient.petColor || '',
+      petMicrochipOrId: activePatient.petMicrochipOrId || '',
+      vaccinationDetails: activePatient.vaccinationDetails || '',
+      vetName: activePatient.vetName || '',
+      vetPhone: activePatient.vetPhone || '',
+      ownerName: activePatient.ownerName || '',
+      helmetType: activePatient.helmetType || '',
+      helmetBrand: activePatient.helmetBrand || '',
+      helmetColor: activePatient.helmetColor || '',
+      helmetSerialNumber: activePatient.helmetSerialNumber || '',
+      emergencyInstructions: activePatient.emergencyInstructions || '',
+      customCategoryFields: { ...(activePatient.customCategoryFields || {}) },
       aadhaarNumber: activePatient.aadhaarNumber || '',
       panNumber: activePatient.panNumber || '',
       aadhaarDoc: activePatient.aadhaarDoc ?? null,
@@ -1023,23 +1194,50 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     }
   };
 
-  const handleCreateNewProfile = async () => {
+  const handleCreateNewProfile = () => {
     if (!firebaseUser) return;
+    setCreateCategoryError(null);
+    setNewProfileCategory('');
+    setShowCreateCategoryModal(true);
+  };
+
+  const handleConfirmCreateProfileWithCategory = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!firebaseUser) return;
+    if (!newProfileCategory) {
+      setCreateCategoryError('Please select a profile category (Adult, Kid, Pet, or Helmet Sticker / Tag) before continuing.');
+      return;
+    }
+
     setBusy(true);
     setStatusMsg(null);
     setProfileError(null);
+    setCreateCategoryError(null);
     try {
+      const cat: ProfileCategory = newProfileCategory;
       const newId = makeId('pat');
+      const defaultName =
+        cat === 'adult'
+          ? userProfile?.displayName || 'New Adult Profile'
+          : cat === 'kid'
+            ? 'New Kid Profile'
+            : cat === 'pet'
+              ? 'New Pet Profile'
+              : 'New Helmet Tag';
+      const defaultTpl = getDefaultTemplateIdForCategory(cat);
       const created = await upsertPatientProfile(
         {
           id: newId,
           ownerId: firebaseUser.uid,
           publicSlug: makeSlug(),
           cardSerial: makeCardSerial(),
-          fullName: userProfile?.displayName || 'New Patient',
+          profileCategory: cat,
+          fullName: defaultName,
           dateOfBirth: '',
           gender: 'Prefer not to say',
-          bloodGroup: 'O+',
+          bloodGroup: cat === 'pet' ? '' : cat === 'helmet' ? '' : 'O+',
+          mobileNumber: cat === 'adult' || cat === 'helmet' ? userProfile?.phone || '' : '',
+          emailAddress: firebaseUser.email || '',
           photoUrl: '',
           allergies: '',
           conditions: '',
@@ -1053,6 +1251,28 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           hospitalPhone: '',
           ambulanceNumber: '108',
           address: '',
+          city: '',
+          state: '',
+          pinCode: '',
+          guardianName: cat === 'kid' ? userProfile?.displayName || '' : '',
+          guardianPhone: cat === 'kid' ? userProfile?.phone || '' : '',
+          guardianAltPhone: '',
+          guardianRelation: cat === 'kid' ? 'Parent' : '',
+          schoolName: '',
+          petType: cat === 'pet' ? 'Dog' : '',
+          petBreed: '',
+          petColor: '',
+          petMicrochipOrId: '',
+          vaccinationDetails: '',
+          vetName: '',
+          vetPhone: '',
+          ownerName: cat === 'pet' ? userProfile?.displayName || '' : '',
+          helmetType: '',
+          helmetBrand: '',
+          helmetColor: '',
+          helmetSerialNumber: '',
+          emergencyInstructions: '',
+          customCategoryFields: {},
           aadhaarNumber: '',
           panNumber: '',
           aadhaarDoc: null,
@@ -1063,7 +1283,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           publicVaultFolderIds: [],
           publicVisible: true,
           cardStatus: 'pending_payment',
-          templateId: 'tpl_lifora_signature',
+          templateId: defaultTpl,
           approvalRequested: false,
           visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
           cardVisibilitySettings: { ...DEFAULT_CARD_VISIBILITY_SETTINGS },
@@ -1071,15 +1291,139 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         },
         true,
         role,
-        undefined,
+        `Created ${getProfileCategoryLabel(cat)} profile`,
         formPolicies.publicMandatoryFields
       );
+      setShowCreateCategoryModal(false);
+      setNewProfileCategory('');
       setSelectedPatientId(created.id);
+      const defProd = getDefaultProductForCategory(cat);
+      if (defProd) setSelectedProductId(defProd.id);
       setTab('profile');
-      setStatusMsg('Created new patient profile. Complete all required medical details below.');
+      setStatusMsg(
+        `Created new ${getProfileCategoryLabel(cat)} profile with automatic template. Complete the details below or copy address & contacts from an existing profile.`
+      );
     } finally {
       setBusy(false);
     }
+  };
+
+  const otherCopySourcePatients = useMemo(
+    () => patients.filter((p) => p.id !== activePatient?.id),
+    [patients, activePatient?.id]
+  );
+
+  const selectedCopySource =
+    otherCopySourcePatients.find((p) => p.id === copySourcePatientId) ||
+    otherCopySourcePatients[0] ||
+    null;
+
+  const hasOverwriteConflictForCopy = (): boolean => {
+    if (!selectedCopySource) return false;
+    const cat = formState.profileCategory;
+    if (copyGroupAddress) {
+      if (
+        (formState.address.trim() && selectedCopySource.address?.trim()) ||
+        (formState.city.trim() && selectedCopySource.city?.trim()) ||
+        (formState.state.trim() && selectedCopySource.state?.trim()) ||
+        (formState.pinCode.trim() && selectedCopySource.pinCode?.trim())
+      ) {
+        return true;
+      }
+    }
+    if (
+      copyGroupEmergency &&
+      formState.emergencyContacts.some((c) => c.name.trim() || c.phone.trim()) &&
+      (selectedCopySource.emergencyContacts || []).some((c) => c.name.trim() || c.phone.trim())
+    ) {
+      return true;
+    }
+    if (copyGroupContact) {
+      if (cat === 'kid' && (formState.guardianName.trim() || formState.guardianPhone.trim())) {
+        return true;
+      }
+      if (cat === 'pet' && (formState.ownerName.trim() || formState.mobileNumber.trim())) {
+        return true;
+      }
+      if ((cat === 'adult' || cat === 'helmet') && (formState.mobileNumber.trim() || formState.emailAddress.trim())) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const applyCopyFromExistingProfile = (confirmedOverwrite = false) => {
+    if (!selectedCopySource) return;
+    if (!copyGroupAddress && !copyGroupEmergency && !copyGroupContact) {
+      setProfileError('Select at least one compatible information group to copy.');
+      return;
+    }
+    if (!confirmedOverwrite && hasOverwriteConflictForCopy()) {
+      setCopyPendingConfirmOverwrite(true);
+      return;
+    }
+    const cat = formState.profileCategory;
+    const srcPrimaryContact = selectedCopySource.emergencyContacts?.[0];
+    setFormState((prev) => {
+      const next = { ...prev };
+      if (copyGroupAddress) {
+        if (selectedCopySource.address) next.address = selectedCopySource.address;
+        if (selectedCopySource.city) next.city = selectedCopySource.city;
+        if (selectedCopySource.state) next.state = selectedCopySource.state;
+        if (selectedCopySource.pinCode) next.pinCode = selectedCopySource.pinCode;
+      }
+      if (copyGroupEmergency && (selectedCopySource.emergencyContacts || []).length > 0) {
+        next.emergencyContacts = selectedCopySource.emergencyContacts!.slice(0, 2).map((c) => ({
+          name: c.name || '',
+          relation: cat === 'pet' ? '' : c.relation || '',
+          phone: c.phone || '',
+        }));
+      }
+      if (copyGroupContact) {
+        const srcOwnerName =
+          selectedCopySource.ownerName ||
+          selectedCopySource.guardianName ||
+          (selectedCopySource.profileCategory !== 'pet' ? selectedCopySource.fullName : '') ||
+          srcPrimaryContact?.name ||
+          '';
+        const srcPhone =
+          selectedCopySource.mobileNumber ||
+          selectedCopySource.guardianPhone ||
+          srcPrimaryContact?.phone ||
+          '';
+        const srcAltPhone = selectedCopySource.guardianAltPhone || '';
+        const srcEmail = selectedCopySource.emailAddress || '';
+        if (cat === 'kid') {
+          if (srcOwnerName) next.guardianName = srcOwnerName;
+          if (srcPhone) next.guardianPhone = srcPhone;
+          if (srcAltPhone) next.guardianAltPhone = srcAltPhone;
+          if (!next.guardianRelation) next.guardianRelation = 'Parent';
+        } else if (cat === 'pet') {
+          if (srcOwnerName) next.ownerName = srcOwnerName;
+          if (srcPhone) next.mobileNumber = srcPhone;
+          if (srcAltPhone) next.guardianAltPhone = srcAltPhone;
+          if (srcEmail) next.emailAddress = srcEmail;
+        } else {
+          if (srcPhone) next.mobileNumber = srcPhone;
+          if (srcAltPhone) next.guardianAltPhone = srcAltPhone;
+          if (srcEmail) next.emailAddress = srcEmail;
+        }
+      }
+      return next;
+    });
+    setCopyPendingConfirmOverwrite(false);
+    setShowCopyProfilePanel(false);
+    setStatusMsg(
+      `Copied selected compatible details from "${selectedCopySource.fullName}" into this ${getProfileCategoryLabel(cat)} profile (records remain completely independent). Review and click "Save Medical Profile".`
+    );
+  };
+
+  const getCategoryFieldDefinitions = (category: ProfileCategory): CategoryFieldDefinition[] => {
+    const configured = formPolicies.categoryFieldConfigs?.[category];
+    if (Array.isArray(configured) && configured.length > 0) {
+      return [...configured].sort((a, b) => (a.order || 0) - (b.order || 0));
+    }
+    return DEFAULT_CATEGORY_FIELD_CONFIGS[category] || [];
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -1088,15 +1432,30 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setProfileError(null);
     setStatusMsg(null);
 
+    const cat: ProfileCategory = formState.profileCategory || activePatient?.profileCategory || 'adult';
+    const catFieldDefs = getCategoryFieldDefinitions(cat);
+    const catFieldMap = new Map(catFieldDefs.map((f) => [f.key, f]));
+    const isCatReq = (key: string, defaultReq: boolean) => {
+      const def = catFieldMap.get(key);
+      if (!def) return defaultReq;
+      if (def.visible === false) return false;
+      return Boolean(def.required);
+    };
+    const isCatVisible = (key: string, fallback = true) => {
+      const def = catFieldMap.get(key);
+      return def ? def.visible !== false : fallback;
+    };
+
     const cleanContacts = formState.emergencyContacts
       .slice(0, 2)
       .filter((c) => c.name.trim() || c.phone.trim());
     const mergedAllergies = joinCsvEntries(allergyItems);
     const mergedConditions = joinCsvEntries(conditionItems);
     const mergedMedications = joinCsvEntries(medicationItems);
-    const cleanAadhaar = formState.aadhaarNumber.replace(/[\s-]+/g, '').trim().slice(0, 20);
-    const cleanPan = formState.panNumber.replace(/\s+/g, '').toUpperCase().trim().slice(0, 20);
-    const cleanInsurances = formState.hasHealthInsurance
+    const isAdultOrKid = cat === 'adult' || cat === 'kid';
+    const cleanAadhaar = isAdultOrKid ? formState.aadhaarNumber.replace(/[\s-]+/g, '').trim().slice(0, 20) : '';
+    const cleanPan = isAdultOrKid ? formState.panNumber.replace(/\s+/g, '').toUpperCase().trim().slice(0, 20) : '';
+    const cleanInsurances = isAdultOrKid && formState.hasHealthInsurance
       ? formState.healthInsurances
           .map((pol) => ({
             ...pol,
@@ -1119,39 +1478,55 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           )
       : [];
 
-    // Enforce global Mandatory Field Policies configured by Admin / Super Admin
     const mf = formPolicies.mandatoryFields;
-    const cleanDoctorName = sanitizeDoctorNameForSave(formState.doctorName);
+    const cleanDoctorName = isAdultOrKid ? sanitizeDoctorNameForSave(formState.doctorName) : '';
     const missingFields: string[] = [];
-    if (mf.fullName && !formState.fullName.trim()) missingFields.push('Patient Full Name');
-    if (mf.bloodGroup && !formState.bloodGroup.trim()) missingFields.push('Blood Group');
-    if (mf.dateOfBirth && !formState.dateOfBirth.trim()) missingFields.push('Date of Birth');
-    if (mf.gender && (!formState.gender.trim() || formState.gender === 'Prefer not to say')) {
-      missingFields.push('Gender');
+
+    if (isCatReq('fullName', true) && !formState.fullName.trim()) {
+      missingFields.push(cat === 'pet' ? 'Pet Name' : cat === 'kid' ? "Child's Full Name" : cat === 'helmet' ? 'Owner / Rider Full Name' : 'Full Name');
     }
-    if (mf.photoUrl && !formState.photoUrl.trim()) missingFields.push('Patient Photo');
-    if (mf.allergies && !mergedAllergies.trim()) missingFields.push('Allergies');
-    if (mf.conditions && !mergedConditions.trim()) missingFields.push('Medical Conditions');
-    if (mf.medications && !mergedMedications.trim()) missingFields.push('Current Medications');
-    if (mf.medicalNotes && !formState.medicalNotes.trim()) missingFields.push('Clinical / Medical Notes');
-    if (mf.emergencyContacts && !cleanContacts.some((c) => c.name.trim() && c.phone.trim())) {
-      missingFields.push('Emergency Contact (Name & Phone)');
+
+    if (cat === 'adult') {
+      if ((isCatReq('bloodGroup', mf.bloodGroup)) && !formState.bloodGroup.trim()) missingFields.push('Blood Group');
+      if (mf.dateOfBirth && isCatVisible('dateOfBirth') && !formState.dateOfBirth.trim()) missingFields.push('Date of Birth');
+      if (mf.gender && isCatVisible('gender') && (!formState.gender.trim() || formState.gender === 'Prefer not to say')) {
+        missingFields.push('Gender');
+      }
+      if (mf.photoUrl && !formState.photoUrl.trim()) missingFields.push('Patient Photo');
+      if (mf.allergies && !mergedAllergies.trim()) missingFields.push('Allergies');
+      if (mf.conditions && !mergedConditions.trim()) missingFields.push('Medical Conditions');
+      if (mf.medications && !mergedMedications.trim()) missingFields.push('Current Medications');
+      if (mf.medicalNotes && !formState.medicalNotes.trim()) missingFields.push('Clinical / Medical Notes');
+      if ((mf.emergencyContacts || isCatReq('emergencyContacts', true)) && !cleanContacts.some((c) => c.name.trim() && c.phone.trim())) {
+        missingFields.push('Emergency Contact (Name & Phone)');
+      }
+      if (mf.doctorDetails && (!cleanDoctorName || !formState.doctorPhone.trim())) missingFields.push('Primary Doctor Name & Phone');
+      if (mf.hospitalDetails && (!formState.hospitalName.trim() || !formState.hospitalPhone.trim())) missingFields.push('Preferred Hospital Name & Phone');
+      if (mf.ambulanceNumber && !formState.ambulanceNumber.trim()) missingFields.push('Ambulance Helpline');
+      if (mf.address && !formState.address.trim()) missingFields.push('Residential / Dispatch Address');
+      if (isCatReq('aadhaarNumber', false) && !cleanAadhaar && !formState.aadhaarDoc) missingFields.push('Aadhaar Number / Upload');
+      if (isCatReq('panNumber', false) && !cleanPan && !formState.panDoc) missingFields.push('PAN Number / Upload');
+    } else if (cat === 'kid') {
+      if (isCatReq('bloodGroup', true) && !formState.bloodGroup.trim()) missingFields.push('Blood Group');
+      if (isCatReq('guardianName', true) && !formState.guardianName.trim()) missingFields.push('Parent / Guardian Name');
+      if (isCatReq('guardianPhone', true) && !formState.guardianPhone.trim()) missingFields.push('Parent / Guardian Mobile Number');
+      if (mf.emergencyContacts && !cleanContacts.some((c) => c.name.trim() && c.phone.trim()) && !formState.guardianPhone.trim()) {
+        missingFields.push('Parent / Emergency Contact');
+      }
+      if (mf.allergies && !mergedAllergies.trim()) missingFields.push('Allergies');
+    } else if (cat === 'pet') {
+      if (isCatReq('petType', true) && !formState.petType.trim()) missingFields.push('Pet Type');
+      if (isCatReq('ownerName', true) && !formState.ownerName.trim()) missingFields.push('Owner Name');
+      if (isCatReq('mobileNumber', true) && !formState.mobileNumber.trim()) missingFields.push('Owner Mobile Number');
+    } else if (cat === 'helmet') {
+      if (isCatReq('mobileNumber', true) && !formState.mobileNumber.trim()) missingFields.push('Rider Mobile Number');
+      if (isCatReq('emergencyContacts', true) && !cleanContacts.some((c) => c.name.trim() && c.phone.trim())) {
+        missingFields.push('Emergency Contact (Name & Phone)');
+      }
     }
-    if (mf.doctorDetails && (!cleanDoctorName || !formState.doctorPhone.trim())) {
-      missingFields.push('Primary Doctor Name & Phone');
-    }
-    if (mf.hospitalDetails && (!formState.hospitalName.trim() || !formState.hospitalPhone.trim())) {
-      missingFields.push('Preferred Hospital Name & Phone');
-    }
-    if (mf.ambulanceNumber && !formState.ambulanceNumber.trim()) missingFields.push('Ambulance Helpline');
-    if (mf.address && !formState.address.trim()) missingFields.push('Residential / Dispatch Address');
-    if (mf.aadhaarNumber && !cleanAadhaar && !formState.aadhaarDoc) {
-      missingFields.push('Aadhaar Card Number or Upload');
-    }
-    if (mf.panNumber && !cleanPan && !formState.panDoc) {
-      missingFields.push('PAN Card Number or Upload');
-    }
+
     if (
+      isAdultOrKid &&
       mf.healthInsurance &&
       (!formState.hasHealthInsurance ||
         cleanInsurances.length === 0 ||
@@ -1159,12 +1534,29 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     ) {
       missingFields.push('Health / Medical Insurance (Company, Policy Number & Expiry Date)');
     }
-
     if (
+      isAdultOrKid &&
       formState.hasHealthInsurance &&
       cleanInsurances.some((p) => !p.insuranceCompany || !p.policyNumber)
     ) {
       missingFields.push('Insurance Company & Policy Number for each added policy');
+    }
+
+    // Check any custom fields marked required by Admin
+    const standardHandledKeys = new Set([
+      'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'mobileNumber', 'emailAddress',
+      'address', 'allergies', 'conditions', 'medications', 'medicalNotes', 'emergencyContacts',
+      'aadhaarNumber', 'panNumber', 'guardianName', 'guardianPhone', 'guardianAltPhone',
+      'guardianRelation', 'schoolName', 'petType', 'petBreed', 'petColor', 'petMicrochipOrId',
+      'vaccinationDetails', 'vetName', 'ownerName', 'helmetType', 'helmetBrand', 'helmetColor',
+      'helmetSerialNumber', 'emergencyInstructions',
+    ]);
+    for (const def of catFieldDefs) {
+      if (!standardHandledKeys.has(def.key) && def.visible !== false && def.required) {
+        if (!String(formState.customCategoryFields[def.key] || '').trim()) {
+          missingFields.push(def.label);
+        }
+      }
     }
 
     if (missingFields.length > 0) {
@@ -1172,17 +1564,36 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       return;
     }
 
+    // Build combined formatted address if structured fields entered
+    const combinedAddress = formState.address.trim() || [formState.city, formState.state, formState.pinCode].filter(Boolean).join(', ');
+    const finalEmergencyContacts =
+      cleanContacts.length > 0
+        ? cleanContacts
+        : cat === 'kid' && formState.guardianPhone.trim()
+          ? [{ name: formState.guardianName.trim() || 'Parent / Guardian', relation: formState.guardianRelation.trim() || 'Parent', phone: formState.guardianPhone.trim() }]
+          : cat === 'pet' && formState.mobileNumber.trim()
+            ? [{ name: formState.ownerName.trim() || 'Pet Owner', relation: 'Owner', phone: formState.mobileNumber.trim() }]
+            : cleanContacts;
+
     setBusy(true);
     try {
-      setFormState((s) => ({
-        ...s,
+      const payload = {
+        ...formState,
+        profileCategory: cat,
+        address: combinedAddress,
+        doctorName: cleanDoctorName,
         allergies: mergedAllergies,
         conditions: mergedConditions,
         medications: mergedMedications,
         aadhaarNumber: cleanAadhaar,
         panNumber: cleanPan,
+        aadhaarDoc: isAdultOrKid ? formState.aadhaarDoc : null,
+        panDoc: isAdultOrKid ? formState.panDoc : null,
+        hasHealthInsurance: isAdultOrKid ? formState.hasHealthInsurance : false,
         healthInsurances: cleanInsurances,
-      }));
+        emergencyContacts: finalEmergencyContacts,
+      };
+      setFormState((s) => ({ ...s, ...payload }));
       if (!activePatient) {
         const newId = makeId('pat');
         const created = await upsertPatientProfile(
@@ -1191,17 +1602,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             ownerId: firebaseUser.uid,
             publicSlug: makeSlug(),
             cardSerial: makeCardSerial(),
-            ...formState,
-            doctorName: cleanDoctorName,
-            allergies: mergedAllergies,
-            conditions: mergedConditions,
-            medications: mergedMedications,
-            aadhaarNumber: cleanAadhaar,
-            panNumber: cleanPan,
-            healthInsurances: cleanInsurances,
-            emergencyContacts: cleanContacts,
+            ...payload,
             cardStatus: 'pending_payment',
-            templateId: 'tpl_lifora_signature',
+            templateId: getDefaultTemplateIdForCategory(cat),
             approvalRequested: false,
             adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
           },
@@ -1214,31 +1617,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       } else {
         await updateCustomerPatientFields(
           activePatient,
-          {
-            ...formState,
-            doctorName: cleanDoctorName,
-            allergies: mergedAllergies,
-            conditions: mergedConditions,
-            medications: mergedMedications,
-            aadhaarNumber: cleanAadhaar,
-            panNumber: cleanPan,
-            healthInsurances: cleanInsurances,
-            emergencyContacts: cleanContacts,
-          },
+          payload,
           role,
           formPolicies.publicMandatoryFields
         );
       }
-      setStatusMsg('Medical profile, card visibility, insurance, vault sharing, and public visibility settings saved.');
+      setStatusMsg(`${getProfileCategoryLabel(cat)} profile, card visibility, and public privacy settings saved.`);
     } finally {
       setBusy(false);
     }
   };
 
   const handleSendUpiCollectRequest = () => {
-    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
+    const product = selectedProduct;
     if (!product) {
-      setStatusMsg('No active plans are currently available for purchase.');
+      setStatusMsg('No compatible active products are currently available for this profile.');
       return null;
     }
     const cleanUpi = upiIdInput.trim();
@@ -1261,11 +1654,48 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     return payload;
   };
 
+  const buildOrderSnapshotPayload = (params: {
+    orderId: string;
+    product: ProductItem;
+    paymentMethod: OrderRecord['paymentMethod'];
+    transactionRef: string;
+    fulfillmentStage: FulfillmentStage;
+    upiId?: string;
+    upiRequestStatus?: 'requested' | 'verified' | 'expired';
+    gatewayOrderId?: string;
+    gatewayPaymentId?: string;
+    gatewayVerified?: boolean;
+  }): Omit<OrderRecord, 'createdAt' | 'updatedAt'> => ({
+    id: params.orderId,
+    userId: firebaseUser!.uid,
+    customerEmail: firebaseUser!.email || '',
+    customerName: userProfile?.displayName || firebaseUser!.displayName || '',
+    patientId: activePatient!.id,
+    profileCategory: activePatient!.profileCategory || 'adult',
+    productId: params.product.id,
+    productName: params.product.name,
+    productType: params.product.cardType,
+    productPrice: Number(params.product.price) || 0,
+    taxAmount: 0,
+    amount: Number(params.product.price) || 0,
+    currency: params.product.currency || 'INR',
+    paymentMethod: params.paymentMethod,
+    ...(params.upiId ? { upiId: params.upiId } : {}),
+    ...(params.upiRequestStatus ? { upiRequestStatus: params.upiRequestStatus } : {}),
+    transactionRef: params.transactionRef,
+    status: 'pending',
+    fulfillmentStage: params.fulfillmentStage,
+    gatewayOrderId: params.gatewayOrderId || '',
+    gatewayPaymentId: params.gatewayPaymentId || '',
+    gatewayVerified: Boolean(params.gatewayVerified),
+  });
+
   const handleRazorpayCheckout = async () => {
     if (!firebaseUser || !activePatient) return;
-    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
-    if (!product) {
-      setStatusMsg('No active plans are currently available for purchase.');
+    const product = selectedProduct;
+    if (!product || !isProductCompatibleWithCategory(product, activePatientCategory)) {
+      setStatusMsg('Please select an active product compatible with this profile category.');
+      openProductConfirmationForPatient(activePatient);
       return;
     }
     if (!paymentConfig.razorpayEnabled) {
@@ -1276,22 +1706,14 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setBusy(true);
       setStatusMsg(null);
       try {
-        const orderId = makeId('ord');
-        await createOrderAndCard({
-          order: {
-            id: orderId,
-            userId: firebaseUser.uid,
-            customerEmail: firebaseUser.email || '',
-            customerName: userProfile?.displayName || firebaseUser.displayName || '',
-            patientId: activePatient.id,
-            productId: product.id,
-            productName: product.name,
-            amount: product.price,
-            currency: product.currency,
+        await upsertOrderForPatientCheckout({
+          order: buildOrderSnapshotPayload({
+            orderId: makeId('ord'),
+            product,
             paymentMethod: 'razorpay',
             transactionRef: `FREE-${Date.now()}`,
-            status: 'pending',
-          },
+            fulfillmentStage: 'pending_approval',
+          }),
           patient: activePatient,
           origin: window.location.origin,
         });
@@ -1304,10 +1726,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
     setBusy(true);
     setStatusMsg(null);
+    let activeFirestoreOrderId = '';
     try {
       const token = await getIdToken();
       if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
-      const orderId = makeId('ord');
+
+      const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
+        order: buildOrderSnapshotPayload({
+          orderId: makeId('ord'),
+          product,
+          paymentMethod: 'razorpay',
+          transactionRef: '',
+          fulfillmentStage: 'pending_payment',
+        }),
+        patient: activePatient,
+        origin: window.location.origin,
+      });
+      activeFirestoreOrderId = firestoreOrderId;
+
       const createResp = await fetch('/api/payments/razorpay/create-order', {
         method: 'POST',
         headers: {
@@ -1315,10 +1751,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          amount: product.price,
-          currency: product.currency,
-          receipt: orderId,
+          productId: product.id,
+          patientId: activePatient.id,
+          receipt: firestoreOrderId,
           notes: {
+            firestoreOrderId,
             patientId: activePatient.id,
             productId: product.id,
           },
@@ -1339,12 +1776,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
       const loaded = await loadRazorpayCheckoutScript();
       const RazorpayCtor = (window as unknown as {
-        Razorpay?: new (opts: Record<string, unknown>) => { open: () => void };
+        Razorpay?: new (opts: Record<string, unknown>) => {
+          open: () => void;
+          on?: (event: string, cb: (payload: any) => void) => void;
+        };
       }).Razorpay;
       if (!loaded || !RazorpayCtor) {
-        throw new Error('Could not load Razorpay Checkout script. Please check your network or enter Payment ID manually.');
+        throw new Error('Could not load Razorpay Checkout script. Please check your network or retry.');
       }
 
+      let paymentFinished = false;
       const rzp = new RazorpayCtor({
         key: createData.keyId,
         amount: createData.amountPaise || Math.round(product.price * 100),
@@ -1362,8 +1803,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           razorpay_order_id?: string;
           razorpay_signature?: string;
         }) => {
+          paymentFinished = true;
           try {
-            let verifiedLabel = '';
+            let verified = false;
             if (rzpRes.razorpay_order_id && rzpRes.razorpay_signature) {
               const verifyResp = await fetch('/api/payments/razorpay/verify', {
                 method: 'POST',
@@ -1371,7 +1813,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   Authorization: `Bearer ${token}`,
                   'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(rzpRes),
+                body: JSON.stringify({
+                  ...rzpRes,
+                  firestoreOrderId,
+                }),
               });
               const verifyData = (await verifyResp.json().catch(() => ({}))) as {
                 verified?: boolean;
@@ -1380,46 +1825,79 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               if (!verifyResp.ok && verifyData.error) {
                 throw new Error(verifyData.error);
               }
-              if (verifyData.verified) {
-                verifiedLabel = ' (Signature Verified)';
-              }
+              verified = Boolean(verifyData.verified);
             }
-            await createOrderAndCard({
-              order: {
-                id: orderId,
-                userId: firebaseUser.uid,
-                customerEmail: firebaseUser.email || '',
-                customerName: userProfile?.displayName || firebaseUser.displayName || '',
-                patientId: activePatient.id,
-                productId: product.id,
-                productName: product.name,
-                amount: product.price,
-                currency: product.currency,
-                paymentMethod: 'razorpay',
-                transactionRef: rzpRes.razorpay_payment_id,
-                status: 'pending',
-              },
-              patient: activePatient,
-              origin: window.location.origin,
+            await updateCustomerOrderPaymentResult({
+              orderId: firestoreOrderId,
+              status: 'pending',
+              fulfillmentStage: 'pending_approval',
+              paymentMethod: 'razorpay',
+              transactionRef: rzpRes.razorpay_payment_id,
+              gatewayOrderId: rzpRes.razorpay_order_id || createData.orderId || '',
+              gatewayPaymentId: rzpRes.razorpay_payment_id,
+              gatewayVerified: verified,
             });
             setTransactionRef('');
             setStatusMsg(
-              `Razorpay payment ${rzpRes.razorpay_payment_id}${verifiedLabel} recorded! Your order is queued for admin confirmation.`
+              `Razorpay payment ${rzpRes.razorpay_payment_id}${verified ? ' (Server Signature Verified)' : ''} recorded for ${product.name}! Your order is queued for administrator approval.`
             );
           } catch (err) {
-            setStatusMsg(err instanceof Error ? err.message : 'Razorpay payment verification failed.');
+            await updateCustomerOrderPaymentResult({
+              orderId: firestoreOrderId,
+              status: 'payment_failed',
+              fulfillmentStage: 'payment_failed',
+              paymentMethod: 'razorpay',
+              transactionRef: rzpRes.razorpay_payment_id || '',
+              gatewayVerified: false,
+            }).catch(() => null);
+            setStatusMsg(err instanceof Error ? err.message : 'Razorpay payment verification failed. You can retry with Pay Now.');
           } finally {
             setBusy(false);
           }
         },
         modal: {
           ondismiss: () => {
+            if (!paymentFinished && activeFirestoreOrderId) {
+              updateCustomerOrderPaymentResult({
+                orderId: activeFirestoreOrderId,
+                status: 'cancelled',
+                fulfillmentStage: 'pending_payment',
+                paymentMethod: 'razorpay',
+                gatewayVerified: false,
+              }).catch(() => null);
+              setStatusMsg('Razorpay checkout was closed before completion. Click "Pay Now" anytime to retry without duplicate orders.');
+            }
             setBusy(false);
           },
         },
       });
+      if (typeof rzp.on === 'function') {
+        rzp.on('payment.failed', () => {
+          paymentFinished = true;
+          if (activeFirestoreOrderId) {
+            updateCustomerOrderPaymentResult({
+              orderId: activeFirestoreOrderId,
+              status: 'payment_failed',
+              fulfillmentStage: 'payment_failed',
+              paymentMethod: 'razorpay',
+              gatewayVerified: false,
+            }).catch(() => null);
+          }
+          setStatusMsg('Razorpay payment failed. Click "Pay Now" on your order to retry.');
+          setBusy(false);
+        });
+      }
       rzp.open();
     } catch (err) {
+      if (activeFirestoreOrderId) {
+        await updateCustomerOrderPaymentResult({
+          orderId: activeFirestoreOrderId,
+          status: 'payment_failed',
+          fulfillmentStage: 'payment_failed',
+          paymentMethod: 'razorpay',
+          gatewayVerified: false,
+        }).catch(() => null);
+      }
       setStatusMsg(err instanceof Error ? err.message : 'Razorpay initialization failed.');
       setBusy(false);
     }
@@ -1427,9 +1905,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   const handleCashfreeCheckout = async () => {
     if (!firebaseUser || !activePatient) return;
-    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
-    if (!product) {
-      setStatusMsg('No active plans are currently available for purchase.');
+    const product = selectedProduct;
+    if (!product || !isProductCompatibleWithCategory(product, activePatientCategory)) {
+      setStatusMsg('Please select an active product compatible with this profile category.');
+      openProductConfirmationForPatient(activePatient);
       return;
     }
     if (!paymentConfig.cashfreeEnabled) {
@@ -1440,22 +1919,14 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setBusy(true);
       setStatusMsg(null);
       try {
-        const orderId = makeId('ord');
-        await createOrderAndCard({
-          order: {
-            id: orderId,
-            userId: firebaseUser.uid,
-            customerEmail: firebaseUser.email || '',
-            customerName: userProfile?.displayName || firebaseUser.displayName || '',
-            patientId: activePatient.id,
-            productId: product.id,
-            productName: product.name,
-            amount: product.price,
-            currency: product.currency,
+        await upsertOrderForPatientCheckout({
+          order: buildOrderSnapshotPayload({
+            orderId: makeId('ord'),
+            product,
             paymentMethod: 'cashfree',
             transactionRef: `FREE-${Date.now()}`,
-            status: 'pending',
-          },
+            fulfillmentStage: 'pending_approval',
+          }),
           patient: activePatient,
           origin: window.location.origin,
         });
@@ -1468,10 +1939,24 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
     setBusy(true);
     setStatusMsg(null);
+    let activeFirestoreOrderId = '';
     try {
       const token = await getIdToken();
       if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
-      const orderId = makeId('ord');
+      const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
+        order: buildOrderSnapshotPayload({
+          orderId: makeId('ord'),
+          product,
+          paymentMethod: 'cashfree',
+          transactionRef: '',
+          fulfillmentStage: 'pending_payment',
+        }),
+        patient: activePatient,
+        origin: window.location.origin,
+      });
+      activeFirestoreOrderId = firestoreOrderId;
+
+      const cfMerchantOrderId = `cf_${firestoreOrderId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32)}_${Date.now().toString().slice(-6)}`;
       const createResp = await fetch('/api/payments/cashfree/create-order', {
         method: 'POST',
         headers: {
@@ -1479,14 +1964,12 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          orderId,
-          amount: product.price,
-          currency: product.currency,
+          orderId: cfMerchantOrderId,
+          productId: product.id,
           patientId: activePatient.id,
-          productName: product.name,
           customerName: activePatient.fullName || userProfile?.displayName || firebaseUser.displayName || '',
           customerEmail: firebaseUser.email || '',
-          customerPhone: activePatient.emergencyContacts?.[0]?.phone || '',
+          customerPhone: activePatient.mobileNumber || activePatient.guardianPhone || activePatient.emergencyContacts?.[0]?.phone || '',
           fallbackAppId: paymentConfig.cashfreeAppId,
           fallbackEnvironment: paymentConfig.cashfreeEnvironment,
         }),
@@ -1526,7 +2009,15 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       });
 
       if (checkoutResult?.error) {
-        throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed.');
+        await updateCustomerOrderPaymentResult({
+          orderId: firestoreOrderId,
+          status: 'payment_failed',
+          fulfillmentStage: 'payment_failed',
+          paymentMethod: 'cashfree',
+          gatewayOrderId: createData.orderId,
+          gatewayVerified: false,
+        }).catch(() => null);
+        throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed. Click Pay Now to retry.');
       }
 
       const verifyResp = await fetch('/api/payments/cashfree/verify', {
@@ -1535,7 +2026,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ orderId: createData.orderId }),
+        body: JSON.stringify({
+          orderId: createData.orderId,
+          firestoreOrderId,
+        }),
       });
       const verifyData = (await verifyResp.json().catch(() => ({}))) as {
         verified?: boolean;
@@ -1548,31 +2042,37 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       }
 
       const txRef = verifyData.paymentId || createData.orderId;
-      await createOrderAndCard({
-        order: {
-          id: orderId,
-          userId: firebaseUser.uid,
-          customerEmail: firebaseUser.email || '',
-          customerName: userProfile?.displayName || firebaseUser.displayName || '',
-          patientId: activePatient.id,
-          productId: product.id,
-          productName: product.name,
-          amount: product.price,
-          currency: product.currency,
-          paymentMethod: 'cashfree',
-          transactionRef: txRef,
-          status: 'pending',
-        },
-        patient: activePatient,
-        origin: window.location.origin,
+      const isFailedOrder =
+        verifyData.orderStatus &&
+        ['EXPIRED', 'TERMINATED', 'FAILED', 'CANCELLED'].includes(verifyData.orderStatus.toUpperCase());
+      await updateCustomerOrderPaymentResult({
+        orderId: firestoreOrderId,
+        status: isFailedOrder ? 'payment_failed' : 'pending',
+        fulfillmentStage: isFailedOrder ? 'payment_failed' : 'pending_approval',
+        paymentMethod: 'cashfree',
+        transactionRef: txRef,
+        gatewayOrderId: createData.orderId,
+        gatewayPaymentId: verifyData.paymentId || txRef,
+        gatewayVerified: Boolean(verifyData.verified),
       });
       setTransactionRef('');
       setStatusMsg(
         verifyData.verified
-          ? `Cashfree payment ${txRef} verified! Your order is queued for administrator confirmation.`
-          : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. An administrator will verify and activate your card.`
+          ? `Cashfree payment ${txRef} verified! Your order for ${product.name} is queued for administrator approval.`
+          : isFailedOrder
+            ? `Cashfree reported status ${verifyData.orderStatus}. Click "Pay Now" to retry payment.`
+            : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. An administrator will verify and activate your card.`
       );
     } catch (err) {
+      if (activeFirestoreOrderId) {
+        await updateCustomerOrderPaymentResult({
+          orderId: activeFirestoreOrderId,
+          status: 'payment_failed',
+          fulfillmentStage: 'payment_failed',
+          paymentMethod: 'cashfree',
+          gatewayVerified: false,
+        }).catch(() => null);
+      }
       setStatusMsg(err instanceof Error ? err.message : 'Cashfree initialization failed.');
     } finally {
       setBusy(false);
@@ -1590,9 +2090,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setStatusMsg('The selected payment method is not enabled.');
       return;
     }
-    const product = activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0];
-    if (!product) {
-      setStatusMsg('No active plans are currently available for purchase.');
+    const product = selectedProduct;
+    if (!product || !isProductCompatibleWithCategory(product, activePatientCategory)) {
+      setStatusMsg('Please select an active product compatible with this profile category.');
+      openProductConfirmationForPatient(activePatient);
       return;
     }
 
@@ -1623,24 +2124,16 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             : paymentMethod === 'google_pay'
               ? 'GPAY'
               : 'UPI-REQ';
-      await createOrderAndCard({
-        order: {
-          id: orderId,
-          userId: firebaseUser.uid,
-          customerEmail: firebaseUser.email || '',
-          customerName: userProfile?.displayName || firebaseUser.displayName || '',
-          patientId: activePatient.id,
-          productId: product.id,
-          productName: product.name,
-          amount: product.price,
-          currency: product.currency,
+      await upsertOrderForPatientCheckout({
+        order: buildOrderSnapshotPayload({
+          orderId,
+          product,
           paymentMethod,
-          ...(paymentMethod === 'upi_id'
-            ? { upiId: cleanUpiId, upiRequestStatus: 'requested' as const }
-            : {}),
+          upiId: paymentMethod === 'upi_id' ? cleanUpiId : undefined,
+          upiRequestStatus: paymentMethod === 'upi_id' ? 'requested' : undefined,
           transactionRef: transactionRef.trim() || collectRef || `${fallbackPrefix}-${Date.now()}`,
-          status: 'pending',
-        },
+          fulfillmentStage: 'pending_approval',
+        }),
         patient: activePatient,
         origin: window.location.origin,
       });
@@ -1838,20 +2331,27 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-semibold text-slate-500">Active Patient Profile:</span>
             {patients.length > 0 ? (
-              <select
-                value={activePatient?.id || ''}
-                onChange={(e) => {
-                  setSelectedPatientId(e.target.value);
-                  setConfirmDeleteOrderId(null);
-                }}
-                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium bg-white"
-              >
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.fullName} ({p.cardSerial})
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={activePatient?.id || ''}
+                  onChange={(e) => {
+                    setSelectedPatientId(e.target.value);
+                    setConfirmDeleteOrderId(null);
+                  }}
+                  className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium bg-white"
+                >
+                  {patients.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} · {getProfileCategoryLabel(p.profileCategory)} ({p.cardSerial})
+                    </option>
+                  ))}
+                </select>
+                {activePatient && (
+                  <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-50 text-[#11126B] border border-indigo-200">
+                    {getProfileCategoryLabel(activePatient.profileCategory)}
+                  </span>
+                )}
+              </div>
             ) : (
               <span className="text-sm text-slate-600">No patient profile created yet</span>
             )}
@@ -2239,11 +2739,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 ) : activePatient ? (
                   <button
                     type="button"
-                    onClick={() => setTab('orders')}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0"
+                    onClick={() => openProductConfirmationForPatient(activePatient)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0 shadow-xs"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
-                    {trialExpired ? 'Renew / Purchase Plan' : 'Choose Plan & Pay'}
+                    {trialExpired ? 'Pay Now · Renew Plan' : 'Pay Now'}
                   </button>
                 ) : (
                   <button
@@ -2362,12 +2862,38 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           <form onSubmit={handleSaveProfile} noValidate className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Patient Medical &amp; Visibility Profile</h2>
-                <p className="text-xs text-slate-500">
-                  All profile fields are shown below. Fields marked with <span className="text-red-600 font-bold">*</span> are mandatory per system policy.
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {formState.profileCategory === 'pet'
+                      ? 'Pet Medical & Tag Profile'
+                      : formState.profileCategory === 'kid'
+                        ? 'Child Medical & Guardian Profile'
+                        : formState.profileCategory === 'helmet'
+                          ? 'Helmet Emergency Sticker / Tag Profile'
+                          : 'Patient Medical & Visibility Profile'}
+                  </h2>
+                  <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-md bg-indigo-50 text-[#11126B] border border-indigo-200">
+                    {getProfileCategoryLabel(formState.profileCategory)}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Showing category-specific fields for {getProfileCategoryLabel(formState.profileCategory)}. Fields marked with <span className="text-red-600 font-bold">*</span> are mandatory.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                {otherCopySourcePatients.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCopyProfilePanel((v) => !v);
+                      setCopyPendingConfirmOverwrite(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy From Existing Profile
+                  </button>
+                )}
                 <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
                   <input
                     type="checkbox"
@@ -2375,7 +2901,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     onChange={(e) => setFormState((s) => ({ ...s, publicVisible: e.target.checked }))}
                     className="rounded border-slate-300"
                   />
-                  Enable Card &amp; Public Emergency Access (Uncheck to Disable Card)
+                  Enable Card &amp; Public Emergency Access
                 </label>
                 <button
                   type="submit"
@@ -2387,13 +2913,155 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
-            {/* 1. Patient Photograph Section (First entry under Patient Medical & Visibility Profile) */}
+            {showCopyProfilePanel && otherCopySourcePatients.length > 0 && (
+              <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#11126B] flex items-center gap-1.5">
+                      <Copy className="w-3.5 h-3.5 text-[#354BFF]" />
+                      Copy Information From Existing Profile
+                    </h3>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Reuse shared contact, address, and emergency details into this {getProfileCategoryLabel(formState.profileCategory)} without linking records. Sensitive adult clinical history, Aadhaar, and PAN are never copied into Pet or Helmet profiles.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCopyProfilePanel(false);
+                      setCopyPendingConfirmOverwrite(false);
+                    }}
+                    className="p-1 text-slate-500 hover:text-slate-800 rounded"
+                    aria-label="Close copy panel"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Source Profile
+                    </label>
+                    <select
+                      value={copySourcePatientId}
+                      onChange={(e) => {
+                        setCopySourcePatientId(e.target.value);
+                        setCopyPendingConfirmOverwrite(false);
+                      }}
+                      className="w-full border border-indigo-200 rounded-lg px-3 py-2 text-xs bg-white font-medium"
+                    >
+                      {otherCopySourcePatients.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.fullName} · {getProfileCategoryLabel(p.profileCategory)} ({p.cardSerial})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 pt-4 md:pt-5 text-xs">
+                    <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={copyGroupAddress}
+                        onChange={(e) => {
+                          setCopyGroupAddress(e.target.checked);
+                          setCopyPendingConfirmOverwrite(false);
+                        }}
+                      />
+                      Address / City / PIN
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={copyGroupEmergency}
+                        onChange={(e) => {
+                          setCopyGroupEmergency(e.target.checked);
+                          setCopyPendingConfirmOverwrite(false);
+                        }}
+                      />
+                      Emergency Contacts
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={copyGroupContact}
+                        onChange={(e) => {
+                          setCopyGroupContact(e.target.checked);
+                          setCopyPendingConfirmOverwrite(false);
+                        }}
+                      />
+                      {formState.profileCategory === 'kid'
+                        ? 'Parent / Guardian Contact'
+                        : formState.profileCategory === 'pet'
+                          ? 'Owner Name / Phone / Email'
+                          : 'Mobile / Email'}
+                    </label>
+                  </div>
+                </div>
+
+                {selectedCopySource && (
+                  <div className="bg-white/90 border border-indigo-100 rounded-lg p-2.5 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p>
+                        <span className="font-semibold text-slate-800">Address:</span>{' '}
+                        {selectedCopySource.address || [selectedCopySource.city, selectedCopySource.state, selectedCopySource.pinCode].filter(Boolean).join(', ') || 'Not set'}
+                      </p>
+                      <p>
+                        <span className="font-semibold text-slate-800">Emergency Contact:</span>{' '}
+                        {selectedCopySource.emergencyContacts?.[0]
+                          ? `${selectedCopySource.emergencyContacts[0].name} (${selectedCopySource.emergencyContacts[0].phone})`
+                          : 'Not set'}
+                      </p>
+                    </div>
+                    {copyPendingConfirmOverwrite ? (
+                      <div className="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+                        <span className="font-semibold text-amber-900">
+                          Destination fields already have values. Overwrite?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => applyCopyFromExistingProfile(true)}
+                          className="px-2.5 py-1 text-[11px] font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-md"
+                        >
+                          Confirm Overwrite
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCopyPendingConfirmOverwrite(false)}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => applyCopyFromExistingProfile(false)}
+                        className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        Apply Selected Info
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 1. Profile Photograph Section */}
             <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-900">
-                    Patient Photograph (Auto-Fit by Default){' '}
-                    {formPolicies.mandatoryFields.photoUrl && <span className="text-red-600">*</span>}
+                    {formState.profileCategory === 'pet'
+                      ? 'Pet Photograph (Auto-Fit by Default)'
+                      : formState.profileCategory === 'kid'
+                        ? 'Child Photograph (Auto-Fit by Default)'
+                        : formState.profileCategory === 'helmet'
+                          ? 'Rider / Profile Photograph (Optional, Auto-Fit)'
+                          : 'Patient Photograph (Auto-Fit by Default)'}{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.photoUrl && (
+                      <span className="text-red-600">*</span>
+                    )}
                   </label>
                   <p className="text-[11px] text-slate-500">
                     Uploaded photos are automatically auto-fitted. Adjust size, move left/right/top/bottom, or crop anytime.
@@ -2514,72 +3182,506 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Full Name{' '}
-                  {formPolicies.mandatoryFields.fullName && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formState.fullName}
-                  onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Date Of Birth{' '}
-                  {formPolicies.mandatoryFields.dateOfBirth && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="date"
-                  value={formState.dateOfBirth}
-                  onChange={(e) => setFormState((s) => ({ ...s, dateOfBirth: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Gender {formPolicies.mandatoryFields.gender && <span className="text-red-600">*</span>}
-                </label>
-                <select
-                  value={formState.gender}
-                  onChange={(e) => setFormState((s) => ({ ...s, gender: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  <option value="Prefer not to say">Prefer not to say</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Blood Group{' '}
-                  {formPolicies.mandatoryFields.bloodGroup && <span className="text-red-600">*</span>}
-                </label>
-                <select
-                  value={formState.bloodGroup}
-                  onChange={(e) => setFormState((s) => ({ ...s, bloodGroup: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  {!formPolicies.mandatoryFields.bloodGroup && (
-                    <option value="">Not specified</option>
-                  )}
-                  {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
-                    <option key={bg} value={bg}>{bg}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            {/* Category-Specific Primary Identification & Medical Fields */}
+            {formState.profileCategory === 'pet' ? (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Pet Name <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.fullName}
+                      onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
+                      placeholder="e.g. Bruno"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Pet Type <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      value={formState.petType}
+                      onChange={(e) => setFormState((s) => ({ ...s, petType: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Select Pet Type</option>
+                      {['Dog', 'Cat', 'Bird', 'Rabbit', 'Other'].map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Breed</label>
+                    <input
+                      type="text"
+                      value={formState.petBreed}
+                      onChange={(e) => setFormState((s) => ({ ...s, petBreed: e.target.value }))}
+                      placeholder="e.g. Labrador, Persian..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Gender</label>
+                    <select
+                      value={formState.gender}
+                      onChange={(e) => setFormState((s) => ({ ...s, gender: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="Prefer not to say">Not specified</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Date Of Birth / Approximate Age</label>
+                    <input
+                      type="date"
+                      value={formState.dateOfBirth}
+                      onChange={(e) => setFormState((s) => ({ ...s, dateOfBirth: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Colour / Markings</label>
+                    <input
+                      type="text"
+                      value={formState.petColor}
+                      onChange={(e) => setFormState((s) => ({ ...s, petColor: e.target.value }))}
+                      placeholder="e.g. Golden with white chest patch"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Microchip / Municipal Tag ID (Optional)</label>
+                    <input
+                      type="text"
+                      value={formState.petMicrochipOrId}
+                      onChange={(e) => setFormState((s) => ({ ...s, petMicrochipOrId: e.target.value }))}
+                      placeholder="15-digit microchip or collar tag number"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
+                    />
+                  </div>
+                </div>
 
+                <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+                  <h3 className="text-xs font-bold text-emerald-950 uppercase tracking-wide">
+                    Pet Owner Contact &amp; Address
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Owner Full Name <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.ownerName}
+                        onChange={(e) => setFormState((s) => ({ ...s, ownerName: e.target.value }))}
+                        placeholder="Owner Name"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Owner Mobile Number <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.mobileNumber}
+                        onChange={(e) => setFormState((s) => ({ ...s, mobileNumber: e.target.value }))}
+                        placeholder="+91 98..."
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Alternate Contact</label>
+                      <input
+                        type="text"
+                        value={formState.guardianAltPhone}
+                        onChange={(e) => setFormState((s) => ({ ...s, guardianAltPhone: e.target.value }))}
+                        placeholder="Secondary phone"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Owner Email</label>
+                      <input
+                        type="email"
+                        value={formState.emailAddress}
+                        onChange={(e) => setFormState((s) => ({ ...s, emailAddress: e.target.value }))}
+                        placeholder="owner@email.com"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Vaccination Details</label>
+                    <input
+                      type="text"
+                      value={formState.vaccinationDetails}
+                      onChange={(e) => setFormState((s) => ({ ...s, vaccinationDetails: e.target.value }))}
+                      placeholder="Rabies, DHPPi up to date..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Vet Doctor / Clinic Name</label>
+                    <input
+                      type="text"
+                      value={formState.vetName}
+                      onChange={(e) => setFormState((s) => ({ ...s, vetName: e.target.value }))}
+                      placeholder="Dr. / Pet Care Clinic"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Vet Clinic Phone</label>
+                    <input
+                      type="text"
+                      value={formState.vetPhone}
+                      onChange={(e) => setFormState((s) => ({ ...s, vetPhone: e.target.value }))}
+                      placeholder="Vet helpline"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : formState.profileCategory === 'helmet' ? (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Rider / Owner Full Name <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.fullName}
+                      onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
+                      placeholder="Rider Full Name"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Rider Mobile Number <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.mobileNumber}
+                      onChange={(e) => setFormState((s) => ({ ...s, mobileNumber: e.target.value }))}
+                      placeholder="+91 98..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Alternate Contact</label>
+                    <input
+                      type="text"
+                      value={formState.guardianAltPhone}
+                      onChange={(e) => setFormState((s) => ({ ...s, guardianAltPhone: e.target.value }))}
+                      placeholder="Secondary phone"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Blood Group (Optional)</label>
+                    <select
+                      value={formState.bloodGroup}
+                      onChange={(e) => setFormState((s) => ({ ...s, bloodGroup: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Not specified</option>
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                        <option key={bg} value={bg}>{bg}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
+                  <h3 className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                    Helmet &amp; Gear Details (Optional)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Helmet Type</label>
+                      <select
+                        value={formState.helmetType}
+                        onChange={(e) => setFormState((s) => ({ ...s, helmetType: e.target.value }))}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Select Helmet Type</option>
+                        {['Full-Face Motorcycle', 'Modular / Flip-Up', 'Open-Face', 'Cycling Helmet', 'Construction / Industrial', 'Other'].map((ht) => (
+                          <option key={ht} value={ht}>{ht}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Helmet Brand</label>
+                      <input
+                        type="text"
+                        value={formState.helmetBrand}
+                        onChange={(e) => setFormState((s) => ({ ...s, helmetBrand: e.target.value }))}
+                        placeholder="e.g. Royal Enfield, Axor, MT..."
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Helmet Colour</label>
+                      <input
+                        type="text"
+                        value={formState.helmetColor}
+                        onChange={(e) => setFormState((s) => ({ ...s, helmetColor: e.target.value }))}
+                        placeholder="e.g. Matte Black / Neon"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Serial / Vehicle Reg. ID</label>
+                      <input
+                        type="text"
+                        value={formState.helmetSerialNumber}
+                        onChange={(e) => setFormState((s) => ({ ...s, helmetSerialNumber: e.target.value }))}
+                        placeholder="Optional bike / gear ID"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Emergency Responder Instructions</label>
+                    <input
+                      type="text"
+                      value={formState.emergencyInstructions}
+                      onChange={(e) => setFormState((s) => ({ ...s, emergencyInstructions: e.target.value }))}
+                      placeholder="e.g. Do not remove helmet unless trained; call primary contact immediately"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : formState.profileCategory === 'kid' ? (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Child&apos;s Full Name <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.fullName}
+                      onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Date Of Birth <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={formState.dateOfBirth}
+                      onChange={(e) => setFormState((s) => ({ ...s, dateOfBirth: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Gender</label>
+                    <select
+                      value={formState.gender}
+                      onChange={(e) => setFormState((s) => ({ ...s, gender: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="Prefer not to say">Prefer not to say</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Blood Group</label>
+                    <select
+                      value={formState.bloodGroup}
+                      onChange={(e) => setFormState((s) => ({ ...s, bloodGroup: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Not specified</option>
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                        <option key={bg} value={bg}>{bg}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-3">
+                  <h3 className="text-xs font-bold text-[#11126B] uppercase tracking-wide">
+                    Parent / Legal Guardian Information
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Parent / Guardian Name <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.guardianName}
+                        onChange={(e) => setFormState((s) => ({ ...s, guardianName: e.target.value }))}
+                        placeholder="Full name of parent or guardian"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Relationship</label>
+                      <input
+                        type="text"
+                        value={formState.guardianRelation}
+                        onChange={(e) => setFormState((s) => ({ ...s, guardianRelation: e.target.value }))}
+                        placeholder="Mother, Father, Guardian..."
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Parent / Guardian Mobile <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.guardianPhone}
+                        onChange={(e) => setFormState((s) => ({ ...s, guardianPhone: e.target.value }))}
+                        placeholder="+91 98..."
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Alternate Contact</label>
+                      <input
+                        type="text"
+                        value={formState.guardianAltPhone}
+                        onChange={(e) => setFormState((s) => ({ ...s, guardianAltPhone: e.target.value }))}
+                        placeholder="Secondary guardian phone"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Parent Email</label>
+                      <input
+                        type="email"
+                        value={formState.emailAddress}
+                        onChange={(e) => setFormState((s) => ({ ...s, emailAddress: e.target.value }))}
+                        placeholder="parent@email.com"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">School / Daycare Name (Optional)</label>
+                      <input
+                        type="text"
+                        value={formState.schoolName}
+                        onChange={(e) => setFormState((s) => ({ ...s, schoolName: e.target.value }))}
+                        placeholder="School or daycare center"
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Full Name{' '}
+                      {formPolicies.mandatoryFields.fullName && <span className="text-red-600">*</span>}
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.fullName}
+                      onChange={(e) => setFormState((s) => ({ ...s, fullName: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Date Of Birth{' '}
+                      {formPolicies.mandatoryFields.dateOfBirth && <span className="text-red-600">*</span>}
+                    </label>
+                    <input
+                      type="date"
+                      value={formState.dateOfBirth}
+                      onChange={(e) => setFormState((s) => ({ ...s, dateOfBirth: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Gender {formPolicies.mandatoryFields.gender && <span className="text-red-600">*</span>}
+                    </label>
+                    <select
+                      value={formState.gender}
+                      onChange={(e) => setFormState((s) => ({ ...s, gender: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="Prefer not to say">Prefer not to say</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Blood Group{' '}
+                      {formPolicies.mandatoryFields.bloodGroup && <span className="text-red-600">*</span>}
+                    </label>
+                    <select
+                      value={formState.bloodGroup}
+                      onChange={(e) => setFormState((s) => ({ ...s, bloodGroup: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      {!formPolicies.mandatoryFields.bloodGroup && (
+                        <option value="">Not specified</option>
+                      )}
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                        <option key={bg} value={bg}>{bg}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Mobile Number</label>
+                    <input
+                      type="text"
+                      value={formState.mobileNumber}
+                      onChange={(e) => setFormState((s) => ({ ...s, mobileNumber: e.target.value }))}
+                      placeholder="+91 98..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Email Address</label>
+                    <input
+                      type="email"
+                      value={formState.emailAddress}
+                      onChange={(e) => setFormState((s) => ({ ...s, emailAddress: e.target.value }))}
+                      placeholder="name@email.com"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Allergies / Conditions / Medications / Structured Address / Notes */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Allergies (+ Add multiple) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Allergies {formPolicies.mandatoryFields.allergies && <span className="text-red-600">*</span>}
+                    Allergies {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.allergies && <span className="text-red-600">*</span>}
                   </label>
                   <button
                     type="button"
@@ -2601,7 +3703,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           next[idx] = e.target.value;
                           setAllergyItems(next);
                         }}
-                        placeholder={idx === 0 ? 'Penicillin, Peanuts, Dust...' : `Additional allergy #${idx + 1}`}
+                        placeholder={
+                          formState.profileCategory === 'pet'
+                            ? 'Chicken, Flea medication, Pollen...'
+                            : idx === 0
+                              ? 'Penicillin, Peanuts, Dust...'
+                              : `Additional allergy #${idx + 1}`
+                        }
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       />
                       {allergyItems.length > 1 && (
@@ -2626,7 +3734,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-xs font-medium text-slate-700">
                     Medical Conditions{' '}
-                    {formPolicies.mandatoryFields.conditions && <span className="text-red-600">*</span>}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.conditions && <span className="text-red-600">*</span>}
                   </label>
                   <button
                     type="button"
@@ -2648,7 +3756,13 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           next[idx] = e.target.value;
                           setConditionItems(next);
                         }}
-                        placeholder={idx === 0 ? 'Hypertension, Diabetes...' : `Additional condition #${idx + 1}`}
+                        placeholder={
+                          formState.profileCategory === 'pet'
+                            ? 'Hip dysplasia, Seizures...'
+                            : idx === 0
+                              ? 'Hypertension, Asthma, Diabetes...'
+                              : `Additional condition #${idx + 1}`
+                        }
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                       />
                       {conditionItems.length > 1 && (
@@ -2673,7 +3787,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-xs font-medium text-slate-700">
                     Current Medications{' '}
-                    {formPolicies.mandatoryFields.medications && <span className="text-red-600">*</span>}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.medications && <span className="text-red-600">*</span>}
                   </label>
                   <button
                     type="button"
@@ -2714,111 +3828,236 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   ))}
                 </div>
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Residential / Dispatch Address{' '}
-                  {formPolicies.mandatoryFields.address && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formState.address}
-                  onChange={(e) => setFormState((s) => ({ ...s, address: e.target.value }))}
-                  placeholder="City, Street, PIN..."
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Clinical / Emergency Notes{' '}
-                  {formPolicies.mandatoryFields.medicalNotes && <span className="text-red-600">*</span>}
+                  {formState.profileCategory === 'pet'
+                    ? 'Pet Care & Emergency Notes'
+                    : 'Clinical / Emergency Notes'}{' '}
+                  {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.medicalNotes && <span className="text-red-600">*</span>}
                 </label>
                 <input
                   type="text"
                   value={formState.medicalNotes}
                   onChange={(e) => setFormState((s) => ({ ...s, medicalNotes: e.target.value }))}
-                  placeholder="Pacemaker, special instructions for paramedics..."
+                  placeholder={
+                    formState.profileCategory === 'pet'
+                      ? 'Temperament, special diet, microchip registry...'
+                      : 'Pacemaker, special instructions for paramedics...'
+                  }
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
+            {/* Structured Address / Location */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Primary Doctor Name{' '}
-                  {formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
+                  {formState.profileCategory === 'helmet'
+                    ? 'Address (Optional)'
+                    : 'Residential / Dispatch Address'}{' '}
+                  {(formState.profileCategory === 'adult' && formPolicies.mandatoryFields.address) ||
+                  formState.profileCategory === 'kid' ||
+                  formState.profileCategory === 'pet' ? (
+                    <span className="text-red-600">*</span>
+                  ) : null}
                 </label>
                 <input
                   type="text"
-                  value={formState.doctorName}
-                  placeholder="Dr. Full Name"
-                  onChange={(e) => setFormState((s) => ({ ...s, doctorName: e.target.value }))}
-                  onBlur={() =>
-                    setFormState((s) => ({ ...s, doctorName: withDoctorPrefix(s.doctorName) }))
-                  }
+                  value={formState.address}
+                  onChange={(e) => setFormState((s) => ({ ...s, address: e.target.value }))}
+                  placeholder="House / Street / Locality..."
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Doctor Phone{' '}
-                  {formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
-                </label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">City</label>
                 <input
                   type="text"
-                  value={formState.doctorPhone}
-                  onChange={(e) => setFormState((s) => ({ ...s, doctorPhone: e.target.value }))}
+                  value={formState.city}
+                  onChange={(e) => setFormState((s) => ({ ...s, city: e.target.value }))}
+                  placeholder="City"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Ambulance Number{' '}
-                  {formPolicies.mandatoryFields.ambulanceNumber && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formState.ambulanceNumber}
-                  onChange={(e) => setFormState((s) => ({ ...s, ambulanceNumber: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Preferred Hospital{' '}
-                  {formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formState.hospitalName}
-                  onChange={(e) => setFormState((s) => ({ ...s, hospitalName: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Hospital Phone{' '}
-                  {formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formState.hospitalPhone}
-                  onChange={(e) => setFormState((s) => ({ ...s, hospitalPhone: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="flex items-end pb-2">
-                <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">State</label>
                   <input
-                    type="checkbox"
-                    checked={formState.organDonor}
-                    onChange={(e) => setFormState((s) => ({ ...s, organDonor: e.target.checked }))}
-                    className="rounded border-slate-300"
+                    type="text"
+                    value={formState.state}
+                    onChange={(e) => setFormState((s) => ({ ...s, state: e.target.value }))}
+                    placeholder="State"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   />
-                  Registered Organ Donor
-                </label>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">PIN Code</label>
+                  <input
+                    type="text"
+                    value={formState.pinCode}
+                    onChange={(e) => setFormState((s) => ({ ...s, pinCode: e.target.value }))}
+                    placeholder="411001"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono"
+                  />
+                </div>
               </div>
             </div>
+
+            {/* Doctor / Hospital / Organ Donor — shown only for Adult & Kid */}
+            {(formState.profileCategory === 'adult' || formState.profileCategory === 'kid') && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {formState.profileCategory === 'kid' ? 'Pediatrician / Primary Doctor' : 'Primary Doctor Name'}{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.doctorName}
+                    placeholder="Dr. Full Name"
+                    onChange={(e) => setFormState((s) => ({ ...s, doctorName: e.target.value }))}
+                    onBlur={() =>
+                      setFormState((s) => ({ ...s, doctorName: withDoctorPrefix(s.doctorName) }))
+                    }
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Doctor Phone{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.doctorDetails && <span className="text-red-600">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.doctorPhone}
+                    onChange={(e) => setFormState((s) => ({ ...s, doctorPhone: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Ambulance Number{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.ambulanceNumber && <span className="text-red-600">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.ambulanceNumber}
+                    onChange={(e) => setFormState((s) => ({ ...s, ambulanceNumber: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Preferred Hospital{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.hospitalName}
+                    onChange={(e) => setFormState((s) => ({ ...s, hospitalName: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Hospital Phone{' '}
+                    {formState.profileCategory === 'adult' && formPolicies.mandatoryFields.hospitalDetails && <span className="text-red-600">*</span>}
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.hospitalPhone}
+                    onChange={(e) => setFormState((s) => ({ ...s, hospitalPhone: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                {formState.profileCategory === 'adult' && (
+                  <div className="flex items-end pb-2">
+                    <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={formState.organDonor}
+                        onChange={(e) => setFormState((s) => ({ ...s, organDonor: e.target.checked }))}
+                        className="rounded border-slate-300"
+                      />
+                      Registered Organ Donor
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Dynamic Admin-Defined Extra Category Fields */}
+            {(() => {
+              const standardHandledKeys = new Set([
+                'photoUrl', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'mobileNumber',
+                'emailAddress', 'allergies', 'conditions', 'medications', 'address', 'city',
+                'state', 'pinCode', 'medicalNotes', 'doctorName', 'doctorPhone', 'hospitalName',
+                'hospitalPhone', 'ambulanceNumber', 'organDonor', 'emergencyContacts',
+                'aadhaarNumber', 'panNumber', 'healthInsurance', 'guardianName', 'guardianPhone',
+                'guardianAltPhone', 'guardianRelation', 'schoolName', 'petType', 'petBreed',
+                'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone',
+                'ownerName', 'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber',
+                'emergencyInstructions',
+              ]);
+              const extraDefs = getCategoryFieldDefinitions(formState.profileCategory).filter(
+                (def) => def.visible !== false && !standardHandledKeys.has(def.key)
+              );
+              if (extraDefs.length === 0) return null;
+              return (
+                <div className="border-t border-slate-100 pt-4 space-y-3">
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+                    Additional {getProfileCategoryLabel(formState.profileCategory)} Details
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {extraDefs.map((def) => (
+                      <div key={def.key}>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {def.label} {def.required && <span className="text-red-600">*</span>}
+                        </label>
+                        {def.type === 'select' && def.options && def.options.length > 0 ? (
+                          <select
+                            value={formState.customCategoryFields[def.key] || ''}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                customCategoryFields: {
+                                  ...s.customCategoryFields,
+                                  [def.key]: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                          >
+                            <option value="">Select</option>
+                            {def.options.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type={def.type === 'date' ? 'date' : 'text'}
+                            value={formState.customCategoryFields[def.key] || ''}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                customCategoryFields: {
+                                  ...s.customCategoryFields,
+                                  [def.key]: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder={`Enter ${def.label}`}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Emergency Contacts (Up to 2) */}
             <div className="border-t border-slate-100 pt-4 space-y-3">
@@ -2941,18 +4180,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               </div>
             </div>
 
-            {/* Government IDs & Document Upload */}
+            {(formState.profileCategory === 'adult' || formState.profileCategory === 'kid') && (
+              <>
+            {/* Government IDs & Document Upload (Optional) */}
             <div className="border-t border-slate-100 pt-4">
               <div className="mb-3">
                 <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <Shield className="w-4 h-4 text-blue-700" />
-                  Government IDs &amp; Card Uploads{' '}
+                  Government IDs &amp; Card Uploads (Optional){' '}
                   {(formPolicies.mandatoryFields.aadhaarNumber || formPolicies.mandatoryFields.panNumber) && (
                     <span className="text-red-600">*</span>
                   )}
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Upload your Aadhaar and PAN card copies (image or PDF, max 5 MB) for secure verification. Both IDs are hidden from your Public Profile by default; if enabled publicly, only the last 4 digits of Aadhaar and last 5 characters of PAN are visible.
+                  Optional: upload your Aadhaar and PAN card copies (image or PDF, max 5 MB) for verification. Both IDs are hidden from your Public Profile by default; if enabled publicly, only the last 4 digits of Aadhaar and last 5 characters of PAN are visible.
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -3592,6 +4833,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                 </div>
               )}
             </div>
+              </>
+            )}
 
             {/* Combined Public Profile Visibility Control & Details to Show on Card */}
             <div className="border-t border-slate-100 pt-5 space-y-5">
@@ -3657,27 +4900,28 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {(
                   [
-                    { publicKey: 'showPhoto', cardKey: 'showPhoto', label: 'Photo', placement: 'Front' },
-                    { publicKey: 'showBloodGroup', cardKey: 'showBloodGroup', label: 'Blood Group', placement: 'Front & Back' },
-                    { publicKey: 'showAllergies', cardKey: 'showAllergies', label: 'Allergies', placement: 'Front & Back' },
-                    { publicKey: 'showOrganDonor', cardKey: 'showOrganDonor', label: 'Organ Donor Status', placement: 'Front & Back' },
-                    { publicKey: 'showEmergencyContacts', cardKey: 'showEmergencyContacts', label: 'Emergency Contacts', placement: 'Front & Back' },
-                    { publicKey: 'showDateOfBirth', cardKey: 'showDateOfBirth', label: 'Date Of Birth', placement: 'Back' },
-                    { publicKey: 'showGender', cardKey: 'showGender', label: 'Gender', placement: 'Back' },
-                    { publicKey: 'showConditions', cardKey: 'showConditions', label: 'Medical Conditions', placement: 'Back' },
-                    { publicKey: 'showMedications', cardKey: 'showMedications', label: 'Current Medications', placement: 'Back' },
-                    { publicKey: 'showDoctor', cardKey: 'showDoctor', label: 'Primary Doctor', placement: 'Back' },
-                    { publicKey: 'showHospital', cardKey: 'showHospital', label: 'Preferred Hospital', placement: 'Back' },
-                    { publicKey: 'showAmbulance', cardKey: 'showAmbulance', label: 'Ambulance Service', placement: 'Back' },
-                    { publicKey: 'showMedicalNotes', cardKey: 'showMedicalNotes', label: 'Medical Notes', placement: 'Back' },
-                    { publicKey: 'showAddress', cardKey: 'showAddress', label: 'Address / City', placement: 'Back' },
+                    { publicKey: 'showPhoto', cardKey: 'showPhoto', label: formState.profileCategory === 'pet' ? 'Pet Photo' : 'Photo', placement: 'Front', cats: ['adult', 'kid', 'pet', 'helmet'] },
+                    { publicKey: 'showBloodGroup', cardKey: 'showBloodGroup', label: 'Blood Group', placement: 'Front & Back', cats: ['adult', 'kid', 'helmet'] },
+                    { publicKey: 'showAllergies', cardKey: 'showAllergies', label: 'Allergies', placement: 'Front & Back', cats: ['adult', 'kid', 'pet', 'helmet'] },
+                    { publicKey: 'showOrganDonor', cardKey: 'showOrganDonor', label: 'Organ Donor Status', placement: 'Front & Back', cats: ['adult'] },
+                    { publicKey: 'showEmergencyContacts', cardKey: 'showEmergencyContacts', label: formState.profileCategory === 'pet' ? 'Owner / Emergency Contacts' : 'Emergency Contacts', placement: 'Front & Back', cats: ['adult', 'kid', 'pet', 'helmet'] },
+                    { publicKey: 'showDateOfBirth', cardKey: 'showDateOfBirth', label: formState.profileCategory === 'pet' ? 'DOB / Age' : 'Date Of Birth', placement: 'Back', cats: ['adult', 'kid', 'pet'] },
+                    { publicKey: 'showGender', cardKey: 'showGender', label: 'Gender', placement: 'Back', cats: ['adult', 'kid', 'pet'] },
+                    { publicKey: 'showConditions', cardKey: 'showConditions', label: 'Medical Conditions', placement: 'Back', cats: ['adult', 'kid', 'pet', 'helmet'] },
+                    { publicKey: 'showMedications', cardKey: 'showMedications', label: 'Current Medications', placement: 'Back', cats: ['adult', 'kid', 'pet'] },
+                    { publicKey: 'showDoctor', cardKey: 'showDoctor', label: formState.profileCategory === 'pet' ? 'Vet Doctor / Clinic' : 'Primary Doctor', placement: 'Back', cats: ['adult', 'kid', 'pet'] },
+                    { publicKey: 'showHospital', cardKey: 'showHospital', label: 'Preferred Hospital', placement: 'Back', cats: ['adult', 'kid'] },
+                    { publicKey: 'showAmbulance', cardKey: 'showAmbulance', label: 'Ambulance Service', placement: 'Back', cats: ['adult', 'kid'] },
+                    { publicKey: 'showMedicalNotes', cardKey: 'showMedicalNotes', label: formState.profileCategory === 'helmet' ? 'Responder Instructions' : 'Medical Notes', placement: 'Back', cats: ['adult', 'kid', 'pet', 'helmet'] },
+                    { publicKey: 'showAddress', cardKey: 'showAddress', label: 'Address / City', placement: 'Back', cats: ['adult', 'kid', 'pet', 'helmet'] },
                   ] as {
                     publicKey: keyof PatientVisibilitySettings;
                     cardKey: keyof CardVisibilitySettings;
                     label: string;
                     placement: string;
+                    cats: ProfileCategory[];
                   }[]
-                ).map(({ publicKey, cardKey, label, placement }) => {
+                ).filter((row) => row.cats.includes(formState.profileCategory)).map(({ publicKey, cardKey, label, placement }) => {
                   const forced = forcedPolicies[publicKey] || 'auto';
                   const isPolicyMandatory =
                     (publicKey === 'showBloodGroup' && formPolicies.publicMandatoryFields.bloodGroup) ||
@@ -3805,73 +5049,75 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   </div>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900">
-                      Public Profile Only — Government IDs &amp; Insurance
-                    </h4>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Sensitive identity numbers &amp; documents never print on the physical card; control Public Profile access here.
-                    </p>
+                {(formState.profileCategory === 'adult' || formState.profileCategory === 'kid') && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900">
+                        Public Profile Only — Government IDs &amp; Insurance
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Sensitive identity numbers &amp; documents never print on the physical card; control Public Profile access here.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {(
+                        [
+                          'showAadhaar',
+                          'showAadhaarDoc',
+                          'showPan',
+                          'showPanDoc',
+                          'showHealthInsurance',
+                        ] as (keyof PatientVisibilitySettings)[]
+                      ).map((key) => {
+                        const forced = forcedPolicies[key] || 'auto';
+                        const isLocked = forced !== 'auto';
+                        const checked =
+                          forced === 'force_on'
+                            ? true
+                            : forced === 'force_off'
+                              ? false
+                              : formState.visibilitySettings[key] !== false;
+                        const labelText = VISIBILITY_FIELD_LABELS[key] || key.replace('show', '');
+                        const lockTag =
+                          forced === 'force_off'
+                            ? 'Hidden by Policy'
+                            : isLocked
+                              ? 'Mandatory'
+                              : '';
+                        return (
+                          <label
+                            key={key}
+                            className={`flex items-center gap-2 p-2 rounded-lg border ${
+                              isLocked
+                                ? 'bg-slate-100 border-slate-200 text-slate-500'
+                                : 'bg-white border-slate-200 text-slate-700 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={isLocked}
+                              checked={checked}
+                              onChange={(e) =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  visibilitySettings: {
+                                    ...s.visibilitySettings,
+                                    [key]: e.target.checked,
+                                  },
+                                }))
+                              }
+                              className="accent-[#354BFF]"
+                            />
+                            <span>
+                              {labelText}
+                              {lockTag ? ` (${lockTag})` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    {(
-                      [
-                        'showAadhaar',
-                        'showAadhaarDoc',
-                        'showPan',
-                        'showPanDoc',
-                        'showHealthInsurance',
-                      ] as (keyof PatientVisibilitySettings)[]
-                    ).map((key) => {
-                      const forced = forcedPolicies[key] || 'auto';
-                      const isLocked = forced !== 'auto';
-                      const checked =
-                        forced === 'force_on'
-                          ? true
-                          : forced === 'force_off'
-                            ? false
-                            : formState.visibilitySettings[key] !== false;
-                      const labelText = VISIBILITY_FIELD_LABELS[key] || key.replace('show', '');
-                      const lockTag =
-                        forced === 'force_off'
-                          ? 'Hidden by Policy'
-                          : isLocked
-                            ? 'Mandatory'
-                            : '';
-                      return (
-                        <label
-                          key={key}
-                          className={`flex items-center gap-2 p-2 rounded-lg border ${
-                            isLocked
-                              ? 'bg-slate-100 border-slate-200 text-slate-500'
-                              : 'bg-white border-slate-200 text-slate-700 cursor-pointer'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={isLocked}
-                            checked={checked}
-                            onChange={(e) =>
-                              setFormState((s) => ({
-                                ...s,
-                                visibilitySettings: {
-                                  ...s.visibilitySettings,
-                                  [key]: e.target.checked,
-                                },
-                              }))
-                            }
-                            className="accent-[#354BFF]"
-                          />
-                          <span>
-                            {labelText}
-                            {lockTag ? ` (${lockTag})` : ''}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* Selective Medical Vault Folder Sharing on Public Profile */}
@@ -4033,11 +5279,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setTab('orders')}
+                      onClick={() => openProductConfirmationForPatient(activePatient)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg whitespace-nowrap shrink-0"
                     >
                       <CreditCard className="w-3.5 h-3.5" />
-                      {trialExpired ? 'Renew / Purchase Plan' : 'Go to Plans & Payment'}
+                      {trialExpired ? 'Pay Now / Renew Plan' : 'Pay Now & Select Product'}
                     </button>
                   </div>
                 ) : isCardDisabledByUser ? (
@@ -4067,6 +5313,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   patient={activePatient}
                   mode="customer"
                   isApproved={isCardUsable}
+                  onApprovalSent={(submittedPat) => openProductConfirmationForPatient(submittedPat)}
                   disabledReason={
                     !hasActivePlan
                       ? trialExpired
@@ -4129,46 +5376,82 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         : activePatient.activePlanName || userProfile?.activePlanName || 'Active Paid Plan'}
                     </span>
                   ) : trialExpired ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 border border-red-200">
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                      3-Day Trial Expired · Renew Plan
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openProductConfirmationForPatient(activePatient)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs transition-colors"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Pay Now · Renew Plan
+                    </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                      Payment Required
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openProductConfirmationForPatient(activePatient)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#354BFF] hover:bg-[#2826A2] text-white shadow-xs transition-colors"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Pay Now
+                    </button>
                   )}
                 </div>
               </div>
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <form onSubmit={handlePlaceOrder} className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <h2 className="text-base font-bold text-slate-900">Purchase LIFORA Health ID</h2>
+              <form
+                ref={checkoutFormRef}
+                onSubmit={handlePlaceOrder}
+                className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900">Purchase LIFORA Health ID</h2>
+                  {activePatient && (
+                    <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-50 text-[#11126B] border border-indigo-200">
+                      {getProfileCategoryLabel(activePatientCategory)}
+                    </span>
+                  )}
+                </div>
                 {!activePatient ? (
                   <p className="text-xs text-amber-700">Create a patient profile first before placing a card order.</p>
-                ) : activeProducts.length === 0 ? (
+                ) : categoryCompatibleProducts.length === 0 ? (
                   <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                    <p className="font-semibold">No active plans available right now</p>
+                    <p className="font-semibold">
+                      No active plans available for {getProfileCategoryLabel(activePatientCategory)} right now
+                    </p>
                     <p className="text-amber-800">
-                      All card plans are currently disabled by the administrator. Please check back soon or contact support.
+                      All compatible plans are currently disabled by the administrator. Please check back soon or contact support.
                     </p>
                   </div>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Select Plan / Product</label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-medium text-slate-700">
+                          Select Compatible Product ({getProfileCategoryLabel(activePatientCategory)})
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => openProductConfirmationForPatient(activePatient)}
+                          className="text-[11px] font-semibold text-[#354BFF] hover:underline"
+                        >
+                          Compare &amp; Confirm Product
+                        </button>
+                      </div>
                       <select
                         value={selectedProduct?.id || selectedProductId}
                         onChange={(e) => setSelectedProductId(e.target.value)}
                         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                       >
-                        {activeProducts.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} — {p.currency} {p.price}
-                          </option>
-                        ))}
+                        {categoryCompatibleProducts.map((p) => {
+                          const isCatDef = getDefaultProductForCategory(activePatientCategory)?.id === p.id;
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {p.name} — {p.currency} {p.price}
+                              {isCatDef ? ' (Default)' : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
@@ -4545,6 +5828,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                             options: [
                               { value: 'all', label: 'All Statuses' },
                               { value: 'pending', label: 'Pending' },
+                              { value: 'payment_failed', label: 'Payment Failed' },
+                              { value: 'cancelled', label: 'Cancelled' },
                               { value: 'paid_all', label: 'Approved / Completed / Verified' },
                               { value: 'approved', label: 'Approved' },
                               { value: 'completed', label: 'Completed' },
@@ -4577,11 +5862,11 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         <table className="w-full text-left text-xs">
                           <thead className="border-b border-slate-200 text-slate-500">
                             <tr>
-                              <th className="py-2 pr-3">Product / Plan</th>
+                              <th className="py-2 pr-3">Product &amp; Category</th>
                               <th className="py-2 pr-3">Amount</th>
                               <th className="py-2 pr-3">Method</th>
                               <th className="py-2 pr-3">Reference</th>
-                              <th className="py-2 pr-3">Status</th>
+                              <th className="py-2 pr-3">Status &amp; Stage</th>
                               <th className="py-2 text-right">Action</th>
                             </tr>
                           </thead>
@@ -4594,20 +5879,31 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </tr>
                             ) : (
                               displayedOrders.map((o) => {
-                                const canDelete = o.status === 'pending' || o.status === 'rejected';
+                                const canDelete =
+                                  o.status === 'pending' ||
+                                  o.status === 'rejected' ||
+                                  o.status === 'payment_failed' ||
+                                  o.status === 'cancelled';
+                                const canRetryOrPay =
+                                  !isPaidOrderStatus(o.status) && !o.gatewayVerified;
                                 const isConfirming = confirmDeleteOrderId === o.id;
-                                const patName =
-                                  patients.find((p) => p.id === o.patientId)?.fullName || '';
+                                const orderPat = patients.find((p) => p.id === o.patientId) || null;
+                                const patName = orderPat?.fullName || '';
+                                const displayPrice = o.productPrice ?? o.amount;
                                 return (
                                   <tr key={o.id}>
                                     <td className="py-2.5 pr-3">
                                       <p className="font-medium text-slate-900">{o.productName}</p>
+                                        <p className="text-[10px] text-slate-500 mt-0.5">
+                                        {getProfileCategoryLabel(o.profileCategory || orderPat?.profileCategory)}
+                                        {o.productType ? ` · ${formatProductTypeLabel(o.productType as ProductItem['cardType'])}` : ''}
+                                      </p>
                                       {showAllPatientOrders && patName && (
                                         <p className="text-[11px] text-slate-500">{patName}</p>
                                       )}
                                     </td>
                                     <td className="py-2.5 pr-3 font-mono tabular-nums whitespace-nowrap">
-                                      {o.currency} {o.amount}
+                                      {o.currency} {displayPrice}
                                     </td>
                                     <td className="py-2.5 pr-3">
                                       <span>{formatPaymentMethodLabel(o.paymentMethod)}</span>
@@ -4621,50 +5917,73 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                                         className={
                                           isPaidOrderStatus(o.status)
                                             ? 'text-emerald-700'
-                                            : o.status === 'rejected'
+                                            : o.status === 'rejected' || o.status === 'payment_failed'
                                               ? 'text-red-700'
                                               : 'text-amber-700'
                                         }
                                       >
-                                        {o.status}
+                                        {o.status.replace('_', ' ')}
                                       </span>
+                                      {o.fulfillmentStage && (
+                                        <p className="text-[10px] font-normal text-slate-500 capitalize">
+                                          {o.fulfillmentStage.replace('_', ' ')}
+                                        </p>
+                                      )}
                                     </td>
                                     <td className="py-2.5 text-right whitespace-nowrap">
-                                      {canDelete ? (
-                                        isConfirming ? (
-                                          <div className="inline-flex items-center gap-1.5">
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() => handleDeletePendingOrder(o)}
-                                              className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded"
-                                            >
-                                              Confirm
-                                            </button>
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() => setConfirmDeleteOrderId(null)}
-                                              className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded"
-                                            >
-                                              Cancel
-                                            </button>
-                                          </div>
-                                        ) : (
+                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                        {canRetryOrPay && (
                                           <button
                                             type="button"
                                             disabled={busy}
-                                            onClick={() => setConfirmDeleteOrderId(o.id)}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md"
-                                            title="Delete pending order / cart item"
+                                            onClick={() => {
+                                              if (o.productId) setSelectedProductId(o.productId);
+                                              openProductConfirmationForPatient(orderPat || activePatient);
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-md"
                                           >
-                                            <Trash2 className="w-3 h-3" />
-                                            Delete
+                                            <CreditCard className="w-3 h-3" />
+                                            {o.status === 'payment_failed' || o.status === 'cancelled'
+                                              ? 'Retry Payment'
+                                              : 'Pay Now'}
                                           </button>
-                                        )
-                                      ) : (
-                                        <span className="text-[11px] text-slate-400">Locked</span>
-                                      )}
+                                        )}
+                                        {canDelete ? (
+                                          isConfirming ? (
+                                            <div className="inline-flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => handleDeletePendingOrder(o)}
+                                                className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded"
+                                              >
+                                                Confirm
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => setConfirmDeleteOrderId(null)}
+                                                className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded"
+                                              >
+                                                Cancel
+                                              </button>
+                                            </div>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => setConfirmDeleteOrderId(o.id)}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md"
+                                              title="Delete unpaid / failed order item"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                              Delete
+                                            </button>
+                                          )
+                                        ) : !canRetryOrPay ? (
+                                          <span className="text-[11px] text-slate-400">Locked</span>
+                                        ) : null}
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -4965,6 +6284,275 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             </div>
           </div>
         )}
+        {/* Create New Profile — Category Selection Modal (Default MUST be SELECT = '') */}
+        {showCreateCategoryModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-category-modal-title"
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          >
+            <form
+              onSubmit={handleConfirmCreateProfileWithCategory}
+              className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 id="create-category-modal-title" className="text-base font-bold text-slate-900">
+                    Create New Emergency Profile
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Select a profile category first so LIFORA loads the appropriate medical form fields, card template, and compatible products.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateCategoryModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Profile Category <span className="text-red-600">*</span>
+                </label>
+                <select
+                  value={newProfileCategory}
+                  onChange={(e) => {
+                    setNewProfileCategory((e.target.value as '' | ProfileCategory) || '');
+                    setCreateCategoryError(null);
+                  }}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white font-medium"
+                >
+                  <option value="">SELECT</option>
+                  {PROFILE_CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {PROFILE_CATEGORY_OPTIONS.map((opt) => {
+                  const selected = newProfileCategory === opt.id;
+                  const IconComp =
+                    opt.id === 'kid'
+                      ? Baby
+                      : opt.id === 'pet'
+                        ? PawPrint
+                        : opt.id === 'helmet'
+                          ? HardHat
+                          : User;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setNewProfileCategory(opt.id);
+                        setCreateCategoryError(null);
+                      }}
+                      className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 ${
+                        selected
+                          ? 'border-[#354BFF] bg-indigo-50/70 ring-1 ring-[#354BFF]'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div
+                        className={`p-2 rounded-lg shrink-0 ${
+                          selected ? 'bg-[#354BFF] text-white' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <IconComp className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900">{opt.label}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {createCategoryError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                  {createCategoryError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowCreateCategoryModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] disabled:opacity-50 rounded-lg"
+                >
+                  {busy ? 'Creating...' : 'Create Profile & Continue'}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Product Selection Confirmation Popup (before checkout / after Send Card for Approval) */}
+        {showProductConfirmPopup && (() => {
+          const popupPat =
+            patients.find((p) => p.id === popupPatientId) || activePatient || null;
+          const popupCat: ProfileCategory = popupPat?.profileCategory || 'adult';
+          const popupProducts = getCompatibleProductsForCategory(popupCat);
+          const selectedPopupProd =
+            popupProducts.find((p) => p.id === popupProductId) ||
+            getDefaultProductForCategory(popupCat) ||
+            popupProducts[0] ||
+            null;
+          const defaultPopupProdId = getDefaultProductForCategory(popupCat)?.id;
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="product-confirm-popup-title"
+              className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+            >
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 id="product-confirm-popup-title" className="text-base font-bold text-slate-900">
+                        Confirm Your LIFORA Product
+                      </h3>
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-50 text-[#11126B] border border-indigo-200">
+                        {getProfileCategoryLabel(popupCat)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Profile: <span className="font-semibold text-slate-800">{popupPat?.fullName || 'Selected Profile'}</span> ({popupPat?.cardSerial}) · Select or switch compatible products below before completing payment.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowProductConfirmPopup(false)}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-6 space-y-3">
+                  {popupProducts.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                      No active compatible products are currently configured for {getProfileCategoryLabel(popupCat)}.
+                    </div>
+                  ) : (
+                    popupProducts.map((prod) => {
+                      const isSel = selectedPopupProd?.id === prod.id;
+                      const isDef = prod.id === defaultPopupProdId;
+                      return (
+                        <button
+                          key={prod.id}
+                          type="button"
+                          onClick={() => setPopupProductId(prod.id)}
+                          className={`w-full text-left p-4 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            isSel
+                              ? 'border-[#354BFF] bg-indigo-50/60 ring-2 ring-[#354BFF]/30'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900">{prod.name}</span>
+                              {isDef && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-100 text-emerald-800">
+                                  <Sparkles className="w-3 h-3" />
+                                  Default Recommendation
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-700">
+                                {prod.fulfillmentType === 'self_print' ? 'Self-Print Digital + Printable' : 'Printed & Dispatched'}
+                              </span>
+                            </div>
+                            {prod.description && (
+                              <p className="text-xs text-slate-600">{prod.description}</p>
+                            )}
+                            {prod.features && prod.features.length > 0 && (
+                              <p className="text-[11px] text-slate-500">
+                                {prod.features.slice(0, 3).join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                            <span className="text-base font-extrabold font-mono text-[#11126B]">
+                              {prod.currency} {prod.price}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                isSel ? 'text-[#354BFF]' : 'text-slate-400'
+                              }`}
+                            >
+                              {isSel ? 'Selected' : 'Select'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] text-slate-500">Final Payable Amount</p>
+                    <p className="text-base font-extrabold text-slate-900 font-mono">
+                      {selectedPopupProd
+                        ? `${selectedPopupProd.currency} ${selectedPopupProd.price}`
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowProductConfirmPopup(false)}
+                      className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedPopupProd}
+                      onClick={() => {
+                        if (!selectedPopupProd) return;
+                        setSelectedProductId(selectedPopupProd.id);
+                        setShowProductConfirmPopup(false);
+                        setTab('orders');
+                        setStatusMsg(
+                          `Selected "${selectedPopupProd.name}" (${selectedPopupProd.currency} ${selectedPopupProd.price}). Complete your payment below.`
+                        );
+                        setTimeout(() => {
+                          checkoutFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 80);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] disabled:opacity-50 rounded-lg"
+                    >
+                      Confirm Product &amp; Proceed to Payment
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </main>
     </div>
   );
