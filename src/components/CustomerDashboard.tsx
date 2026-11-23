@@ -1203,7 +1203,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   const handleConfirmCreateProfileWithCategory = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!firebaseUser) return;
+    if (!firebaseUser) {
+      setCreateCategoryError('Your login session is unavailable. Please refresh or sign in again to create a profile.');
+      return;
+    }
     if (!newProfileCategory) {
       setCreateCategoryError('Please select a profile category (Adult, Kid, Pet, or Helmet Sticker / Tag) before continuing.');
       return;
@@ -1218,7 +1221,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       const newId = makeId('pat');
       const defaultName =
         cat === 'adult'
-          ? userProfile?.displayName || 'New Adult Profile'
+          ? (userProfile?.displayName || 'New Adult Profile').slice(0, 120)
           : cat === 'kid'
             ? 'New Kid Profile'
             : cat === 'pet'
@@ -1236,8 +1239,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           dateOfBirth: '',
           gender: 'Prefer not to say',
           bloodGroup: cat === 'pet' ? '' : cat === 'helmet' ? '' : 'O+',
-          mobileNumber: cat === 'adult' || cat === 'helmet' ? userProfile?.phone || '' : '',
-          emailAddress: firebaseUser.email || '',
+          mobileNumber: cat === 'adult' || cat === 'helmet' ? (userProfile?.phone || '').slice(0, 30) : '',
+          emailAddress: (firebaseUser.email || '').slice(0, 254),
           photoUrl: '',
           allergies: '',
           conditions: '',
@@ -1254,8 +1257,8 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           city: '',
           state: '',
           pinCode: '',
-          guardianName: cat === 'kid' ? userProfile?.displayName || '' : '',
-          guardianPhone: cat === 'kid' ? userProfile?.phone || '' : '',
+          guardianName: cat === 'kid' ? (userProfile?.displayName || '').slice(0, 120) : '',
+          guardianPhone: cat === 'kid' ? (userProfile?.phone || '').slice(0, 30) : '',
           guardianAltPhone: '',
           guardianRelation: cat === 'kid' ? 'Parent' : '',
           schoolName: '',
@@ -1266,7 +1269,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           vaccinationDetails: '',
           vetName: '',
           vetPhone: '',
-          ownerName: cat === 'pet' ? userProfile?.displayName || '' : '',
+          ownerName: cat === 'pet' ? (userProfile?.displayName || '').slice(0, 120) : '',
           helmetType: '',
           helmetBrand: '',
           helmetColor: '',
@@ -1294,6 +1297,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         `Created ${getProfileCategoryLabel(cat)} profile`,
         formPolicies.publicMandatoryFields
       );
+      setPatients((prev) => (prev.some((p) => p.id === created.id) ? prev : [...prev, created]));
       setShowCreateCategoryModal(false);
       setNewProfileCategory('');
       setSelectedPatientId(created.id);
@@ -1303,6 +1307,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       setStatusMsg(
         `Created new ${getProfileCategoryLabel(cat)} profile with automatic template. Complete the details below or copy address & contacts from an existing profile.`
       );
+    } catch (err) {
+      let readable =
+        err instanceof Error
+          ? err.message
+          : 'Unable to create profile right now. Please try again.';
+      try {
+        const parsed = JSON.parse(readable) as { error?: string; path?: string };
+        if (parsed?.error) {
+          readable = parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+        }
+      } catch {
+        // Keep raw error string
+      }
+      setCreateCategoryError(readable);
+      setProfileError(readable);
     } finally {
       setBusy(false);
     }
@@ -6293,6 +6312,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print"
           >
             <form
+              noValidate
               onSubmit={handleConfirmCreateProfileWithCategory}
               className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4"
             >

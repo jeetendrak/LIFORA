@@ -548,30 +548,46 @@ export async function upsertPatientProfile(
   publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields']
 ): Promise<PatientProfile> {
   const path = `patients/${patient.id}`;
+  const sanitized: Omit<PatientProfile, 'createdAt' | 'updatedAt'> = {
+    ...patient,
+    fullName: (patient.fullName || 'New Profile').slice(0, 120),
+    bloodGroup: (patient.bloodGroup || '').slice(0, 16),
+    mobileNumber: (patient.mobileNumber || '').slice(0, 30),
+    emailAddress: (patient.emailAddress || '').slice(0, 254),
+    guardianName: (patient.guardianName || '').slice(0, 120),
+    guardianPhone: (patient.guardianPhone || '').slice(0, 30),
+    guardianAltPhone: (patient.guardianAltPhone || '').slice(0, 30),
+    ownerName: (patient.ownerName || '').slice(0, 120),
+    city: (patient.city || '').slice(0, 100),
+    state: (patient.state || '').slice(0, 100),
+    pinCode: (patient.pinCode || '').slice(0, 20),
+  };
   try {
     if (isNew) {
       const payload = {
-        ...patient,
+        ...sanitized,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      await setDoc(doc(db, 'patients', patient.id), payload);
+      await setDoc(doc(db, 'patients', sanitized.id), payload);
     } else {
-      await updateDoc(doc(db, 'patients', patient.id), {
-        ...patient,
+      await updateDoc(doc(db, 'patients', sanitized.id), {
+        ...sanitized,
         updatedAt: serverTimestamp(),
       });
     }
-    await syncPublicProfileProjection(patient, publicMandatoryFields);
+    await syncPublicProfileProjection(sanitized, publicMandatoryFields);
     await writeAuditLog({
       actorRole,
       action: isNew ? 'PATIENT_CREATED' : 'PATIENT_UPDATED',
       category: 'patientManagement',
-      resourceId: patient.id,
-      updatedValue: `${patient.fullName} (${patient.cardSerial}) · public:${patient.publicVisible}`,
+      resourceId: sanitized.id,
+      updatedValue: `${sanitized.fullName} (${sanitized.cardSerial}) · public:${sanitized.publicVisible}`,
       reason: auditReason || (isNew ? 'Initial profile setup' : 'Profile modification'),
+    }).catch((auditErr) => {
+      console.warn('Non-fatal audit log write skipped on patient upsert:', auditErr);
     });
-    return patient;
+    return sanitized;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
