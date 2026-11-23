@@ -6,6 +6,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -41,6 +42,7 @@ import {
   type OrderStatus,
   type PatientProfile,
   type PatientVisibilitySettings,
+  type PlanActivationNotification,
   type ProductItem,
   type PublicProfileDoc,
   type PublicVaultFileSummary,
@@ -51,6 +53,34 @@ import {
   type UserProfile,
   type UserRole,
 } from '../types/lifora';
+
+function buildPlanActivationNotification(params: {
+  planId: string;
+  planName: string;
+  actionType: PlanActivationNotification['actionType'];
+  activatedAt?: string;
+}): PlanActivationNotification {
+  return {
+    id: makeId('pnotif'),
+    planId: (params.planId || 'plan').slice(0, 64),
+    planName: (params.planName || 'LIFORA Health ID Plan').slice(0, 120),
+    actionType: params.actionType,
+    activatedAt: (params.activatedAt || new Date().toISOString()).slice(0, 40),
+    dismissed: false,
+  };
+}
+
+export async function dismissUserPlanNotification(uid: string): Promise<void> {
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      'planNotification.dismissed': true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
 
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -651,6 +681,8 @@ export async function adminReviewOrder(params: {
           pData.cardStatus === 'pending_payment' || !pData.cardStatus
             ? 'active'
             : pData.cardStatus;
+        const nextPlanName = (order.productName || (isTrial ? 'LIFORA 3-Day Trial Plan' : 'LIFORA Health ID Plan')).slice(0, 120);
+        const nextPlanId = (order.productId || (isTrial ? 'prod_trial_3day' : 'paid_plan')).slice(0, 64);
         await updateDoc(pRef, {
           cardStatus: nextCardStatus,
           publicVisible: true,
@@ -658,6 +690,8 @@ export async function adminReviewOrder(params: {
           approvalRequested: false,
           planType,
           planExpiresAt,
+          activePlanId: nextPlanId,
+          activePlanName: nextPlanName,
           updatedAt: serverTimestamp(),
         });
         await syncPublicProfileProjection({
@@ -668,13 +702,25 @@ export async function adminReviewOrder(params: {
           approvalRequested: false,
           planType,
           planExpiresAt,
+          activePlanId: nextPlanId,
+          activePlanName: nextPlanName,
         });
       }
 
       if (order.userId) {
+        const planLabel = (order.productName || (isTrial ? 'LIFORA 3-Day Trial Plan' : 'LIFORA Health ID Plan')).slice(0, 120);
+        const planId = (order.productId || (isTrial ? 'prod_trial_3day' : 'paid_plan')).slice(0, 64);
         await updateDoc(doc(db, 'users', order.userId), {
+          status: 'active',
           accessType: isTrial ? 'trial' : 'standard',
           trialEndsAt: planExpiresAt,
+          activePlanId: planId,
+          activePlanName: planLabel,
+          planNotification: buildPlanActivationNotification({
+            planId,
+            planName: planLabel,
+            actionType: 'activated',
+          }),
           updatedAt: serverTimestamp(),
         }).catch(() => null);
       }
@@ -705,6 +751,16 @@ export async function adminApprovePatientCardDirectly(params: {
   const nowIso = new Date().toISOString();
   const nextPlanType: PatientProfile['planType'] = patient.planType || 'complimentary';
   try {
+    const resolvedPlanName = (
+      patient.activePlanName ||
+      (nextPlanType === 'trial'
+        ? 'LIFORA 3-Day Trial Plan'
+        : nextPlanType === 'paid'
+          ? 'Active Paid Plan'
+          : 'Complimentary Access')
+    ).slice(0, 120);
+    const resolvedPlanId = (patient.activePlanId || nextPlanType).slice(0, 64);
+
     await updateDoc(doc(db, 'patients', patient.id), {
       cardStatus: 'active',
       publicVisible: true,
@@ -715,6 +771,8 @@ export async function adminApprovePatientCardDirectly(params: {
       userCardApprovedTemplateId:
         patient.userCardApprovedTemplateId || patient.templateId || 'tpl_lifora_signature',
       planType: nextPlanType,
+      activePlanId: resolvedPlanId,
+      activePlanName: resolvedPlanName,
       updatedAt: serverTimestamp(),
     });
     await syncPublicProfileProjection(
@@ -725,9 +783,26 @@ export async function adminApprovePatientCardDirectly(params: {
         adminApprovedActive: true,
         approvalRequested: false,
         planType: nextPlanType,
+        activePlanId: resolvedPlanId,
+        activePlanName: resolvedPlanName,
       },
       publicMandatoryFields
     );
+    if (patient.ownerId) {
+      await updateDoc(doc(db, 'users', patient.ownerId), {
+        status: 'active',
+        ...(nextPlanType === 'complimentary' ? { accessType: 'complimentary' } : {}),
+        activePlanId: resolvedPlanId,
+        activePlanName: resolvedPlanName,
+        planNotification: buildPlanActivationNotification({
+          planId: resolvedPlanId,
+          planName: resolvedPlanName,
+          actionType: 'activated',
+          activatedAt: nowIso,
+        }),
+        updatedAt: serverTimestamp(),
+      }).catch(() => null);
+    }
     await writeAuditLog({
       actorRole,
       action: 'ADMIN_DIRECT_CARD_ACTIVATED',
@@ -1272,6 +1347,12 @@ export async function updateCustomerUserByAdmin(params: {
       status: updates.status ?? user.status,
       accessType: updates.accessType ?? user.accessType,
       trialEndsAt: updates.trialEndsAt ?? user.trialEndsAt ?? '',
+      ...(updates.activePlanId !== undefined
+        ? { activePlanId: (updates.activePlanId || '').slice(0, 64) }
+        : {}),
+      ...(updates.activePlanName !== undefined
+        ? { activePlanName: (updates.activePlanName || '').slice(0, 120) }
+        : {}),
       updatedAt: serverTimestamp(),
     });
     await writeAuditLog({
@@ -1285,6 +1366,360 @@ export async function updateCustomerUserByAdmin(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
+  }
+}
+
+export interface AdminPlanAssignmentTarget {
+  mode: 'complimentary' | 'trial' | 'product' | 'standard';
+  product?: ProductItem;
+}
+
+function buildPlanUpdateForPatient(params: {
+  pat: PatientProfile;
+  selection: AdminPlanAssignmentTarget;
+  trialEndsAt: string;
+  nowIso: string;
+}): {
+  firestoreUpdate: Record<string, unknown>;
+  nextPatient: PatientProfile;
+  planLabel: string;
+} {
+  const { pat, selection, trialEndsAt, nowIso } = params;
+  const isTrialSelection =
+    selection.mode === 'trial' ||
+    (selection.mode === 'product' &&
+      Boolean(selection.product) &&
+      isTrialProductOrOrder(selection.product?.name, selection.product?.id));
+
+  if (selection.mode === 'standard') {
+    const nextStatus: PatientProfile['cardStatus'] =
+      pat.cardStatus === 'blocked' || pat.cardStatus === 'replaced'
+        ? pat.cardStatus
+        : 'pending_payment';
+    const { planType: _removedPlanType, ...restPat } = pat;
+    const nextPatient: PatientProfile = {
+      ...restPat,
+      cardStatus: nextStatus,
+      publicVisible: false,
+      adminApprovedActive: false,
+      approvalRequested: false,
+      userCardApproved: false,
+      planExpiresAt: '',
+      activePlanId: '',
+      activePlanName: '',
+    };
+    return {
+      firestoreUpdate: {
+        cardStatus: nextStatus,
+        publicVisible: false,
+        adminApprovedActive: false,
+        approvalRequested: false,
+        userCardApproved: false,
+        planType: deleteField(),
+        planExpiresAt: '',
+        activePlanId: '',
+        activePlanName: '',
+        updatedAt: serverTimestamp(),
+      },
+      nextPatient,
+      planLabel: 'Standard / Unpaid',
+    };
+  }
+
+  const nextStatus: PatientProfile['cardStatus'] =
+    pat.cardStatus === 'pending_payment' || pat.cardStatus === 'deactivated' || !pat.cardStatus
+      ? 'active'
+      : pat.cardStatus;
+
+  if (isTrialSelection) {
+    const planId = (selection.product?.id || 'prod_trial_3day').slice(0, 64);
+    const planName = (selection.product?.name || 'LIFORA 3-Day Trial Plan').slice(0, 120);
+    const nextPatient: PatientProfile = {
+      ...pat,
+      cardStatus: nextStatus,
+      publicVisible: true,
+      adminApprovedActive: false,
+      approvalRequested: false,
+      planType: 'trial',
+      planExpiresAt: trialEndsAt,
+      activePlanId: planId,
+      activePlanName: planName,
+    };
+    return {
+      firestoreUpdate: {
+        cardStatus: nextStatus,
+        publicVisible: true,
+        adminApprovedActive: false,
+        approvalRequested: false,
+        planType: 'trial',
+        planExpiresAt: trialEndsAt,
+        activePlanId: planId,
+        activePlanName: planName,
+        updatedAt: serverTimestamp(),
+      },
+      nextPatient,
+      planLabel: planName,
+    };
+  }
+
+  if (selection.mode === 'complimentary') {
+    const planId = 'complimentary';
+    const planName = 'Complimentary Access';
+    const nextPatient: PatientProfile = {
+      ...pat,
+      cardStatus: nextStatus,
+      publicVisible: true,
+      adminApprovedActive: true,
+      approvalRequested: false,
+      planType: 'complimentary',
+      planExpiresAt: '',
+      activePlanId: planId,
+      activePlanName: planName,
+      userCardApproved: true,
+      userCardApprovedAt: pat.userCardApprovedAt || nowIso,
+      userCardApprovedTemplateId:
+        pat.userCardApprovedTemplateId || pat.templateId || 'tpl_lifora_signature',
+    };
+    return {
+      firestoreUpdate: {
+        cardStatus: nextStatus,
+        publicVisible: true,
+        adminApprovedActive: true,
+        approvalRequested: false,
+        planType: 'complimentary',
+        planExpiresAt: '',
+        activePlanId: planId,
+        activePlanName: planName,
+        userCardApproved: true,
+        userCardApprovedAt: nextPatient.userCardApprovedAt,
+        userCardApprovedTemplateId: nextPatient.userCardApprovedTemplateId,
+        updatedAt: serverTimestamp(),
+      },
+      nextPatient,
+      planLabel: planName,
+    };
+  }
+
+  // Specific active Product / Paid Plan
+  const planId = (selection.product?.id || 'paid_plan').slice(0, 64);
+  const planName = (selection.product?.name || 'Active Paid Plan').slice(0, 120);
+  const nextPatient: PatientProfile = {
+    ...pat,
+    cardStatus: nextStatus,
+    publicVisible: true,
+    adminApprovedActive: true,
+    approvalRequested: false,
+    planType: 'paid',
+    planExpiresAt: '',
+    activePlanId: planId,
+    activePlanName: planName,
+    userCardApproved: true,
+    userCardApprovedAt: pat.userCardApprovedAt || nowIso,
+    userCardApprovedTemplateId:
+      pat.userCardApprovedTemplateId || pat.templateId || 'tpl_lifora_signature',
+  };
+  return {
+    firestoreUpdate: {
+      cardStatus: nextStatus,
+      publicVisible: true,
+      adminApprovedActive: true,
+      approvalRequested: false,
+      planType: 'paid',
+      planExpiresAt: '',
+      activePlanId: planId,
+      activePlanName: planName,
+      userCardApproved: true,
+      userCardApprovedAt: nextPatient.userCardApprovedAt,
+      userCardApprovedTemplateId: nextPatient.userCardApprovedTemplateId,
+      updatedAt: serverTimestamp(),
+    },
+    nextPatient,
+    planLabel: planName,
+  };
+}
+
+export async function adminAssignCustomerPlan(params: {
+  targetUser: UserProfile;
+  selection: AdminPlanAssignmentTarget;
+  ownedPatients: PatientProfile[];
+  actorRole: UserRole;
+  publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields'];
+}): Promise<{ planLabel: string; trialEndsAt: string }> {
+  const { targetUser, selection, ownedPatients, actorRole, publicMandatoryFields } = params;
+  const isTrialSelection =
+    selection.mode === 'trial' ||
+    (selection.mode === 'product' &&
+      Boolean(selection.product) &&
+      isTrialProductOrOrder(selection.product?.name, selection.product?.id));
+
+  const nowIso = new Date().toISOString();
+  const trialEndsAt = isTrialSelection
+    ? new Date(Date.now() + TRIAL_DURATION_DAYS * 86400_000).toISOString()
+    : '';
+
+  let nextAccessType: UserProfile['accessType'] = 'standard';
+  let nextStatus: UserProfile['status'] = targetUser.status;
+  let activePlanId = '';
+  let activePlanName = '';
+  let planLabel = 'Standard / Unpaid';
+
+  if (selection.mode === 'complimentary') {
+    nextStatus = 'active';
+    nextAccessType = 'complimentary';
+    activePlanId = 'complimentary';
+    activePlanName = 'Complimentary Access';
+    planLabel = activePlanName;
+  } else if (isTrialSelection) {
+    nextStatus = 'active';
+    nextAccessType = 'trial';
+    activePlanId = (selection.product?.id || 'prod_trial_3day').slice(0, 64);
+    activePlanName = (selection.product?.name || 'LIFORA 3-Day Trial Plan').slice(0, 120);
+    planLabel = activePlanName;
+  } else if (selection.mode === 'product' && selection.product) {
+    nextStatus = 'active';
+    nextAccessType = 'standard';
+    activePlanId = selection.product.id.slice(0, 64);
+    activePlanName = selection.product.name.slice(0, 120);
+    planLabel = activePlanName;
+  }
+
+  try {
+    const planNotification =
+      selection.mode === 'standard'
+        ? null
+        : buildPlanActivationNotification({
+            planId: activePlanId || selection.mode,
+            planName: planLabel,
+            actionType:
+              isTrialSelection && targetUser.accessType === 'trial'
+                ? 'renewed'
+                : targetUser.activePlanName
+                  ? 'changed'
+                  : 'activated',
+            activatedAt: nowIso,
+          });
+
+    await updateDoc(doc(db, 'users', targetUser.uid), {
+      status: nextStatus,
+      accessType: nextAccessType,
+      trialEndsAt,
+      activePlanId,
+      activePlanName,
+      planNotification,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const pat of ownedPatients) {
+      const { firestoreUpdate, nextPatient } = buildPlanUpdateForPatient({
+        pat,
+        selection,
+        trialEndsAt,
+        nowIso,
+      });
+      await updateDoc(doc(db, 'patients', pat.id), firestoreUpdate);
+      await syncPublicProfileProjection(nextPatient, publicMandatoryFields);
+    }
+
+    await writeAuditLog({
+      actorRole,
+      action: 'CUSTOMER_PLAN_CHANGED_BY_ADMIN',
+      category: 'userManagement',
+      resourceId: targetUser.uid,
+      previousValue: `${targetUser.accessType}${targetUser.activePlanName ? ` (${targetUser.activePlanName})` : ''}`,
+      updatedValue: `${nextAccessType}${activePlanName ? ` (${activePlanName})` : ''} · ${ownedPatients.length} patient(s)`,
+      reason: `Admin/SuperAdmin changed customer plan to ${planLabel}`,
+    });
+
+    return { planLabel, trialEndsAt };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}
+
+export async function adminAssignPatientPlan(params: {
+  patient: PatientProfile;
+  owner?: UserProfile | null;
+  selection: AdminPlanAssignmentTarget;
+  actorRole: UserRole;
+  publicMandatoryFields?: FormPoliciesConfig['publicMandatoryFields'];
+}): Promise<{ planLabel: string; trialEndsAt: string }> {
+  const { patient, owner, selection, actorRole, publicMandatoryFields } = params;
+  const isTrialSelection =
+    selection.mode === 'trial' ||
+    (selection.mode === 'product' &&
+      Boolean(selection.product) &&
+      isTrialProductOrOrder(selection.product?.name, selection.product?.id));
+
+  const nowIso = new Date().toISOString();
+  const trialEndsAt = isTrialSelection
+    ? new Date(Date.now() + TRIAL_DURATION_DAYS * 86400_000).toISOString()
+    : '';
+
+  const { firestoreUpdate, nextPatient, planLabel } = buildPlanUpdateForPatient({
+    pat: patient,
+    selection,
+    trialEndsAt,
+    nowIso,
+  });
+
+  try {
+    await updateDoc(doc(db, 'patients', patient.id), firestoreUpdate);
+    await syncPublicProfileProjection(nextPatient, publicMandatoryFields);
+
+    const targetOwnerUid = owner?.uid || patient.ownerId;
+    if (targetOwnerUid) {
+      if (selection.mode !== 'standard') {
+        const nextAccessType: UserProfile['accessType'] =
+          selection.mode === 'complimentary'
+            ? 'complimentary'
+            : isTrialSelection
+              ? 'trial'
+              : 'standard';
+        const activePlanId =
+          selection.mode === 'complimentary'
+            ? 'complimentary'
+            : (selection.product?.id || (isTrialSelection ? 'prod_trial_3day' : '')).slice(0, 64);
+        const activePlanName = planLabel.slice(0, 120);
+        await updateDoc(doc(db, 'users', targetOwnerUid), {
+          status: 'active',
+          accessType: nextAccessType,
+          trialEndsAt: isTrialSelection ? trialEndsAt : '',
+          activePlanId,
+          activePlanName,
+          planNotification: buildPlanActivationNotification({
+            planId: activePlanId || selection.mode,
+            planName: activePlanName,
+            actionType:
+              isTrialSelection && patient.planType === 'trial'
+                ? 'renewed'
+                : patient.activePlanName
+                  ? 'changed'
+                  : 'activated',
+            activatedAt: nowIso,
+          }),
+          updatedAt: serverTimestamp(),
+        }).catch(() => null);
+      } else {
+        await updateDoc(doc(db, 'users', targetOwnerUid), {
+          planNotification: null,
+          updatedAt: serverTimestamp(),
+        }).catch(() => null);
+      }
+    }
+
+    await writeAuditLog({
+      actorRole,
+      action: 'PATIENT_PLAN_CHANGED_BY_ADMIN',
+      category: 'patientManagement',
+      resourceId: patient.id,
+      previousValue: `${patient.planType || 'unpaid'}${patient.activePlanName ? ` (${patient.activePlanName})` : ''}`,
+      updatedValue: planLabel,
+      reason: `Admin/SuperAdmin updated patient plan for ${patient.fullName} to ${planLabel}`,
+    });
+
+    return { planLabel, trialEndsAt };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `patients/${patient.id}`);
   }
 }
 
@@ -1348,6 +1783,163 @@ export async function fetchPublicProfileBySerial(serial: string): Promise<Public
   }
 
   return null;
+}
+
+export interface AdminPublicViewResult {
+  patient: PatientProfile;
+  projection: PublicProfileDoc;
+  publicIsActive: boolean;
+  publicInactiveReason: string;
+}
+
+export async function fetchPatientForAdminPublicView(params: {
+  slug?: string;
+  serial?: string;
+  canReadVaultDocs?: boolean;
+}): Promise<AdminPublicViewResult | null> {
+  const cleanSlug = (params.slug || '').trim();
+  const cleanSerial = (params.serial || '').trim();
+  if (!cleanSlug && !cleanSerial) return null;
+
+  let patient: PatientProfile | null = null;
+
+  if (cleanSlug) {
+    // 1. Check public_profiles/{slug} to get patientId directly if available
+    const pubSnap = await getDoc(doc(db, 'public_profiles', cleanSlug)).catch(() => null);
+    const pubPatientId = pubSnap && pubSnap.exists() ? (pubSnap.data() as PublicProfileDoc).patientId : '';
+    if (pubPatientId) {
+      const pSnap = await getDoc(doc(db, 'patients', pubPatientId)).catch(() => null);
+      if (pSnap && pSnap.exists()) {
+        patient = pSnap.data() as PatientProfile;
+      }
+    }
+    if (!patient) {
+      const q = query(collection(db, 'patients'), where('publicSlug', '==', cleanSlug), limit(1));
+      const snap = await getDocs(q).catch(() => null);
+      if (snap && !snap.empty) {
+        patient = snap.docs[0].data() as PatientProfile;
+      }
+    }
+  } else if (cleanSerial) {
+    const q = query(collection(db, 'patients'), where('cardSerial', '==', cleanSerial), limit(1));
+    const snap = await getDocs(q).catch(() => null);
+    if (snap && !snap.empty) {
+      patient = snap.docs[0].data() as PatientProfile;
+    }
+  }
+
+  if (!patient) return null;
+
+  const activeStatuses = ['active', 'delivered', 'dispatched', 'printed', 'pending_production'];
+  const trialExpired = isPatientTrialExpired(patient);
+  const publicIsActive =
+    patient.publicVisible === true &&
+    (activeStatuses.includes(patient.cardStatus) || patient.adminApprovedActive === true) &&
+    !trialExpired;
+
+  const publicInactiveReason =
+    patient.cardStatus === 'blocked'
+      ? 'This LIFORA card credential has been blocked due to loss or security revocation.'
+      : patient.cardStatus === 'deactivated'
+        ? 'This LIFORA Health ID has been deactivated by an administrator.'
+        : trialExpired
+          ? 'This user’s 3-day LIFORA trial plan has expired.'
+          : patient.cardStatus === 'pending_payment' && !patient.adminApprovedActive
+            ? 'This LIFORA Health ID card has no active plan or is awaiting payment verification.'
+            : !patient.publicVisible
+              ? 'Public emergency access is currently turned OFF for this profile.'
+              : '';
+
+  let vaultFolders: PublicVaultFolderSummary[] = [];
+  let vaultFiles: PublicVaultFileSummary[] = [];
+  if (params.canReadVaultDocs) {
+    try {
+      const [fSnap, fileSnap] = await Promise.all([
+        getDocs(query(collection(db, 'medical_folders'), where('patientId', '==', patient.id))),
+        getDocs(query(collection(db, 'medical_files'), where('patientId', '==', patient.id))),
+      ]);
+      vaultFolders = fSnap.docs
+        .map((d) => d.data() as MedicalFolder)
+        .map((f) => ({ id: f.id, name: f.name, category: f.category }));
+      vaultFiles = fileSnap.docs
+        .map((d) => d.data() as MedicalFile)
+        .map((f) => ({
+          id: f.id,
+          folderId: f.folderId || 'root',
+          fileName: f.fileName,
+          mimeType: f.mimeType,
+          fileSize: f.fileSize,
+          category: f.category,
+          recordDate: f.recordDate || '',
+          downloadUrl: f.downloadUrl || '',
+          storageBackend: f.storageBackend,
+        }));
+      if (vaultFiles.some((f) => !f.folderId || f.folderId === 'root') && !vaultFolders.some((fl) => fl.id === 'root')) {
+        vaultFolders.unshift({ id: 'root', name: 'General Medical Records', category: 'general' });
+      }
+    } catch {
+      // Optional vault hydration fallback
+    }
+  }
+
+  const projection: PublicProfileDoc = {
+    slug: patient.publicSlug,
+    patientId: patient.id,
+    ownerId: patient.ownerId,
+    isActive: true,
+    revokedReason: publicInactiveReason,
+    fullName: patient.fullName,
+    dateOfBirth: patient.dateOfBirth || '',
+    gender: patient.gender && patient.gender !== 'Prefer not to say' ? patient.gender : '',
+    bloodGroup: patient.bloodGroup || '',
+    cardSerial: patient.cardSerial,
+    photoUrl: patient.photoUrl || '',
+    allergies: patient.allergies || '',
+    conditions: patient.conditions || '',
+    medications: patient.medications || '',
+    medicalNotes: patient.medicalNotes || '',
+    organDonor: Boolean(patient.organDonor),
+    emergencyContacts: patient.emergencyContacts || [],
+    doctorName: patient.doctorName || '',
+    doctorPhone: patient.doctorPhone || '',
+    hospitalName: patient.hospitalName || '',
+    hospitalPhone: patient.hospitalPhone || '',
+    ambulanceNumber: patient.ambulanceNumber || '',
+    address: patient.address || '',
+    maskedAadhaar: maskAadhaarNumber(patient.aadhaarNumber),
+    maskedPan: maskPanNumber(patient.panNumber),
+    publicAadhaarDoc: patient.aadhaarDoc?.fileId
+      ? {
+          fileId: patient.aadhaarDoc.fileId,
+          fileName: patient.aadhaarDoc.fileName,
+          mimeType: patient.aadhaarDoc.mimeType,
+          downloadUrl: patient.aadhaarDoc.downloadUrl || '',
+          storageBackend: patient.aadhaarDoc.storageBackend,
+        }
+      : null,
+    publicPanDoc: patient.panDoc?.fileId
+      ? {
+          fileId: patient.panDoc.fileId,
+          fileName: patient.panDoc.fileName,
+          mimeType: patient.panDoc.mimeType,
+          downloadUrl: patient.panDoc.downloadUrl || '',
+          storageBackend: patient.panDoc.storageBackend,
+        }
+      : null,
+    healthInsurances: Array.isArray(patient.healthInsurances) ? patient.healthInsurances : [],
+    publicVaultEnabled: vaultFolders.length > 0 && vaultFiles.length > 0,
+    publicVaultFolders: vaultFolders,
+    publicVaultFiles: vaultFiles,
+    publicVaultFileIds: vaultFiles.map((f) => f.id),
+    expiresAt: patient.planType === 'trial' ? patient.planExpiresAt || '' : '',
+  };
+
+  return {
+    patient,
+    projection,
+    publicIsActive,
+    publicInactiveReason,
+  };
 }
 
 export async function createMedicalFolder(params: {

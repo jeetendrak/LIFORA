@@ -75,6 +75,7 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   }));
   const [savingCardEditPolicy, setSavingCardEditPolicy] = useState(false);
   const [selectedAdminUid, setSelectedAdminUid] = useState<string>('');
+  const [tabRequest, setTabRequest] = useState<{ id: string; seq: number } | null>(null);
   const [healthStatus, setHealthStatus] = useState<{ firestore: boolean; backend: string }>({
     firestore: true,
     backend: 'Checking...',
@@ -469,12 +470,42 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                       </td>
                     </tr>
                   ) : (
-                    filteredAdmins.map((adm) => (
+                    filteredAdmins.map((adm) => {
+                      const canViewPublic =
+                        adm.role === 'super_admin' ||
+                        Boolean(
+                          adm.permissions?.publicProfileManagement ||
+                            adm.permissions?.patientManagement
+                        );
+                      return (
                       <tr key={adm.uid}>
                         <td className="py-2.5 pr-3 font-mono">{adm.email}</td>
                         <td className="py-2.5 pr-3 font-mono">{adm.role}</td>
-                        <td className="py-2.5 pr-3 font-mono capitalize">{adm.status}</td>
+                        <td className="py-2.5 pr-3">
+                          <span className="font-mono capitalize mr-2">{adm.status}</span>
+                          {adm.role === 'admin' && (
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                canViewPublic
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {canViewPublic ? 'Public View: ON' : 'Public View: Restricted'}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAdminUid(adm.uid);
+                              setTabRequest({ id: 'role-management', seq: Date.now() });
+                            }}
+                            className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-semibold"
+                          >
+                            Configure Access
+                          </button>
                           <button
                             type="button"
                             onClick={() =>
@@ -516,7 +547,8 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                           </button>
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
@@ -614,6 +646,69 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                     className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-52"
                   />
                 </div>
+
+                {selectedTarget.role === 'admin' && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-semibold text-slate-900">Quick Access Presets for {selectedTarget.email}</p>
+                      <p className="text-slate-500">
+                        Granting Public Profile Management or Patient Management lets this Admin open any user&apos;s public profile page without blocks.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateRoleAssignment(
+                            selectedTarget,
+                            'admin',
+                            selectedTarget.status,
+                            { ...DEFAULT_ADMIN_PERMISSIONS },
+                            'Applied Full Operational Admin Preset'
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800"
+                      >
+                        Full Operational Access
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateRoleAssignment(
+                            selectedTarget,
+                            'admin',
+                            selectedTarget.status,
+                            {
+                              ...CUSTOMER_PERMISSIONS,
+                              publicProfileManagement: true,
+                              patientManagement: true,
+                              support: true,
+                            },
+                            'Applied Support & Public Profiles Preset'
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100"
+                      >
+                        Public Profiles + Support
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateRoleAssignment(
+                            selectedTarget,
+                            'admin',
+                            selectedTarget.status,
+                            { ...CUSTOMER_PERMISSIONS },
+                            'Cleared all module permissions'
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 border border-red-200 font-semibold hover:bg-red-100"
+                      >
+                        Restrict All
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {filteredPermissions.map((perm) => {
@@ -1238,6 +1333,7 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
       onNavigate={onNavigate}
       workspaceMode="super_admin"
       initialTab={initialTab}
+      requestedTab={tabRequest}
       extraTabs={SUPER_ADMIN_TABS}
       renderExtraTab={renderSuperAdminTab}
     />

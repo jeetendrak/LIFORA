@@ -44,6 +44,8 @@ import { jsPDF } from 'jspdf';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   adminApprovePatientCardDirectly,
+  adminAssignCustomerPlan,
+  adminAssignPatientPlan,
   adminReplaceLostCard,
   adminReviewOrder,
   adminUpdateCardProduction,
@@ -85,7 +87,12 @@ import {
   TRIAL_DURATION_DAYS,
   VISIBILITY_FIELD_LABELS,
   formatPaymentMethodLabel,
+  getTrialRemainingLabel,
   isPaidOrderStatus,
+  isPatientPlanActive,
+  isPatientTrialExpired,
+  isTrialProductOrOrder,
+  parseExpiryMs,
   type AdminForcedVisibility,
   type AuditLogEntry,
   type CardFooterConfig,
@@ -141,6 +148,7 @@ interface AdminDashboardProps {
   onNavigate: (path: string) => void;
   workspaceMode?: 'admin' | 'super_admin';
   initialTab?: string;
+  requestedTab?: { id: string; seq: number } | null;
   extraTabs?: ExtraTabItem[];
   renderExtraTab?: (tabId: string, sharedData: AdminSharedData) => React.ReactNode;
 }
@@ -186,6 +194,7 @@ export function AdminDashboard({
   onNavigate,
   workspaceMode = 'admin',
   initialTab = 'overview',
+  requestedTab = null,
   extraTabs = [],
   renderExtraTab,
 }: AdminDashboardProps) {
@@ -202,6 +211,12 @@ export function AdminDashboard({
   } = useSettings();
 
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (requestedTab?.id) {
+      setActiveTab(requestedTab.id);
+    }
+  }, [requestedTab?.id, requestedTab?.seq]);
   const [navSearch, setNavSearch] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({
@@ -265,6 +280,7 @@ export function AdminDashboard({
   const [vaultPatient, setVaultPatient] = useState<PatientProfile | null>(null);
   const [patientToDelete, setPatientToDelete] = useState<PatientProfile | null>(null);
   const [deletingPatientBusy, setDeletingPatientBusy] = useState(false);
+  const [planUpdatingId, setPlanUpdatingId] = useState<string | null>(null);
 
   // Local editable settings states
   const [footerDraft, setFooterDraft] = useState<CardFooterConfig>(cardFooter);
@@ -479,11 +495,35 @@ export function AdminDashboard({
     [users]
   );
 
+  const assignablePlanProducts = useMemo(
+    () =>
+      [...products]
+        .filter((p) => !isTrialProductOrOrder(p.name, p.id))
+        .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
+    [products]
+  );
+
+  const isUserTrialExpired = (u: UserProfile): boolean => {
+    const owned = patients.filter((p) => p.ownerId === u.uid);
+    const uExpMs = parseExpiryMs(u.trialEndsAt);
+    if (u.accessType === 'trial') {
+      if (uExpMs !== null && Date.now() >= uExpMs) return true;
+      if (uExpMs === null && owned.some((p) => isPatientTrialExpired(p, orders.filter((o) => o.patientId === p.id), u))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const customersList = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
     return allCustomerUsers.filter((u) => {
       if (customerStatusFilter !== 'all' && u.status !== customerStatusFilter) return false;
-      if (customerAccessFilter !== 'all' && u.accessType !== customerAccessFilter) return false;
+      if (customerAccessFilter === 'expired_trial') {
+        if (!isUserTrialExpired(u)) return false;
+      } else if (customerAccessFilter !== 'all' && u.accessType !== customerAccessFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         u.displayName.toLowerCase().includes(q) ||
@@ -492,7 +532,7 @@ export function AdminDashboard({
         u.uid.toLowerCase().includes(q)
       );
     });
-  }, [allCustomerUsers, customerSearch, customerStatusFilter, customerAccessFilter]);
+  }, [allCustomerUsers, customerSearch, customerStatusFilter, customerAccessFilter, patients, orders]);
 
   const patientBloodGroups = useMemo(() => {
     const defaults = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -820,36 +860,298 @@ export function AdminDashboard({
     notify('Customer onboarding invite created.');
   };
 
-  const handleGrantComplimentaryOrTrial = async (
-    targetUser: UserProfile,
-    accessType: 'complimentary' | 'trial'
-  ) => {
-    const trialEndsAt =
-      accessType === 'trial'
-        ? new Date(Date.now() + TRIAL_DURATION_DAYS * 86400_000).toISOString()
-        : '';
-    await updateCustomerUserByAdmin({
-      user: targetUser,
-      updates: { status: 'active', accessType, trialEndsAt },
-      actorRole: role,
-      reason: `Granted ${accessType} access`,
-    });
-    const ownedPatients = patients.filter((p) => p.ownerId === targetUser.uid);
-    for (const pat of ownedPatients) {
-      await upsertPatientProfile(
-        {
-          ...pat,
-          cardStatus: pat.cardStatus === 'pending_payment' ? 'active' : pat.cardStatus,
-          publicVisible: true,
-          planType: accessType === 'trial' ? 'trial' : 'complimentary',
-          planExpiresAt: trialEndsAt,
-        },
-        false,
-        role,
-        `Activated via ${accessType} grant`
-      );
+  const resolveCustomerPlanMeta = (
+    cust: UserProfile,
+    custPatients: PatientProfile[],
+    custOrders: OrderRecord[]
+  ): {
+    selectValue: string;
+    badgeLabel: string;
+    badgeClass: string;
+    subLabel: string;
+    isExpired: boolean;
+  } => {
+    if (cust.accessType === 'complimentary') {
+      return {
+        selectValue: '__complimentary__',
+        badgeLabel: 'Complimentary',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Lifetime Active',
+        isExpired: false,
+      };
     }
-    notify(`Granted ${accessType === 'trial' ? '3-day trial' : 'complimentary'} access to ${targetUser.email}`);
+
+    if (cust.accessType === 'trial') {
+      let expMs = parseExpiryMs(cust.trialEndsAt);
+      if (expMs === null) {
+        for (const pat of custPatients) {
+          if (pat.planType === 'trial' && pat.planExpiresAt) {
+            const pMs = parseExpiryMs(pat.planExpiresAt);
+            if (pMs !== null) {
+              expMs = pMs;
+              break;
+            }
+          }
+        }
+      }
+      if (expMs !== null && Date.now() >= expMs) {
+        return {
+          selectValue: '__trial_expired__',
+          badgeLabel: '3-Day Trial · Expired',
+          badgeClass: 'bg-red-50 text-red-700 border-red-200',
+          subLabel: 'Inactive — select a plan to activate',
+          isExpired: true,
+        };
+      }
+      let remaining = 'Active (3-Day Trial)';
+      if (expMs !== null) {
+        const diff = expMs - Date.now();
+        const hours = Math.ceil(diff / 3600_000);
+        remaining = hours <= 24 ? `${hours}h remaining` : `${Math.ceil(hours / 24)}d remaining`;
+      }
+      return {
+        selectValue: '__trial__',
+        badgeLabel: '3-Day Trial · Active',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+        subLabel: remaining,
+        isExpired: false,
+      };
+    }
+
+    if (cust.activePlanId) {
+      const matched = assignablePlanProducts.find((p) => p.id === cust.activePlanId);
+      if (matched) {
+        return {
+          selectValue: matched.id,
+          badgeLabel: cust.activePlanName || matched.name,
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          subLabel: matched.price > 0 ? `${matched.currency} ${matched.price} · Active` : 'Active Plan',
+          isExpired: false,
+        };
+      }
+      if (cust.activePlanName) {
+        return {
+          selectValue: '__custom_paid__',
+          badgeLabel: cust.activePlanName,
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          subLabel: 'Active Plan',
+          isExpired: false,
+        };
+      }
+    }
+
+    const paidOrders = custOrders.filter(
+      (o) => isPaidOrderStatus(o.status) && !isTrialProductOrOrder(o.productName, o.productId, o.paymentMethod)
+    );
+    if (paidOrders.length > 0) {
+      const latest = paidOrders[0];
+      const matched = assignablePlanProducts.find((p) => p.id === latest.productId);
+      return {
+        selectValue: matched ? matched.id : '__custom_paid__',
+        badgeLabel: latest.productName,
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Paid Order Active',
+        isExpired: false,
+      };
+    }
+
+    const trialPatients = custPatients.filter((p) => p.planType === 'trial');
+    if (trialPatients.length > 0 && !custPatients.some((p) => p.adminApprovedActive || p.planType === 'paid')) {
+      const allExpired = trialPatients.every((p) =>
+        isPatientTrialExpired(p, custOrders.filter((o) => o.patientId === p.id), cust)
+      );
+      if (allExpired) {
+        return {
+          selectValue: '__trial_expired__',
+          badgeLabel: '3-Day Trial · Expired',
+          badgeClass: 'bg-red-50 text-red-700 border-red-200',
+          subLabel: 'Inactive — select a plan to activate',
+          isExpired: true,
+        };
+      }
+      const rem = getTrialRemainingLabel(trialPatients[0], [], cust);
+      return {
+        selectValue: '__trial__',
+        badgeLabel: '3-Day Trial · Active',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+        subLabel: rem || 'Active',
+        isExpired: false,
+      };
+    }
+
+    if (custPatients.some((p) => p.adminApprovedActive || p.planType === 'paid')) {
+      const namedPat = custPatients.find((p) => p.activePlanName);
+      const matched = namedPat?.activePlanId
+        ? assignablePlanProducts.find((p) => p.id === namedPat.activePlanId)
+        : undefined;
+      return {
+        selectValue: matched ? matched.id : '__custom_paid__',
+        badgeLabel: namedPat?.activePlanName || 'Active Paid Plan',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Admin Active',
+        isExpired: false,
+      };
+    }
+
+    return {
+      selectValue: '__standard__',
+      badgeLabel: 'Standard · Unpaid',
+      badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+      subLabel: 'No active plan',
+      isExpired: false,
+    };
+  };
+
+  const resolvePatientPlanMeta = (
+    pat: PatientProfile,
+    owner: UserProfile | undefined,
+    patOrders: OrderRecord[]
+  ): {
+    selectValue: string;
+    badgeLabel: string;
+    badgeClass: string;
+    subLabel: string;
+  } => {
+    if (pat.planType === 'complimentary' || (!pat.planType && owner?.accessType === 'complimentary')) {
+      return {
+        selectValue: '__complimentary__',
+        badgeLabel: 'Complimentary',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Active',
+      };
+    }
+    const trialExpiredPat = isPatientTrialExpired(pat, patOrders, owner);
+    const trialLabel = getTrialRemainingLabel(pat, patOrders, owner);
+    if (trialLabel) {
+      return {
+        selectValue: trialExpiredPat ? '__trial_expired__' : '__trial__',
+        badgeLabel: trialExpiredPat ? 'Trial Expired' : '3-Day Trial',
+        badgeClass: trialExpiredPat
+          ? 'bg-red-50 text-red-700 border-red-200'
+          : 'bg-blue-50 text-blue-800 border-blue-200',
+        subLabel: trialLabel,
+      };
+    }
+    if (pat.activePlanId) {
+      const matched = assignablePlanProducts.find((p) => p.id === pat.activePlanId);
+      return {
+        selectValue: matched ? matched.id : '__custom_paid__',
+        badgeLabel: pat.activePlanName || matched?.name || 'Active Plan',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Active',
+      };
+    }
+    const paidOrder = patOrders.find(
+      (o) => isPaidOrderStatus(o.status) && !isTrialProductOrOrder(o.productName, o.productId, o.paymentMethod)
+    );
+    if (paidOrder) {
+      const matched = assignablePlanProducts.find((p) => p.id === paidOrder.productId);
+      return {
+        selectValue: matched ? matched.id : '__custom_paid__',
+        badgeLabel: paidOrder.productName,
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Paid Order',
+      };
+    }
+    if (pat.adminApprovedActive || pat.planType === 'paid') {
+      return {
+        selectValue: '__custom_paid__',
+        badgeLabel: pat.activePlanName || 'Active Plan',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        subLabel: 'Admin Active',
+      };
+    }
+    return {
+      selectValue: '__standard__',
+      badgeLabel: 'Unpaid / Inactive',
+      badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+      subLabel: pat.cardStatus,
+    };
+  };
+
+  const handleChangeCustomerPlan = async (targetUser: UserProfile, selectedValue: string) => {
+    if (!selectedValue || selectedValue === '__trial_expired__' || selectedValue === '__custom_paid__') {
+      return;
+    }
+    const ownedPatients = patients.filter((p) => p.ownerId === targetUser.uid);
+    const trialProduct = products.find((p) => isTrialProductOrOrder(p.name, p.id));
+    const selectedProduct = assignablePlanProducts.find((p) => p.id === selectedValue);
+
+    const selection =
+      selectedValue === '__complimentary__'
+        ? { mode: 'complimentary' as const }
+        : selectedValue === '__trial__'
+          ? { mode: 'trial' as const, product: trialProduct }
+          : selectedValue === '__standard__'
+            ? { mode: 'standard' as const }
+            : selectedProduct
+              ? { mode: 'product' as const, product: selectedProduct }
+              : null;
+
+    if (!selection) return;
+    setPlanUpdatingId(targetUser.uid);
+    try {
+      const { planLabel } = await adminAssignCustomerPlan({
+        targetUser,
+        selection,
+        ownedPatients,
+        actorRole: role,
+        publicMandatoryFields: formPolicies.publicMandatoryFields,
+      });
+      notify(
+        selection.mode === 'standard'
+          ? `Reverted ${targetUser.email} to Standard / Unpaid.`
+          : `Activated "${planLabel}" for ${targetUser.email} (${ownedPatients.length} patient profile${ownedPatients.length === 1 ? '' : 's'} updated).`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : `Unable to update plan for ${targetUser.email}`);
+    } finally {
+      setPlanUpdatingId(null);
+    }
+  };
+
+  const handleChangePatientPlan = async (
+    pat: PatientProfile,
+    owner: UserProfile | undefined,
+    selectedValue: string
+  ) => {
+    if (!selectedValue || selectedValue === '__trial_expired__' || selectedValue === '__custom_paid__') {
+      return;
+    }
+    const trialProduct = products.find((p) => isTrialProductOrOrder(p.name, p.id));
+    const selectedProduct = assignablePlanProducts.find((p) => p.id === selectedValue);
+
+    const selection =
+      selectedValue === '__complimentary__'
+        ? { mode: 'complimentary' as const }
+        : selectedValue === '__trial__'
+          ? { mode: 'trial' as const, product: trialProduct }
+          : selectedValue === '__standard__'
+            ? { mode: 'standard' as const }
+            : selectedProduct
+              ? { mode: 'product' as const, product: selectedProduct }
+              : null;
+
+    if (!selection) return;
+    setPlanUpdatingId(pat.id);
+    try {
+      const { planLabel } = await adminAssignPatientPlan({
+        patient: pat,
+        owner,
+        selection,
+        actorRole: role,
+        publicMandatoryFields: formPolicies.publicMandatoryFields,
+      });
+      notify(
+        selection.mode === 'standard'
+          ? `Reverted ${pat.fullName} to Standard / Unpaid.`
+          : `Activated "${planLabel}" for ${pat.fullName}.`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : `Unable to update plan for ${pat.fullName}`);
+    } finally {
+      setPlanUpdatingId(null);
+    }
   };
 
   const handleCreatePatientForCustomer = async (cust: UserProfile) => {
@@ -1605,6 +1907,7 @@ export function AdminDashboard({
                 (() => {
                   const custPatients = patients.filter((p) => p.ownerId === selectedCustomer.uid);
                   const custOrders = orders.filter((o) => o.userId === selectedCustomer.uid);
+                  const custPlanMeta = resolveCustomerPlanMeta(selectedCustomer, custPatients, custOrders);
                   return (
                     <div className="space-y-6">
                       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
@@ -1640,8 +1943,11 @@ export function AdminDashboard({
                             >
                               {selectedCustomer.status}
                             </span>
-                            <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-600 rounded capitalize">
-                              {selectedCustomer.accessType}
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${custPlanMeta.badgeClass}`}
+                            >
+                              {custPlanMeta.badgeLabel}
+                              {custPlanMeta.subLabel ? ` · ${custPlanMeta.subLabel}` : ''}
                             </span>
                           </div>
                           <p className="text-xs font-mono text-slate-500">
@@ -1649,7 +1955,45 @@ export function AdminDashboard({
                           </p>
                         </div>
 
-                        <div className="flex flex-wrap gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+                            <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                              Change Plan:
+                            </span>
+                            <select
+                              aria-label={`Change plan for ${selectedCustomer.displayName || selectedCustomer.email}`}
+                              disabled={planUpdatingId === selectedCustomer.uid}
+                              value={custPlanMeta.selectValue}
+                              onChange={(e) => handleChangeCustomerPlan(selectedCustomer, e.target.value)}
+                              className="border border-slate-300 rounded-md px-2 py-1 text-xs font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#354BFF]/30 focus:border-[#354BFF] disabled:opacity-60"
+                            >
+                              {custPlanMeta.selectValue === '__trial_expired__' && (
+                                <option value="__trial_expired__" disabled>
+                                  Trial Expired — Select Plan...
+                                </option>
+                              )}
+                              {custPlanMeta.selectValue === '__custom_paid__' && (
+                                <option value="__custom_paid__" disabled>
+                                  {custPlanMeta.badgeLabel} (Active)
+                                </option>
+                              )}
+                              <optgroup label="Special Access">
+                                <option value="__trial__">3-Day Trial (Activate / Renew 3 Days)</option>
+                                <option value="__complimentary__">Complimentary (Lifetime Active)</option>
+                                <option value="__standard__">Standard / Unpaid (Inactive)</option>
+                              </optgroup>
+                              <optgroup label="Active Plans &amp; Products (Activate Immediately)">
+                                {assignablePlanProducts
+                                  .filter((p) => p.active !== false || p.id === custPlanMeta.selectValue)
+                                  .map((prod) => (
+                                    <option key={prod.id} value={prod.id}>
+                                      {prod.name} — {prod.currency} {prod.price}
+                                      {prod.active === false ? ' [Disabled]' : ''}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            </select>
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
@@ -1669,20 +2013,6 @@ export function AdminDashboard({
                             }`}
                           >
                             {selectedCustomer.status === 'active' ? 'Disable / Suspend User' : 'Enable / Activate User'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleGrantComplimentaryOrTrial(selectedCustomer, 'complimentary')}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold"
-                          >
-                            Grant Complimentary
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleGrantComplimentaryOrTrial(selectedCustomer, 'trial')}
-                            className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
-                          >
-                            Grant 3-Day Trial
                           </button>
                           <button
                             type="button"
@@ -1730,85 +2060,125 @@ export function AdminDashboard({
                                 <th className="py-2 pr-3">Serial / Public Slug</th>
                                 <th className="py-2 pr-3">Blood</th>
                                 <th className="py-2 pr-3">Card / Payment State</th>
+                                <th className="py-2 pr-3">Change Patient Plan</th>
                                 <th className="py-2">Admin Card &amp; Profile Actions</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                              {custPatients.map((pat) => (
-                                <tr key={pat.id}>
-                                  <td className="py-3 pr-3">
-                                    <p className="font-bold text-slate-900">{pat.fullName}</p>
-                                    <p className="text-[11px] text-slate-500">
-                                      Owner: {selectedCustomer.displayName || selectedCustomer.email}
-                                    </p>
-                                  </td>
-                                  <td className="py-3 pr-3 font-mono">
-                                    {pat.cardSerial}
-                                    <p className="text-[11px] text-slate-500">/p/{pat.publicSlug}</p>
-                                  </td>
-                                  <td className="py-3 pr-3 font-mono font-bold text-red-700">{pat.bloodGroup}</td>
-                                  <td className="py-3 pr-3 space-y-1">
-                                    <span className="inline-block px-2 py-0.5 rounded bg-slate-100 font-mono capitalize">
-                                      {pat.cardStatus}
-                                    </span>
-                                    {pat.approvalRequested && pat.cardStatus === 'pending_payment' && !pat.adminApprovedActive && (
-                                      <span className="block text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 w-fit">
-                                        User Requested Card Approval
+                              {custPatients.map((pat) => {
+                                const patOrders = custOrders.filter((o) => o.patientId === pat.id);
+                                const patPlanMeta = resolvePatientPlanMeta(pat, selectedCustomer, patOrders);
+                                return (
+                                  <tr key={pat.id}>
+                                    <td className="py-3 pr-3">
+                                      <p className="font-bold text-slate-900">{pat.fullName}</p>
+                                      <p className="text-[11px] text-slate-500">
+                                        Owner: {selectedCustomer.displayName || selectedCustomer.email}
+                                      </p>
+                                    </td>
+                                    <td className="py-3 pr-3 font-mono">
+                                      {pat.cardSerial}
+                                      <p className="text-[11px] text-slate-500">/p/{pat.publicSlug}</p>
+                                    </td>
+                                    <td className="py-3 pr-3 font-mono font-bold text-red-700">{pat.bloodGroup}</td>
+                                    <td className="py-3 pr-3 space-y-1">
+                                      <span className="inline-block px-2 py-0.5 rounded bg-slate-100 font-mono capitalize">
+                                        {pat.cardStatus}
                                       </span>
-                                    )}
-                                    {pat.adminApprovedActive && (
-                                      <span className="block text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 w-fit">
-                                        Admin Active
+                                      <span
+                                        className={`block text-[10px] font-semibold border rounded px-1.5 py-0.5 w-fit ${patPlanMeta.badgeClass}`}
+                                      >
+                                        {patPlanMeta.badgeLabel}
+                                        {patPlanMeta.subLabel ? ` · ${patPlanMeta.subLabel}` : ''}
                                       </span>
-                                    )}
-                                  </td>
-                                  <td className="py-3 flex flex-wrap gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setPreviewModalPatient(pat)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-[#11126B] font-semibold"
-                                    >
-                                      <Eye className="w-3 h-3" />
-                                      Preview Card
-                                    </button>
-                                    {(!pat.adminApprovedActive || pat.cardStatus === 'pending_payment') && (
+                                      {pat.approvalRequested && pat.cardStatus === 'pending_payment' && !pat.adminApprovedActive && (
+                                        <span className="block text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 w-fit">
+                                          User Requested Card Approval
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-3 pr-3">
+                                      <select
+                                        aria-label={`Change plan for patient ${pat.fullName}`}
+                                        disabled={planUpdatingId === pat.id}
+                                        value={patPlanMeta.selectValue}
+                                        onChange={(e) => handleChangePatientPlan(pat, selectedCustomer, e.target.value)}
+                                        className="w-full min-w-[175px] max-w-[220px] border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#354BFF]/30 focus:border-[#354BFF] disabled:opacity-60"
+                                      >
+                                        {patPlanMeta.selectValue === '__trial_expired__' && (
+                                          <option value="__trial_expired__" disabled>
+                                            Trial Expired — Select Plan...
+                                          </option>
+                                        )}
+                                        {patPlanMeta.selectValue === '__custom_paid__' && (
+                                          <option value="__custom_paid__" disabled>
+                                            {patPlanMeta.badgeLabel} (Active)
+                                          </option>
+                                        )}
+                                        <optgroup label="Special Access">
+                                          <option value="__trial__">3-Day Trial (Activate / Renew)</option>
+                                          <option value="__complimentary__">Complimentary (Active)</option>
+                                          <option value="__standard__">Standard / Unpaid (Inactive)</option>
+                                        </optgroup>
+                                        <optgroup label="Active Plans &amp; Products">
+                                          {assignablePlanProducts
+                                            .filter((p) => p.active !== false || p.id === patPlanMeta.selectValue)
+                                            .map((prod) => (
+                                              <option key={prod.id} value={prod.id}>
+                                                {prod.name} ({prod.currency} {prod.price})
+                                              </option>
+                                            ))}
+                                        </optgroup>
+                                      </select>
+                                    </td>
+                                    <td className="py-3 flex flex-wrap gap-1.5">
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          adminApprovePatientCardDirectly({
-                                            patient: pat,
-                                            actorUid: firebaseUser!.uid,
-                                            actorRole: role,
-                                            reason: 'Approved active directly without payment by admin',
-                                            publicMandatoryFields: formPolicies.publicMandatoryFields,
-                                          }).then(() =>
-                                            notify(`Activated card & public profile for ${pat.fullName} without payment!`)
-                                          )
-                                        }
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                                        onClick={() => setPreviewModalPatient(pat)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-[#11126B] font-semibold"
                                       >
-                                        <CheckCircle2 className="w-3 h-3" />
-                                        Approve Card Active
+                                        <Eye className="w-3 h-3" />
+                                        Preview Card
                                       </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => onNavigate(`/p/${pat.publicSlug}`)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
-                                    >
-                                      <ExternalLink className="w-3 h-3" />
-                                      View Public Profile
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingPatient(pat)}
-                                      className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
-                                    >
-                                      Edit Medical
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
+                                      {(!pat.adminApprovedActive || pat.cardStatus === 'pending_payment') && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            adminApprovePatientCardDirectly({
+                                              patient: pat,
+                                              actorUid: firebaseUser!.uid,
+                                              actorRole: role,
+                                              reason: 'Approved active directly without payment by admin',
+                                              publicMandatoryFields: formPolicies.publicMandatoryFields,
+                                            }).then(() =>
+                                              notify(`Activated card & public profile for ${pat.fullName} without payment!`)
+                                            )
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                                        >
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          Approve Card Active
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => onNavigate(`/p/${pat.publicSlug}`)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold"
+                                      >
+                                        <ExternalLink className="w-3 h-3" />
+                                        View Public Profile
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingPatient(pat)}
+                                        className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
+                                      >
+                                        Edit Medical
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         )}
@@ -1969,6 +2339,7 @@ export function AdminDashboard({
                             { value: 'all', label: 'All Access Types' },
                             { value: 'standard', label: 'Standard' },
                             { value: 'trial', label: '3-Day Trial' },
+                            { value: 'expired_trial', label: 'Expired Trial' },
                             { value: 'complimentary', label: 'Complimentary' },
                           ],
                         },
@@ -1984,7 +2355,8 @@ export function AdminDashboard({
                           <tr>
                             <th className="py-2 pr-3">Customer (Click for Detail)</th>
                             <th className="py-2 pr-3">Status</th>
-                            <th className="py-2 pr-3">Access</th>
+                            <th className="py-2 pr-3">Current Plan</th>
+                            <th className="py-2 pr-3">Change Plan</th>
                             <th className="py-2 pr-3">Profiles / Orders</th>
                             <th className="py-2">Actions</th>
                           </tr>
@@ -1992,7 +2364,7 @@ export function AdminDashboard({
                         <tbody className="divide-y divide-slate-100">
                           {customersList.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="py-6 text-center text-slate-500">
+                              <td colSpan={6} className="py-6 text-center text-slate-500">
                                 No matching customers found.
                               </td>
                             </tr>
@@ -2000,6 +2372,7 @@ export function AdminDashboard({
                             customersList.map((cust) => {
                               const custPatients = patients.filter((p) => p.ownerId === cust.uid);
                               const custOrders = orders.filter((o) => o.userId === cust.uid);
+                              const planMeta = resolveCustomerPlanMeta(cust, custPatients, custOrders);
                               return (
                                 <tr key={cust.uid} className="hover:bg-slate-50/70">
                                   <td className="py-3 pr-3">
@@ -2024,9 +2397,63 @@ export function AdminDashboard({
                                       <p className="font-mono text-slate-500">{cust.email}</p>
                                     </button>
                                   </td>
-                                  <td className="py-3 pr-3 font-mono capitalize">{cust.status}</td>
-                                  <td className="py-3 pr-3 font-mono capitalize">{cust.accessType}</td>
-                                  <td className="py-3 pr-3 font-mono tabular-nums">
+                                  <td className="py-3 pr-3">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold capitalize border ${
+                                        cust.status === 'active'
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : 'bg-red-50 text-red-700 border-red-200'
+                                      }`}
+                                    >
+                                      {cust.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 pr-3">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold border whitespace-nowrap ${planMeta.badgeClass}`}
+                                    >
+                                      {planMeta.badgeLabel}
+                                    </span>
+                                    {planMeta.subLabel && (
+                                      <p className="mt-0.5 text-[10px] text-slate-500">{planMeta.subLabel}</p>
+                                    )}
+                                  </td>
+                                  <td className="py-3 pr-3">
+                                    <select
+                                      aria-label={`Change plan for ${cust.displayName || cust.email}`}
+                                      disabled={planUpdatingId === cust.uid}
+                                      value={planMeta.selectValue}
+                                      onChange={(e) => handleChangeCustomerPlan(cust, e.target.value)}
+                                      className="w-full min-w-[195px] max-w-[240px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#354BFF]/30 focus:border-[#354BFF] disabled:opacity-60"
+                                    >
+                                      {planMeta.selectValue === '__trial_expired__' && (
+                                        <option value="__trial_expired__" disabled>
+                                          Trial Expired — Select Plan...
+                                        </option>
+                                      )}
+                                      {planMeta.selectValue === '__custom_paid__' && (
+                                        <option value="__custom_paid__" disabled>
+                                          {planMeta.badgeLabel} (Active)
+                                        </option>
+                                      )}
+                                      <optgroup label="Special Access">
+                                        <option value="__trial__">3-Day Trial (Activate / Renew 3 Days)</option>
+                                        <option value="__complimentary__">Complimentary (Lifetime Active)</option>
+                                        <option value="__standard__">Standard / Unpaid (Inactive)</option>
+                                      </optgroup>
+                                      <optgroup label="Active Plans &amp; Products (Activate Immediately)">
+                                        {assignablePlanProducts
+                                          .filter((p) => p.active !== false || p.id === planMeta.selectValue)
+                                          .map((prod) => (
+                                            <option key={prod.id} value={prod.id}>
+                                              {prod.name} — {prod.currency} {prod.price}
+                                              {prod.active === false ? ' [Disabled]' : ''}
+                                            </option>
+                                          ))}
+                                      </optgroup>
+                                    </select>
+                                  </td>
+                                  <td className="py-3 pr-3 font-mono tabular-nums whitespace-nowrap">
                                     {custPatients.length} patients · {custOrders.length} orders
                                   </td>
                                   <td className="py-3 flex flex-wrap gap-1.5">
@@ -2050,20 +2477,6 @@ export function AdminDashboard({
                                       className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium"
                                     >
                                       {cust.status === 'active' ? 'Disable' : 'Activate'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleGrantComplimentaryOrTrial(cust, 'complimentary')}
-                                      className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium"
-                                    >
-                                      Complimentary
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleGrantComplimentaryOrTrial(cust, 'trial')}
-                                      className="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium"
-                                    >
-                                      3-Day Trial
                                     </button>
                                     <button
                                       type="button"
@@ -3654,7 +4067,16 @@ export function AdminDashboard({
                         Public Profile Governance: {selectedPatient.fullName}
                       </h2>
                       <p className="text-xs font-mono text-slate-500">
-                        /p/{selectedPatient.publicSlug} · Active: {selectedPatient.publicVisible ? 'YES' : 'NO'}
+                        /p/{selectedPatient.publicSlug} · Public Link:{' '}
+                        {isPatientPlanActive(selectedPatient) &&
+                        selectedPatient.publicVisible &&
+                        !isPatientTrialExpired(selectedPatient)
+                          ? 'ACTIVE'
+                          : isPatientTrialExpired(selectedPatient)
+                            ? 'INACTIVE (Trial Expired)'
+                            : !selectedPatient.publicVisible
+                              ? 'INACTIVE (Hidden)'
+                              : 'INACTIVE (Plan/Payment Pending)'}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">

@@ -108,6 +108,18 @@ service cloud.firestore {
         && data.accessType in ['standard', 'complimentary', 'trial']
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('trialEndsAt' in data) || (data.trialEndsAt is string && data.trialEndsAt.size() <= 40))
+        && (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64))
+        && (!('activePlanName' in data) || (data.activePlanName is string && data.activePlanName.size() <= 120))
+        && (!('planNotification' in data) || data.planNotification == null || (
+          data.planNotification is map
+          && data.planNotification.size() <= 6
+          && data.planNotification.id is string && data.planNotification.id.size() >= 1 && data.planNotification.id.size() <= 80
+          && data.planNotification.planId is string && data.planNotification.planId.size() <= 64
+          && data.planNotification.planName is string && data.planNotification.planName.size() >= 1 && data.planNotification.planName.size() <= 120
+          && data.planNotification.actionType in ['activated', 'renewed', 'changed']
+          && data.planNotification.activatedAt is string && data.planNotification.activatedAt.size() <= 40
+          && (!('dismissed' in data.planNotification) || data.planNotification.dismissed is bool)
+        ))
         && (!('mfaEnabled' in data) || data.mfaEnabled is bool)
         && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 10))
         && (!('isTestUser' in data) || data.isTestUser is bool)
@@ -180,6 +192,8 @@ service cloud.firestore {
         && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
         && (!('planType' in data) || data.planType in ['paid', 'trial', 'complimentary'])
         && (!('planExpiresAt' in data) || (data.planExpiresAt is string && data.planExpiresAt.size() <= 40))
+        && (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64))
+        && (!('activePlanName' in data) || (data.activePlanName is string && data.activePlanName.size() <= 120))
         && (!('approvalRequested' in data) || data.approvalRequested is bool)
         && (!('approvalRequestedAt' in data) || (data.approvalRequestedAt is string && data.approvalRequestedAt.size() <= 40))
         && (!('adminApprovedActive' in data) || data.adminApprovedActive is bool)
@@ -428,7 +442,7 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(userId) && isValidUser(incoming())
         && incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'accessType', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['uid', 'email', 'username', 'displayName', 'phone', 'role', 'status', 'accessType', 'trialEndsAt', 'mfaEnabled', 'preferredLanguage', 'isTestUser', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'username', 'displayName', 'phone', 'role', 'status', 'accessType', 'trialEndsAt', 'activePlanId', 'activePlanName', 'planNotification', 'mfaEnabled', 'preferredLanguage', 'isTestUser', 'lastLoginAt', 'createdAt', 'updatedAt'])
         && incoming().uid == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -446,10 +460,21 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'preferredLanguage', 'lastLoginAt', 'mfaEnabled', 'isTestUser', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'preferredLanguage', 'lastLoginAt', 'mfaEnabled', 'isTestUser', 'planNotification', 'updatedAt'])
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().accessType == existing().accessType
+            && (!('planNotification' in incoming().diff(existing()).affectedKeys()) || (
+              ('planNotification' in existing())
+              && existing().planNotification is map
+              && incoming().planNotification is map
+              && incoming().planNotification.id == existing().planNotification.id
+              && incoming().planNotification.planId == existing().planNotification.planId
+              && incoming().planNotification.planName == existing().planNotification.planName
+              && incoming().planNotification.actionType == existing().planNotification.actionType
+              && incoming().planNotification.activatedAt == existing().planNotification.activatedAt
+              && incoming().planNotification.dismissed == true
+            ))
           ) ||
           (isOwner(userId)
             && !isBootstrapOwner()
@@ -462,7 +487,12 @@ service cloud.firestore {
           (hasPermission('userManagement')
             && existing().role == 'customer'
             && incoming().role == 'customer'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'status', 'accessType', 'trialEndsAt', 'preferredLanguage', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'phone', 'status', 'accessType', 'trialEndsAt', 'activePlanId', 'activePlanName', 'planNotification', 'preferredLanguage', 'updatedAt'])
+          ) ||
+          ((hasPermission('paymentManagement') || hasPermission('patientManagement'))
+            && existing().role == 'customer'
+            && incoming().role == 'customer'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accessType', 'trialEndsAt', 'activePlanId', 'activePlanName', 'planNotification', 'updatedAt'])
           ) ||
           isSuperAdmin()
         );
@@ -579,7 +609,7 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'activePlanId', 'activePlanName', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -906,11 +936,13 @@ service cloud.firestore {
     match /medical_folders/{folderId} {
       allow get: if isValidId(folderId) && (
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
-        hasPermission('patientManagement')
+        hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement')
       );
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid ||
-        hasPermission('patientManagement')
+        hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement')
       );
 
       allow create: if isCustomerAuth() && isValidId(folderId) && isValidMedicalFolder(incoming())
@@ -944,11 +976,13 @@ service cloud.firestore {
     match /medical_files/{fileId} {
       allow get: if isValidId(fileId) && (
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
-        hasPermission('patientManagement')
+        hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement')
       );
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid ||
-        hasPermission('patientManagement')
+        hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement')
       );
 
       allow create: if isCustomerAuth() && isValidId(fileId) && isValidMedicalFile(incoming())
@@ -985,6 +1019,7 @@ service cloud.firestore {
       allow get: if isValidId(chunkId) && (
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement') ||
         (
           exists(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)) &&
           get(/databases/$(database)/documents/public_profiles/$(existing().publicSlug)).data.isActive == true &&
@@ -1009,7 +1044,8 @@ service cloud.firestore {
 
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid ||
-        hasPermission('patientManagement')
+        hasPermission('patientManagement') ||
+        hasPermission('publicProfileManagement')
       );
 
       allow create: if isCustomerAuth() && isValidId(chunkId) && isValidVaultBlob(incoming())

@@ -1627,7 +1627,8 @@ async function startServer() {
         const isAuthorized =
           patient.ownerId === caller.uid ||
           caller.role === 'super_admin' ||
-          caller.permissions.patientManagement === true;
+          caller.permissions.patientManagement === true ||
+          caller.permissions.publicProfileManagement === true;
         if (!isAuthorized) {
           res.status(403).json({ error: 'Forbidden: Access denied for identity document' });
           return;
@@ -1676,7 +1677,8 @@ async function startServer() {
       const isAuthorized =
         fileDoc.ownerId === caller.uid ||
         caller.role === 'super_admin' ||
-        caller.permissions.patientManagement === true;
+        caller.permissions.patientManagement === true ||
+        caller.permissions.publicProfileManagement === true;
       if (!isAuthorized) {
         res.status(403).json({ error: 'Forbidden: Access denied for this medical record' });
         return;

@@ -20,9 +20,12 @@ import {
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
+  fetchPatientForAdminPublicView,
   fetchPublicProfileBySerial,
   maskAadhaarNumber,
   maskPanNumber,
+  upsertPatientProfile,
+  type AdminPublicViewResult,
 } from '../lib/firestoreApi';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
@@ -48,8 +51,21 @@ function formatDobDdmmyyyy(raw?: string): string {
 }
 
 export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileViewProps) {
-  const { firebaseUser, role } = useAuth();
+  const {
+    firebaseUser,
+    role,
+    loading: authLoading,
+    isAdmin,
+    isSuperAdmin,
+    hasPermission,
+    getIdToken,
+  } = useAuth();
   const { branding, cardFooter, t, language, setLanguage } = useSettings();
+  const canAdminFullView =
+    isSuperAdmin ||
+    (isAdmin && (hasPermission('publicProfileManagement') || hasPermission('patientManagement')));
+  const isRestrictedAdminViewer = isAdmin && !canAdminFullView;
+
   const backTarget = firebaseUser
     ? role === 'super_admin'
       ? '/super-admin'
@@ -58,6 +74,8 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
         : '/dashboard'
     : '/';
   const [profile, setProfile] = useState<PublicProfileDoc | null>(null);
+  const [adminViewMeta, setAdminViewMeta] = useState<AdminPublicViewResult | null>(null);
+  const [togglingPublicAccess, setTogglingPublicAccess] = useState(false);
   const [loading, setLoading] = useState(Boolean(slug || serial));
   const [error, setError] = useState<string | null>(null);
   const [lookupValue, setLookupValue] = useState(slug || serial || '');
@@ -88,6 +106,29 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
       (docMeta.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(docMeta.downloadUrl))
     ) {
       return docMeta.downloadUrl;
+    }
+    if (canAdminFullView && profile?.patientId) {
+      const token = await getIdToken();
+      if (token) {
+        const resp = await fetch('/api/vault/sign-read', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            patientId: profile.patientId,
+            fileId: docMeta.fileId,
+            docType,
+            disposition,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!resp.ok || !data.url) {
+          throw new Error(formatUnavailableDocError(data.error));
+        }
+        return data.url;
+      }
     }
     if (!profile?.slug) {
       throw new Error('Public profile slug missing.');
@@ -154,6 +195,24 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
         (file.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(file.downloadUrl))
       ) {
         targetUrl = file.downloadUrl;
+      } else if (canAdminFullView) {
+        const token = await getIdToken();
+        if (!token) {
+          throw new Error('Administrator authentication required to sign file access.');
+        }
+        const resp = await fetch('/api/vault/sign-read', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ fileId: file.id, disposition }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!resp.ok || !data.url) {
+          throw new Error(formatUnavailableDocError(data.error));
+        }
+        targetUrl = data.url;
       } else {
         const resp = await fetch('/api/public/vault/sign-read', {
           method: 'POST',
@@ -214,8 +273,14 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     setLookupValue(slug || serial || '');
     if (!slug && !serial) {
       setProfile(null);
+      setAdminViewMeta(null);
       setError(null);
       setLoading(false);
+      return;
+    }
+
+    if (authLoading) {
+      setLoading(true);
       return;
     }
 
@@ -238,7 +303,23 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
       setLoading(true);
       setError(null);
       setProfile(null);
+      setAdminViewMeta(null);
       try {
+        if (canAdminFullView) {
+          const adminResult = await fetchPatientForAdminPublicView({
+            slug,
+            serial,
+            canReadVaultDocs: true,
+          });
+          if (adminResult) {
+            if (active) {
+              setAdminViewMeta(adminResult);
+              setProfile(adminResult.projection);
+            }
+            return;
+          }
+        }
+
         if (slug) {
           // Try Firestore direct public get first, then backend REST (both work without login)
           const snap = await getDoc(doc(db, 'public_profiles', slug)).catch(() => null);
@@ -290,7 +371,7 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
     return () => {
       active = false;
     };
-  }, [slug, serial]);
+  }, [slug, serial, authLoading, canAdminFullView]);
 
   useEffect(() => {
     if (!profile?.isActive || !profile.slug) {
@@ -310,6 +391,27 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
           (docMeta.storageBackend === 'firebase_storage' || /^https?:\/\//i.test(docMeta.downloadUrl))
         ) {
           url = docMeta.downloadUrl;
+        } else if (canAdminFullView && profile.patientId) {
+          const token = await getIdToken();
+          if (token) {
+            const resp = await fetch('/api/vault/sign-read', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                patientId: profile.patientId,
+                fileId: docMeta.fileId,
+                docType,
+                disposition: 'inline',
+              }),
+            });
+            if (resp.ok) {
+              const d = (await resp.json().catch(() => ({}))) as { url?: string };
+              url = d.url || '';
+            }
+          }
         } else {
           const resp = await fetch('/api/public/vault/sign-read', {
             method: 'POST',
@@ -342,10 +444,12 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
   }, [
     profile?.isActive,
     profile?.slug,
+    profile?.patientId,
     profile?.publicAadhaarDoc?.fileId,
     profile?.publicAadhaarDoc?.downloadUrl,
     profile?.publicPanDoc?.fileId,
     profile?.publicPanDoc?.downloadUrl,
+    canAdminFullView,
   ]);
 
   return (
@@ -458,9 +562,108 @@ export function PublicProfileView({ slug, serial, onNavigate }: PublicProfileVie
             <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto">
               {profile.revokedReason || t('revokedDesc')}
             </p>
+            {isRestrictedAdminViewer && (
+              <p className="mt-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 max-w-lg mx-auto">
+                Administrator Notice: Full admin preview of inactive or expired profiles requires
+                <strong> Public Profile Management</strong> or <strong>Patient Management</strong> access
+                to be enabled by a Super Admin in Role &amp; Permission Management.
+              </p>
+            )}
           </div>
         ) : profile ? (
           <div className="space-y-6">
+            {adminViewMeta && (
+              <div
+                className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
+                  adminViewMeta.publicIsActive
+                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                    : 'bg-amber-50/90 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <ShieldCheck
+                    className={`w-5 h-5 mt-0.5 shrink-0 ${
+                      adminViewMeta.publicIsActive ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  />
+                  <div className="text-xs space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-900">
+                        {isSuperAdmin ? 'Super Admin Full Access View' : 'Admin Authorized Full View'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold ${
+                          adminViewMeta.publicIsActive
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : 'bg-red-100 text-red-800 border border-red-200'
+                        }`}
+                      >
+                        {adminViewMeta.publicIsActive
+                          ? 'Public Link: ACTIVE'
+                          : 'Public Link: INACTIVE FOR VISITORS'}
+                      </span>
+                      {adminViewMeta.patient.activePlanName && (
+                        <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-medium text-slate-700">
+                          Plan: {adminViewMeta.patient.activePlanName}
+                        </span>
+                      )}
+                    </div>
+                    {!adminViewMeta.publicIsActive && adminViewMeta.publicInactiveReason && (
+                      <p className="text-amber-900 font-medium">
+                        {adminViewMeta.publicInactiveReason} Showing full profile record via administrator override.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(isSuperAdmin || hasPermission('publicProfileManagement')) && (
+                    <button
+                      type="button"
+                      disabled={togglingPublicAccess}
+                      onClick={async () => {
+                        setTogglingPublicAccess(true);
+                        try {
+                          const updatedPatient = {
+                            ...adminViewMeta.patient,
+                            publicVisible: !adminViewMeta.patient.publicVisible,
+                          };
+                          await upsertPatientProfile(
+                            updatedPatient,
+                            false,
+                            role,
+                            'Admin toggled public access from public profile governance banner'
+                          );
+                          const refreshed = await fetchPatientForAdminPublicView({
+                            slug,
+                            serial,
+                            canReadVaultDocs: true,
+                          });
+                          if (refreshed) {
+                            setAdminViewMeta(refreshed);
+                            setProfile(refreshed.projection);
+                          }
+                        } finally {
+                          setTogglingPublicAccess(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 disabled:opacity-50"
+                    >
+                      {adminViewMeta.patient.publicVisible
+                        ? 'Turn Public Link OFF'
+                        : 'Turn Public Link ON'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(backTarget)}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#11126B] hover:bg-[#191b8f] text-white"
+                  >
+                    Back to Console
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Patient Header Banner */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-6">
               <div className="flex items-center gap-5">

@@ -40,6 +40,7 @@ import {
   deleteCustomerAccountPermanently,
   deleteCustomerPendingOrder,
   deletePatientProfilePermanently,
+  dismissUserPlanNotification,
   getLatestTicketMessage,
   getTicketLastActivityMs,
   isTicketClosedStatus,
@@ -247,6 +248,38 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
   const aadhaarFileInputRef = useRef<HTMLInputElement | null>(null);
   const panFileInputRef = useRef<HTMLInputElement | null>(null);
   const autoDisabledPatientsRef = useRef<Set<string>>(new Set());
+  const [dismissedPlanNotifIds, setDismissedPlanNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('lifora_dismissed_plan_notifs');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const activePlanPopup = useMemo(() => {
+    const notif = userProfile?.planNotification;
+    if (!notif || notif.dismissed === true) return null;
+    if (dismissedPlanNotifIds.includes(notif.id)) return null;
+    return notif;
+  }, [userProfile?.planNotification, dismissedPlanNotifIds]);
+
+  const handleClosePlanPopup = async () => {
+    if (!activePlanPopup) return;
+    const notifId = activePlanPopup.id;
+    setDismissedPlanNotifIds((prev) => {
+      const next = prev.includes(notifId) ? prev : [...prev, notifId].slice(-30);
+      try {
+        localStorage.setItem('lifora_dismissed_plan_notifs', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    if (firebaseUser?.uid) {
+      await dismissUserPlanNotification(firebaseUser.uid).catch(() => null);
+    }
+  };
 
   // Patient form state
   const [formState, setFormState] = useState({
@@ -499,6 +532,10 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
 
   useEffect(() => {
     if (!activePatient) return;
+    if (!trialExpired || hasActivePlan) {
+      autoDisabledPatientsRef.current.delete(activePatient.id);
+      return;
+    }
     if (
       trialExpired &&
       !hasActivePlan &&
@@ -2032,12 +2069,18 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-white border border-slate-200 rounded-xl p-6">
                 <UserCheck className="w-5 h-5 text-blue-700" />
-                <p className="mt-3 text-xs text-slate-500">Account Access</p>
-                <p className="mt-1 text-xl font-bold text-slate-900 capitalize">
-                  {userProfile?.accessType || 'standard'} · {userProfile?.status || 'active'}
+                <p className="mt-3 text-xs text-slate-500">Account Access &amp; Plan</p>
+                <p className="mt-1 text-xl font-bold text-slate-900">
+                  {activePatient?.activePlanName || userProfile?.activePlanName || (
+                    <span className="capitalize">
+                      {userProfile?.accessType || 'standard'} · {userProfile?.status || 'active'}
+                    </span>
+                  )}
                 </p>
                 <p className="mt-2 text-xs text-slate-500">
-                  {trialRemainingLabel ? trialRemainingLabel : 'Role: Customer Portal'}
+                  {trialRemainingLabel
+                    ? trialRemainingLabel
+                    : `Status: ${(userProfile?.status || 'active').toUpperCase()} · Role: Customer Portal`}
                 </p>
               </div>
 
@@ -2060,7 +2103,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   {isCardUsable
                     ? trialRemainingLabel
                       ? `Trial Active (${trialRemainingLabel}) · ${publicProfilePath}`
-                      : `Plan Active · Public ID: ${publicProfilePath}`
+                      : `${activePatient?.activePlanName ? `${activePatient.activePlanName} Active` : 'Plan Active'} · Public ID: ${publicProfilePath}`
                     : trialExpired
                       ? '3-Day Trial Expired — renew or purchase a plan'
                       : isCardDisabledByUser
@@ -4061,7 +4104,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                         </span>
                       </>
                     )}
-                    {approvedOrdersForPatient.length > 0 && (
+                    {approvedOrdersForPatient.length > 0 ? (
                       <>
                         {' · '}Latest Approved Plan:{' '}
                         <span className="font-semibold text-emerald-700">
@@ -4069,14 +4112,21 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           {approvedOrdersForPatient[0].amount})
                         </span>
                       </>
-                    )}
+                    ) : activePatient.activePlanName && hasActivePlan ? (
+                      <>
+                        {' · '}Assigned Plan:{' '}
+                        <span className="font-semibold text-emerald-700">{activePatient.activePlanName}</span>
+                      </>
+                    ) : null}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   {hasActivePlan ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {trialRemainingLabel ? '3-Day Trial Active' : 'Active Paid Plan'}
+                      {trialRemainingLabel
+                        ? '3-Day Trial Active'
+                        : activePatient.activePlanName || userProfile?.activePlanName || 'Active Paid Plan'}
                     </span>
                   ) : trialExpired ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 border border-red-200">
@@ -4860,6 +4910,58 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                   />
                 )}
               </div>
+            </div>
+          </div>
+        )}
+        {activePlanPopup && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="plan-activated-popup-title"
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          >
+            <div className="relative bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl text-center space-y-4">
+              <button
+                type="button"
+                onClick={handleClosePlanPopup}
+                aria-label="Close popup"
+                className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                  {activePlanPopup.actionType === 'renewed'
+                    ? 'Plan Renewed & Activated'
+                    : activePlanPopup.actionType === 'changed'
+                      ? 'Plan Updated & Activated'
+                      : 'Plan Activated'}
+                </p>
+                <h3
+                  id="plan-activated-popup-title"
+                  className="text-lg font-bold text-slate-950"
+                >
+                  {activePlanPopup.planName}
+                </h3>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-700 leading-relaxed">
+                Your <strong>{activePlanPopup.planName}</strong> plan is now active. Your LIFORA
+                Health ID card and public emergency profile link are enabled and ready to use.
+              </div>
+
+              <button
+                type="button"
+                onClick={handleClosePlanPopup}
+                className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#11126B] hover:bg-[#191b8f] rounded-xl transition"
+              >
+                Got it
+              </button>
             </div>
           </div>
         )}

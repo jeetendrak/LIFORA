@@ -43,7 +43,7 @@ export const PERMISSION_METADATA: {
   { key: 'paymentManagement', label: 'Payment Management', description: 'Approve or reject orders, verify offline payments, manage refunds and trial/complimentary grants.', tier: 'operational' },
   { key: 'cardManagement', label: 'Card Management', description: 'Manage card serials, assignments, lost card replacements, and credential revocation.', tier: 'operational' },
   { key: 'cardProduction', label: 'Card Production', description: 'Access unwatermarked artwork, print-ready PDFs, QR PNG/SVG exports, card footer, and dispatch workflow.', tier: 'operational' },
-  { key: 'publicProfileManagement', label: 'Public Profile Management', description: 'Control public profile visibility policies, mandatory fields, and active status.', tier: 'operational' },
+  { key: 'publicProfileManagement', label: 'Public Profile Management', description: 'View any public profile page (even inactive or expired), control visibility policies, mandatory fields, and active status.', tier: 'operational' },
   { key: 'productManagement', label: 'Product Management', description: 'Configure LIFORA card products, plans, and pricing.', tier: 'operational' },
   { key: 'websiteManagement', label: 'Website Management', description: 'Edit website hero copy, FAQs, Terms, Privacy Policy, and support contact info.', tier: 'operational' },
   { key: 'brandingManagement', label: 'Branding Management', description: 'Manage LIFORA logo, primary/secondary colors, and card templates.', tier: 'operational' },
@@ -109,6 +109,15 @@ export const SUPER_ADMIN_PERMISSIONS: PermissionMap = {
   adminManagement: true,
 };
 
+export interface PlanActivationNotification {
+  id: string;
+  planId: string;
+  planName: string;
+  actionType: 'activated' | 'renewed' | 'changed';
+  activatedAt: string;
+  dismissed?: boolean;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -119,6 +128,9 @@ export interface UserProfile {
   status: AccountStatus;
   accessType: AccessType;
   trialEndsAt?: string;
+  activePlanId?: string;
+  activePlanName?: string;
+  planNotification?: PlanActivationNotification | null;
   mfaEnabled?: boolean;
   preferredLanguage?: string;
   isTestUser?: boolean;
@@ -443,6 +455,8 @@ export interface PatientProfile {
   adminForcedVisibility?: AdminForcedVisibility;
   planType?: 'paid' | 'trial' | 'complimentary';
   planExpiresAt?: string;
+  activePlanId?: string;
+  activePlanName?: string;
   approvalRequested?: boolean;
   approvalRequestedAt?: string;
   adminApprovedActive?: boolean;
