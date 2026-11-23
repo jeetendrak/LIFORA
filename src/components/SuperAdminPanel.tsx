@@ -22,6 +22,7 @@ import {
   isBootstrapSuperAdminEmail,
   CUSTOMER_PERMISSIONS,
   DEFAULT_ADMIN_PERMISSIONS,
+  DEFAULT_CARD_EDIT_POLICY,
   FORM_MANDATORY_FIELD_LABELS,
   PERMISSION_METADATA,
   SUPER_ADMIN_PERMISSIONS,
@@ -35,6 +36,7 @@ import {
   type UserRole,
 } from '../types/lifora';
 import { AdminDashboard, type AdminSharedData, type ExtraTabItem } from './AdminDashboard';
+import { CardEditPolicyPanel } from './CardEditPolicyPanel';
 import { SearchFilterBar } from './SearchFilterBar';
 
 interface SuperAdminPanelProps {
@@ -61,7 +63,17 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEventEntry[]>([]);
   const [globalDraft, setGlobalDraft] = useState<GlobalSystemConfig>(globalConfig);
-  const [formPolicyDraft, setFormPolicyDraft] = useState<FormPoliciesConfig>(formPolicies);
+  const [formPolicyDraft, setFormPolicyDraft] = useState<FormPoliciesConfig>(() => ({
+    ...formPolicies,
+    cardEditPolicy: {
+      allowUserCardEditing: formPolicies.cardEditPolicy?.allowUserCardEditing !== false,
+      editableElements: {
+        ...DEFAULT_CARD_EDIT_POLICY.editableElements,
+        ...(formPolicies.cardEditPolicy?.editableElements || {}),
+      },
+    },
+  }));
+  const [savingCardEditPolicy, setSavingCardEditPolicy] = useState(false);
   const [selectedAdminUid, setSelectedAdminUid] = useState<string>('');
   const [healthStatus, setHealthStatus] = useState<{ firestore: boolean; backend: string }>({
     firestore: true,
@@ -90,7 +102,16 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   }, [globalConfig]);
 
   useEffect(() => {
-    setFormPolicyDraft(formPolicies);
+    setFormPolicyDraft({
+      ...formPolicies,
+      cardEditPolicy: {
+        allowUserCardEditing: formPolicies.cardEditPolicy?.allowUserCardEditing !== false,
+        editableElements: {
+          ...DEFAULT_CARD_EDIT_POLICY.editableElements,
+          ...(formPolicies.cardEditPolicy?.editableElements || {}),
+        },
+      },
+    });
   }, [formPolicies]);
 
   useEffect(() => {
@@ -933,6 +954,24 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
                   Save Mandatory Field Policies
                 </button>
               </form>
+            )}
+            {tabId === 'global-settings' && (
+              <CardEditPolicyPanel
+                policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
+                saving={savingCardEditPolicy}
+                onChange={(nextPolicy) =>
+                  setFormPolicyDraft((prev) => ({ ...prev, cardEditPolicy: nextPolicy }))
+                }
+                onSave={async () => {
+                  setSavingCardEditPolicy(true);
+                  try {
+                    await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                    flash('User card editing permissions updated globally.');
+                  } finally {
+                    setSavingCardEditPolicy(false);
+                  }
+                }}
+              />
             )}
           </div>
         )}

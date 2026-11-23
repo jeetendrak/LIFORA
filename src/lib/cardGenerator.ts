@@ -1,12 +1,15 @@
 import QRCode from 'qrcode';
 import { jsPDF } from 'jspdf';
 import {
+  DEFAULT_CARD_VISIBILITY_SETTINGS,
   DEFAULT_TEMPLATE_CUSTOM_TEXTS,
   DEFAULT_TEMPLATE_LAYOUT_OPTIONS,
   type CardFooterConfig,
   type CardTemplate,
+  type CardVisibilitySettings,
   type PatientProfile,
   type TemplateFieldKey,
+  type TemplateFieldOffsets,
 } from '../types/lifora';
 
 function escapeXml(str: string): string {
@@ -73,18 +76,109 @@ function formatDobDdmmyyyy(raw?: string): string {
   return value;
 }
 
-function buildBackDobLine(patient: PatientProfile): string {
-  const vis = patient.visibilitySettings;
-  const canShowDob = vis?.showDateOfBirth !== false;
-  const formattedDob = formatDobDdmmyyyy(patient.dateOfBirth);
-  if (!canShowDob || !formattedDob) {
-    return 'DOB: Prefer not to say';
+function resolveCardVisibility(patient: PatientProfile): CardVisibilitySettings {
+  return {
+    ...DEFAULT_CARD_VISIBILITY_SETTINGS,
+    ...(patient.cardVisibilitySettings || {}),
+  };
+}
+
+function applyCardCustomContext(
+  rawPatient: PatientProfile,
+  rawTemplate: CardTemplate
+): { patient: PatientProfile; template: CardTemplate; cv: CardVisibilitySettings } {
+  const cd = rawPatient.cardCustomData;
+  const cv = resolveCardVisibility(rawPatient);
+  if (!cd) {
+    return { patient: rawPatient, template: rawTemplate, cv };
   }
-  const canShowGender = vis?.showGender !== false;
+
+  const baseContacts = rawPatient.emergencyContacts ? [...rawPatient.emergencyContacts] : [];
+  const p0 = baseContacts[0] || { name: '', relation: '', phone: '' };
+  const p1 = baseContacts[1] || { name: '', relation: '', phone: '' };
+  const nextContacts = [
+    {
+      name: cd.emergencyName !== undefined ? cd.emergencyName : p0.name,
+      relation: cd.emergencyRelation !== undefined ? cd.emergencyRelation : p0.relation,
+      phone: cd.emergencyPhone !== undefined ? cd.emergencyPhone : p0.phone,
+    },
+    ...(cd.secondaryEmergencyPhone !== undefined || cd.secondaryEmergencyName !== undefined || baseContacts[1]
+      ? [
+          {
+            name: cd.secondaryEmergencyName !== undefined ? cd.secondaryEmergencyName : p1.name,
+            relation: p1.relation || 'Secondary',
+            phone: cd.secondaryEmergencyPhone !== undefined ? cd.secondaryEmergencyPhone : p1.phone,
+          },
+        ]
+      : []),
+  ].filter((c) => c.name?.trim() || c.phone?.trim());
+
+  const patient: PatientProfile = {
+    ...rawPatient,
+    fullName: cd.fullName !== undefined ? cd.fullName : rawPatient.fullName,
+    bloodGroup: cd.bloodGroup !== undefined ? cd.bloodGroup : rawPatient.bloodGroup,
+    allergies: cd.allergies !== undefined ? cd.allergies : rawPatient.allergies,
+    organDonor: cd.organDonor !== undefined ? cd.organDonor : rawPatient.organDonor,
+    dateOfBirth: cd.dateOfBirth !== undefined ? cd.dateOfBirth : rawPatient.dateOfBirth,
+    gender: cd.gender !== undefined ? cd.gender : rawPatient.gender,
+    conditions: cd.conditions !== undefined ? cd.conditions : rawPatient.conditions,
+    medications: cd.medications !== undefined ? cd.medications : rawPatient.medications,
+    doctorName: cd.doctorName !== undefined ? cd.doctorName : rawPatient.doctorName,
+    doctorPhone: cd.doctorPhone !== undefined ? cd.doctorPhone : rawPatient.doctorPhone,
+    hospitalName: cd.hospitalName !== undefined ? cd.hospitalName : rawPatient.hospitalName,
+    ambulanceNumber: cd.ambulanceNumber !== undefined ? cd.ambulanceNumber : rawPatient.ambulanceNumber,
+    medicalNotes: cd.medicalNotes !== undefined ? cd.medicalNotes : rawPatient.medicalNotes,
+    address: cd.address !== undefined ? cd.address : rawPatient.address,
+    emergencyContacts: nextContacts,
+  };
+
+  const mergedOffsets: TemplateFieldOffsets = { ...(rawTemplate.fieldOffsets || {}) };
+  if (cd.fieldOffsets) {
+    (Object.keys(cd.fieldOffsets) as TemplateFieldKey[]).forEach((k) => {
+      const base = rawTemplate.fieldOffsets?.[k];
+      const delta = cd.fieldOffsets?.[k];
+      if (!delta) return;
+      mergedOffsets[k] = {
+        dx: Number(base?.dx || 0) + Number(delta.dx || 0),
+        dy: Number(base?.dy || 0) + Number(delta.dy || 0),
+      };
+    });
+  }
+
+  const template: CardTemplate = {
+    ...rawTemplate,
+    accentColor: cd.accentColor?.trim() || rawTemplate.accentColor,
+    secondaryColor: cd.secondaryColor?.trim() || rawTemplate.secondaryColor,
+    customTexts: {
+      ...(rawTemplate.customTexts || {}),
+      ...(cd.sashLine1 !== undefined ? { sashLine1: cd.sashLine1 } : {}),
+      ...(cd.sashLine2 !== undefined ? { sashLine2: cd.sashLine2 } : {}),
+      ...(cd.scanLine1 !== undefined ? { scanLine1: cd.scanLine1 } : {}),
+      ...(cd.scanLine2 !== undefined ? { scanLine2: cd.scanLine2 } : {}),
+      ...(cd.tapOrScanText !== undefined ? { tapOrScanText: cd.tapOrScanText } : {}),
+      ...(cd.backHeaderTitle !== undefined ? { backHeaderTitle: cd.backHeaderTitle } : {}),
+    },
+    fieldOffsets: mergedOffsets,
+  };
+
+  return { patient, template, cv };
+}
+
+function buildBackDobLine(patient: PatientProfile, cv?: CardVisibilitySettings): string {
+  const canShowDob = cv ? cv.showDateOfBirth !== false : patient.visibilitySettings?.showDateOfBirth !== false;
+  const canShowGender = cv ? cv.showGender !== false : patient.visibilitySettings?.showGender !== false;
+  const formattedDob = formatDobDdmmyyyy(patient.dateOfBirth);
   const genderText = String(patient.gender || '').trim();
   const hasMeaningfulGender =
     canShowGender && Boolean(genderText) && genderText.toLowerCase() !== 'prefer not to say';
-  return hasMeaningfulGender ? `DOB: ${formattedDob} · ${genderText}` : `DOB: ${formattedDob}`;
+
+  if (canShowDob && formattedDob) {
+    return hasMeaningfulGender ? `DOB: ${formattedDob} · ${genderText}` : `DOB: ${formattedDob}`;
+  }
+  if (hasMeaningfulGender) {
+    return `Gender: ${genderText}`;
+  }
+  return '';
 }
 
 function getFieldTransform(template: CardTemplate, key: TemplateFieldKey): string {
@@ -249,7 +343,8 @@ export async function generateCardFrontSvg(params: {
   publicUrl: string;
   watermarked: boolean;
 }): Promise<string> {
-  const { patient, template, footer, publicUrl, watermarked } = params;
+  const { footer, publicUrl, watermarked } = params;
+  const { patient, template, cv } = applyCardCustomContext(params.patient, params.template);
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
@@ -409,6 +504,7 @@ export async function generateCardFrontSvg(params: {
     </g>
     ` : ''}
 
+    ${cv.showPhoto !== false ? `
     <!-- Movable: Circular Blue-Ringed Patient Photo -->
     <g data-movable-id="frontPhoto"${getFieldTransform(template, 'frontPhoto')}>
       <circle cx="138" cy="256" r="84" fill="#FFFFFF" stroke="url(#sigPhotoRing)" stroke-width="6" />
@@ -424,13 +520,17 @@ export async function generateCardFrontSvg(params: {
       <text x="138" y="272" text-anchor="middle" fill="#11126B" font-family="Plus Jakarta Sans, sans-serif" font-size="46" font-weight="800">${escapeXml(getInitials(fullName))}</text>
       `}
     </g>
+    ` : ''}
 
+    ${cv.showFullName !== false ? `
     <!-- Movable: Patient Name -->
     <g data-movable-id="frontName"${getFieldTransform(template, 'frontName')}>
       <text x="244" y="192" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigNameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, 26))}</text>
       <rect x="244" y="205" width="320" height="3.5" rx="1.75" fill="url(#sigAccentLine)" />
     </g>
+    ` : ''}
 
+    ${cv.showBloodGroup !== false ? `
     <!-- Movable: Blood Group Row -->
     <g data-movable-id="frontBloodGroup"${getFieldTransform(template, 'frontBloodGroup')}>
       <g transform="translate(244, 222)">
@@ -440,7 +540,9 @@ export async function generateCardFrontSvg(params: {
         <text x="${bloodLabelWidth + 40}" y="24" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
       </g>
     </g>
+    ` : ''}
 
+    ${cv.showAllergies !== false ? `
     <!-- Movable: Allergy Row -->
     <g data-movable-id="frontAllergy"${getFieldTransform(template, 'frontAllergy')}>
       <g transform="translate(244, 270)">
@@ -451,12 +553,24 @@ export async function generateCardFrontSvg(params: {
         <text x="${allergyLabelWidth + allergyPillWidth / 2}" y="24" text-anchor="middle" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="${allergyFontSize}" font-weight="800">${escapeXml(allergyDisplay)}</text>
       </g>
     </g>
+    ` : ''}
 
+    ${(cv.showSerial !== false || (patient.organDonor && cv.showOrganDonor !== false)) ? (() => {
+      const parts: string[] = [];
+      if (cv.showSerial !== false) {
+        parts.push(`${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}`);
+      }
+      if (patient.organDonor && cv.showOrganDonor !== false) {
+        parts.push(escapeXml(ct.organDonorLabel));
+      }
+      return `
     <!-- Movable: Serial & Organ Donor Tag -->
     <g data-movable-id="frontSerial"${getFieldTransform(template, 'frontSerial')}>
-      <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">${escapeXml(ct.serialPrefix)} ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}${patient.organDonor ? ` · ${escapeXml(ct.organDonorLabel)}` : ''}</text>
-    </g>
+      <text x="244" y="340" fill="#1E3A8A" font-family="JetBrains Mono, monospace" font-size="${sigSerialFontSize}" font-weight="800">${parts.join(' · ')}</text>
+    </g>`;
+    })() : ''}
 
+    ${cv.showEmergencyContacts !== false ? `
     <!-- Movable: Prominent Emergency Contact Gradient Pill Bar -->
     <g data-movable-id="frontEmergencyBar"${getFieldTransform(template, 'frontEmergencyBar')}>
       <rect x="42" y="382" width="584" height="82" rx="41" fill="url(#sigEmergencyBar)" />
@@ -470,9 +584,10 @@ export async function generateCardFrontSvg(params: {
       <text x="252" y="424" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${emergencyPhoneSize}" font-weight="800" letter-spacing="0.4">${escapeXml(emergencyPhone)}</text>
       <text x="252" y="451" fill="#E0E7FF" font-family="DM Sans, sans-serif" font-size="17" font-weight="700">${escapeXml(emergencyLabel.slice(0, 32))}</text>
     </g>
+    ` : ''}
 
     <!-- Vertical Divider -->
-    ${!customFrontUrl ? `<line x1="640" y1="158" x2="640" y2="492" stroke="#CBD5E1" stroke-width="1.8" />` : ''}
+    ${!customFrontUrl && cv.showQrCode !== false ? `<line x1="640" y1="158" x2="640" y2="492" stroke="#CBD5E1" stroke-width="1.8" />` : ''}
 
     <!-- Right-Side Plus Patterns -->
     ${template.showPlusPattern !== false ? `
@@ -482,6 +597,7 @@ export async function generateCardFrontSvg(params: {
       <path d="M946 244 h11 v-11 h11 v11 h11 v11 h-11 v11 h-11 v-11 h-11 z" />
     </g>` : ''}
 
+    ${cv.showQrCode !== false ? `
     <!-- Movable: QR Module + Scan Caption + TAP OR SCAN Badge -->
     <g data-movable-id="frontQrBlock"${getFieldTransform(template, 'frontQrBlock')}>
       <rect x="718" y="156" width="196" height="196" rx="14" fill="#FFFFFF" />
@@ -504,6 +620,7 @@ export async function generateCardFrontSvg(params: {
         tapOrScanText: ct.tapOrScanText,
       })}
     </g>
+    ` : ''}
 
     <!-- Bottom-Left Hex Mesh -->
     ${template.showHexPattern !== false ? `
@@ -635,26 +752,35 @@ export async function generateCardFrontSvg(params: {
     </g>
 
     <!-- Cardholder Identity Block -->
+    ${cv.showFullName !== false ? `
     <text x="56" y="180" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="800" letter-spacing="1.4">CARDHOLDER</text>
     <text x="56" y="222" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="${nameFontSize}" font-weight="800">${escapeXml(fullName.slice(0, hasPhoto ? 24 : 32))}</text>
+    ` : ''}
 
+    ${cv.showBloodGroup !== false ? `
     <rect x="56" y="242" width="194" height="40" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.6" />
     <text x="153" y="269" text-anchor="middle" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">BLOOD: ${escapeXml(patient.bloodGroup || 'O+')}</text>
+    ` : ''}
 
-    <rect x="262" y="242" width="214" height="40" rx="10" fill="#EEF2FF" stroke="#9CAAF6" stroke-width="1.6" />
-    <text x="369" y="269" text-anchor="middle" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="16" font-weight="800">${patient.organDonor ? 'ORGAN DONOR: YES' : 'VERIFIED HEALTH ID'}</text>
+    ${cv.showOrganDonor !== false ? `
+    <rect x="${cv.showBloodGroup !== false ? 262 : 56}" y="242" width="214" height="40" rx="10" fill="#EEF2FF" stroke="#9CAAF6" stroke-width="1.6" />
+    <text x="${cv.showBloodGroup !== false ? 369 : 163}" y="269" text-anchor="middle" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="16" font-weight="800">${patient.organDonor ? 'ORGAN DONOR: YES' : 'VERIFIED HEALTH ID'}</text>
+    ` : ''}
 
-    ${hasPhoto ? `
+    ${hasPhoto && cv.showPhoto !== false ? `
     <!-- Auto-Fitted Patient Photograph -->
     <rect x="495" y="173" width="118" height="118" rx="16" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
     <image href="${escapeXml(patient.photoUrl || '')}" xlink:href="${escapeXml(patient.photoUrl || '')}" x="498" y="176" width="112" height="112" preserveAspectRatio="xMidYMid meet" clip-path="url(#photoClip)" />
     ` : ''}
 
+    ${cv.showSerial !== false ? `
     <!-- Serial Ribbon with Cyan Glow Highlight -->
     <rect x="0" y="308" width="582" height="4" fill="url(#cyanVioletGrad)" />
     <polygon points="0,312 574,312 604,342 574,372 0,372" fill="url(#ribbonGrad)" />
     <text x="56" y="350" fill="#FFFFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800" letter-spacing="1">LIFORA ID: ${escapeXml(patient.cardSerial || 'LFR-2026-000001')}</text>
+    ` : ''}
 
+    ${cv.showEmergencyContacts !== false ? `
     <!-- Prominent Emergency Contact Bar on Card Front -->
     <rect x="52" y="390" width="564" height="74" rx="16" fill="url(#sashGrad)" />
     <g transform="translate(72, 412)">
@@ -663,11 +789,13 @@ export async function generateCardFrontSvg(params: {
     </g>
     <text x="114" y="418" fill="#56DFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="800" letter-spacing="1.1">EMERGENCY CONTACT</text>
     <text x="114" y="446" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(emergencyPhone)} · ${escapeXml(emergencyLabel.slice(0, 26))}</text>
+    ` : ''}
 
     <!-- Scan / NFC Instruction -->
     <text x="56" y="494" fill="#050505" font-family="DM Sans, sans-serif" font-size="${cleanPromo.length > 52 ? '14.5' : '16'}" font-weight="700">${promoText}</text>
     <text x="56" y="522" fill="#2826A2" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">NFC TAP + QR VERIFIED · ${escapeXml(patient.publicSlug)}</text>
 
+    ${cv.showQrCode !== false ? `
     <!-- High-Contrast QR Code Module -->
     <rect x="646" y="160" width="308" height="298" rx="22" fill="#FFFFFF" stroke="#9CAAF6" stroke-width="2" />
     <path d="M646 194 v-14 a20 20 0 0 1 20 -20 h14" stroke="#354BFF" stroke-width="4" fill="none" stroke-linecap="round" />
@@ -684,6 +812,7 @@ export async function generateCardFrontSvg(params: {
       showNfcIcon,
       showTapOrScanText,
     })}
+    ` : ''}
 
     <!-- Caduceus Emblem -->
     ${template.showCaduceus !== false ? `
@@ -714,7 +843,8 @@ export async function generateCardBackSvg(params: {
   footer: CardFooterConfig;
   watermarked: boolean;
 }): Promise<string> {
-  const { patient, template, footer, watermarked } = params;
+  const { footer, watermarked } = params;
+  const { patient, template, cv } = applyCardCustomContext(params.patient, params.template);
   const accent =
     template.accentColor && template.accentColor !== '#0EA5E9' ? template.accentColor : '#354BFF';
   const secondary =
@@ -762,22 +892,37 @@ export async function generateCardBackSvg(params: {
 
   const clinicalSummaryText =
     [
-      normalizedDoctorLabel,
-      patient.doctorPhone,
-      patient.hospitalName,
-      patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',
+      cv.showDoctor !== false ? normalizedDoctorLabel : '',
+      cv.showDoctor !== false ? patient.doctorPhone : '',
+      cv.showHospital !== false ? patient.hospitalName : '',
+      cv.showAmbulance !== false && patient.ambulanceNumber ? `Ambulance: ${patient.ambulanceNumber}` : '',
     ]
       .filter(Boolean)
       .join(' · ') || 'Tap NFC or scan QR for live clinical & hospital details';
 
-  const notesOrAddressText = (patient.medicalNotes || patient.address || '').trim();
+  const notesOrAddressText = [
+    cv.showMedicalNotes !== false ? (patient.medicalNotes || '').trim() : '',
+    cv.showAddress !== false ? (patient.address || '').trim() : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   if (isSignatureTemplate) {
-    const allergyLines = wrapCardText(patient.allergies || 'None reported', 28, 2);
+    const allergyLines = cv.showAllergies !== false ? wrapCardText(patient.allergies || 'None reported', 28, 2) : [];
     const condRaw = (patient.conditions || 'No chronic conditions').trim();
-    const condLines = wrapCardText(condRaw, 29, 2);
+    const condLines = cv.showConditions !== false ? wrapCardText(condRaw, 29, 2) : [];
     const medsRaw = `${ct.backMedsPrefix} ${(patient.medications || 'None listed').trim()}`;
     const medsDisplay = medsRaw.length > 36 ? `${medsRaw.slice(0, 35).trim()}…` : medsRaw;
+    const dobLine = buildBackDobLine(patient, cv);
+    const showTopRowBand = cv.showFullName !== false || cv.showBloodGroup !== false || cv.showOrganDonor !== false;
+    const showBackAllergyBlock = cv.showAllergies !== false || Boolean(dobLine);
+    const showBackCondBlock = cv.showConditions !== false || cv.showMedications !== false;
+    const showBackClinicalBlock =
+      cv.showDoctor !== false ||
+      cv.showHospital !== false ||
+      cv.showAmbulance !== false ||
+      cv.showMedicalNotes !== false ||
+      cv.showAddress !== false;
 
     const sigBackNameSize = patient.fullName.length > 26 ? 24 : 28;
     const sigContactSize = secondaryContact?.phone
@@ -832,57 +977,82 @@ export async function generateCardBackSvg(params: {
     <rect x="0" y="0" width="1011" height="84" fill="${escapeXml(secondary)}" opacity="${customBackUrl ? '0.88' : '1'}" />
     <rect x="0" y="80" width="1011" height="5" fill="url(#sigBackStripe)" />
     <text x="46" y="52" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">${escapeXml(ct.backHeaderTitle)}</text>
-    <text x="965" y="52" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
+    ${cv.showSerial !== false ? `<text x="965" y="52" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>` : ''}
     ` : ''}
 
     <!-- Top Identity Band -->
-    ${!hasTopBandSplit ? `<rect x="42" y="96" width="927" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
+    ${showTopRowBand && !hasTopBandSplit ? `<rect x="42" y="96" width="927" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
 
+    ${cv.showFullName !== false ? `
     <g data-movable-id="backName"${getFieldTransform(template, 'backName')}>
       ${hasTopBandSplit ? `<rect x="42" y="96" width="554" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="66" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backNameLabel)}</text>
       <text x="66" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigBackNameSize}" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
     </g>
+    ` : ''}
 
+    ${cv.showBloodGroup !== false ? `
     <g data-movable-id="backBloodGroup"${getFieldTransform(template, 'backBloodGroup')}>
       ${hasTopBandSplit ? `<rect x="602" y="96" width="152" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="616" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backBloodLabel)}</text>
       <rect x="616" y="138" width="104" height="40" rx="20" fill="#EDE9FE" />
       <text x="668" y="166" text-anchor="middle" fill="#354BFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800">${escapeXml(patient.bloodGroup || 'O+')}</text>
     </g>
+    ` : ''}
 
+    ${cv.showOrganDonor !== false ? `
     <g data-movable-id="backOrganDonor"${getFieldTransform(template, 'backOrganDonor')}>
       ${hasTopBandSplit ? `<rect x="760" y="96" width="209" height="94" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />` : ''}
       <text x="772" y="126" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backOrganDonorLabel)}</text>
       <text x="772" y="166" fill="#0C1B4D" font-family="Plus Jakarta Sans, sans-serif" font-size="${patient.organDonor ? 18.5 : 24}" font-weight="800">${patient.organDonor ? 'YES (REGISTERED)' : 'NO'}</text>
     </g>
+    ` : ''}
 
+    ${showBackAllergyBlock ? `
     <!-- Movable: Critical Clinical Details (Allergies) -->
     <g data-movable-id="backAllergies"${getFieldTransform(template, 'backAllergies')}>
       <rect x="42" y="202" width="452" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#FECACA" stroke-width="1.6" />
-      <text x="66" y="232" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backAllergiesTitle)}</text>
+      <text x="66" y="232" fill="#DC2626" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(cv.showAllergies !== false ? ct.backAllergiesTitle : 'PERSONAL DETAILS')}</text>
       ${
-        allergyLines.length <= 1
-          ? `<text x="66" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(allergyLines[0] || 'None reported')}</text>`
-          : `<text x="66" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[0])}</text>
-             <text x="66" y="290" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[1])}</text>`
+        cv.showAllergies !== false
+          ? allergyLines.length <= 1
+            ? `<text x="66" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="22.5" font-weight="800">${escapeXml(allergyLines[0] || 'None reported')}</text>`
+            : `<text x="66" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[0])}</text>
+               <text x="66" y="290" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="19.5" font-weight="700">${escapeXml(allergyLines[1])}</text>`
+          : ''
       }
-      <text x="66" y="330" fill="#334155" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
+      ${dobLine ? `<text x="66" y="${cv.showAllergies !== false ? 330 : 282}" fill="#334155" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(dobLine)}</text>` : ''}
     </g>
+    ` : ''}
 
+    ${showBackCondBlock ? `
     <!-- Movable: Conditions & Medications -->
     <g data-movable-id="backConditions"${getFieldTransform(template, 'backConditions')}>
       <rect x="510" y="202" width="459" height="146" rx="16" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" stroke="#BFDBFE" stroke-width="1.6" />
-      <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(ct.backConditionsTitle)}</text>
+      <text x="534" y="232" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" letter-spacing="0.8">${escapeXml(
+        cv.showConditions !== false && cv.showMedications !== false
+          ? ct.backConditionsTitle
+          : cv.showConditions !== false
+            ? 'MEDICAL CONDITIONS'
+            : 'CURRENT MEDICATIONS'
+      )}</text>
       ${
-        condLines.length <= 1
-          ? `<text x="534" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(condLines[0] || 'No chronic conditions')}</text>`
-          : `<text x="534" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[0])}</text>
-             <text x="534" y="289" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[1])}</text>`
+        cv.showConditions !== false
+          ? condLines.length <= 1
+            ? `<text x="534" y="274" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="800">${escapeXml(condLines[0] || 'No chronic conditions')}</text>`
+            : `<text x="534" y="264" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[0])}</text>
+               <text x="534" y="289" fill="#0F172A" font-family="DM Sans, sans-serif" font-size="18.5" font-weight="700">${escapeXml(condLines[1])}</text>`
+          : ''
       }
-      <text x="534" y="330" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="${medsDisplay.length > 32 ? 17 : 19}" font-weight="700">${escapeXml(medsDisplay)}</text>
+      ${
+        cv.showMedications !== false
+          ? `<text x="534" y="${cv.showConditions !== false ? 330 : 278}" fill="#1E293B" font-family="DM Sans, sans-serif" font-size="${medsDisplay.length > 32 ? 17 : 19}" font-weight="700">${escapeXml(medsDisplay)}</text>`
+          : ''
+      }
     </g>
+    ` : ''}
 
+    ${cv.showEmergencyContacts !== false ? `
     <!-- Movable: Highlighted Emergency Contact Strip -->
     <g data-movable-id="backEmergencyBar"${getFieldTransform(template, 'backEmergencyBar')}>
       <rect x="42" y="362" width="927" height="84" rx="22" fill="url(#sigBackBar)" />
@@ -890,7 +1060,9 @@ export async function generateCardBackSvg(params: {
       <text x="68" y="427" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="${sigContactSize}" font-weight="800">${escapeXml(secondaryContact?.phone ? primaryContactText.slice(0, 44) : primaryContactText.slice(0, 56))}</text>
       ${secondaryContact?.phone ? `<text x="945" y="427" text-anchor="end" fill="#E0E7FF" font-family="JetBrains Mono, monospace" font-size="19" font-weight="800">Alt: ${escapeXml(secondaryContact.phone)}</text>` : ''}
     </g>
+    ` : ''}
 
+    ${showBackClinicalBlock ? `
     <!-- Movable: Physician & Hospital -->
     <g data-movable-id="backClinical"${getFieldTransform(template, 'backClinical')}>
       ${customBackUrl ? `<rect x="42" y="454" width="927" height="96" rx="14" fill="#FFFFFF" fill-opacity="${cardBoxOpacity}" />` : ''}
@@ -903,6 +1075,7 @@ export async function generateCardBackSvg(params: {
       }
       ${notesOrAddressText ? `<text x="48" y="538" fill="#334155" font-family="DM Sans, sans-serif" font-size="17.5" font-weight="600">${escapeXml(notesOrAddressText.slice(0, 80))}</text>` : ''}
     </g>
+    ` : ''}
 
     ${footer.footerVisible && lo.showFooterBar ? `
     <rect x="0" y="564" width="1011" height="74" fill="#0C236B" />
@@ -932,35 +1105,60 @@ export async function generateCardBackSvg(params: {
     <rect width="1011" height="638" fill="#FFFFFF" />
     <rect x="0" y="0" width="1011" height="86" fill="#11126B" />
     <rect x="0" y="82" width="1011" height="4" fill="url(#backStripe)" />
-    <text x="48" y="54" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">LIFORA EMERGENCY MEDICAL SUMMARY</text>
-    <text x="963" y="54" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>
+    <text x="48" y="54" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="25" font-weight="800" letter-spacing="1">${escapeXml(ct.backHeaderTitle)}</text>
+    ${cv.showSerial !== false ? `<text x="963" y="54" text-anchor="end" fill="#56DFFF" font-family="JetBrains Mono, monospace" font-size="21" font-weight="800">${escapeXml(patient.cardSerial)}</text>` : ''}
 
     <!-- Medical Summary Grid -->
+    ${(cv.showFullName !== false || buildBackDobLine(patient, cv)) ? `
     <text x="48" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">PATIENT</text>
-    <text x="48" y="164" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="27" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>
-    <text x="48" y="194" fill="#334155" font-family="DM Sans, sans-serif" font-size="18" font-weight="700">${escapeXml(buildBackDobLine(patient))}</text>
+    ${cv.showFullName !== false ? `<text x="48" y="164" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="27" font-weight="800">${escapeXml(patient.fullName.slice(0, 32))}</text>` : ''}
+    ${buildBackDobLine(patient, cv) ? `<text x="48" y="194" fill="#334155" font-family="DM Sans, sans-serif" font-size="18" font-weight="700">${escapeXml(buildBackDobLine(patient, cv))}</text>` : ''}
+    ` : ''}
 
+    ${cv.showBloodGroup !== false ? `
     <text x="630" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">BLOOD GROUP</text>
     <text x="630" y="168" fill="#DC2626" font-family="JetBrains Mono, monospace" font-size="30" font-weight="800">${escapeXml(patient.bloodGroup)}</text>
+    ` : ''}
 
+    ${cv.showOrganDonor !== false ? `
     <text x="815" y="128" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">ORGAN DONOR</text>
     <text x="815" y="166" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="24" font-weight="800">${patient.organDonor ? 'YES' : 'NO'}</text>
+    ` : ''}
 
     <line x1="48" y1="210" x2="963" y2="210" stroke="#9CAAF6" stroke-width="1.6" />
 
+    ${cv.showAllergies !== false ? `
     <text x="48" y="246" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">CRITICAL ALLERGIES</text>
     <text x="48" y="280" fill="#050505" font-family="DM Sans, sans-serif" font-size="21.5" font-weight="700">${escapeXml((patient.allergies || 'None reported').slice(0, 62))}</text>
+    ` : ''}
 
-    <text x="48" y="328" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">CHRONIC CONDITIONS &amp; MEDICATIONS</text>
-    <text x="48" y="362" fill="#050505" font-family="DM Sans, sans-serif" font-size="20" font-weight="700">${escapeXml(((patient.conditions || 'None') + ' · ' + (patient.medications || 'None')).slice(0, 68))}</text>
+    ${(cv.showConditions !== false || cv.showMedications !== false) ? (() => {
+      const cText = cv.showConditions !== false ? (patient.conditions || 'None') : '';
+      const mText = cv.showMedications !== false ? (patient.medications || 'None') : '';
+      const title =
+        cv.showConditions !== false && cv.showMedications !== false
+          ? 'CHRONIC CONDITIONS & MEDICATIONS'
+          : cv.showConditions !== false
+            ? 'CHRONIC CONDITIONS'
+            : 'CURRENT MEDICATIONS';
+      const val = [cText, mText].filter(Boolean).join(' · ');
+      return `
+    <text x="48" y="328" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">${title}</text>
+    <text x="48" y="362" fill="#050505" font-family="DM Sans, sans-serif" font-size="20" font-weight="700">${escapeXml(val.slice(0, 68))}</text>
+    `;
+    })() : ''}
 
     <line x1="48" y1="388" x2="963" y2="388" stroke="#9CAAF6" stroke-width="1.6" />
 
+    ${cv.showEmergencyContacts !== false ? `
     <text x="48" y="424" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">EMERGENCY CONTACT</text>
     <text x="48" y="458" fill="#050505" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="800">${escapeXml(primaryContact ? primaryContactText.slice(0, 56) : 'Not specified')}</text>
+    ` : ''}
 
+    ${(cv.showDoctor !== false || cv.showHospital !== false || cv.showAmbulance !== false) ? `
     <text x="48" y="502" fill="#2826A2" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800">PHYSICIAN / HOSPITAL / AMBULANCE</text>
     <text x="48" y="534" fill="#050505" font-family="DM Sans, sans-serif" font-size="20" font-weight="700">${escapeXml(clinicalSummaryText.slice(0, 74))}</text>
+    ` : ''}
 
     ${footer.footerVisible ? `
     <rect x="0" y="568" width="1011" height="70" fill="#EEF2FF" />

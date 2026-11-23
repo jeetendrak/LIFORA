@@ -78,6 +78,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
   DEFAULT_BRANDING,
+  DEFAULT_CARD_EDIT_POLICY,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   FORM_MANDATORY_FIELD_LABELS,
@@ -103,6 +104,7 @@ import {
 } from '../types/lifora';
 import { ApprovedCardsPanel } from './ApprovedCardsPanel';
 import { CardArtworkStudio } from './CardArtworkStudio';
+import { CardEditPolicyPanel } from './CardEditPolicyPanel';
 import { CardTemplateEditorModal } from './CardTemplateEditorModal';
 import { MedicalVaultPanel } from './MedicalVaultPanel';
 import { SearchFilterBar } from './SearchFilterBar';
@@ -276,7 +278,17 @@ export function AdminDashboard({
   const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
   const ticketExpandInitRef = useRef<string | null>(null);
   const [websiteDraft, setWebsiteDraft] = useState(websiteContent);
-  const [formPolicyDraft, setFormPolicyDraft] = useState(formPolicies);
+  const [formPolicyDraft, setFormPolicyDraft] = useState(() => ({
+    ...formPolicies,
+    cardEditPolicy: {
+      allowUserCardEditing: formPolicies.cardEditPolicy?.allowUserCardEditing !== false,
+      editableElements: {
+        ...DEFAULT_CARD_EDIT_POLICY.editableElements,
+        ...(formPolicies.cardEditPolicy?.editableElements || {}),
+      },
+    },
+  }));
+  const [savingCardEditPolicy, setSavingCardEditPolicy] = useState(false);
   const [paymentDraft, setPaymentDraft] = useState<PaymentMethodsConfig>(paymentConfig);
   const [razorpaySecretInput, setRazorpaySecretInput] = useState('');
   const [razorpaySecretMasked, setRazorpaySecretMasked] = useState('');
@@ -326,7 +338,18 @@ export function AdminDashboard({
   useEffect(() => { setFooterDraft(cardFooter); }, [cardFooter]);
   useEffect(() => { setBrandingDraft(branding); }, [branding]);
   useEffect(() => { setWebsiteDraft(websiteContent); }, [websiteContent]);
-  useEffect(() => { setFormPolicyDraft(formPolicies); }, [formPolicies]);
+  useEffect(() => {
+    setFormPolicyDraft({
+      ...formPolicies,
+      cardEditPolicy: {
+        allowUserCardEditing: formPolicies.cardEditPolicy?.allowUserCardEditing !== false,
+        editableElements: {
+          ...DEFAULT_CARD_EDIT_POLICY.editableElements,
+          ...(formPolicies.cardEditPolicy?.editableElements || {}),
+        },
+      },
+    });
+  }, [formPolicies]);
   useEffect(() => { setPaymentDraft(paymentConfig); }, [paymentConfig]);
   useEffect(() => { setTranslationDraft(translations); }, [translations]);
 
@@ -3549,6 +3572,23 @@ export function AdminDashboard({
                   )}
                 </form>
               </div>
+
+              <CardEditPolicyPanel
+                policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
+                saving={savingCardEditPolicy}
+                onChange={(nextPolicy) =>
+                  setFormPolicyDraft((prev) => ({ ...prev, cardEditPolicy: nextPolicy }))
+                }
+                onSave={async () => {
+                  setSavingCardEditPolicy(true);
+                  try {
+                    await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                    notify('User card editing permissions updated.');
+                  } finally {
+                    setSavingCardEditPolicy(false);
+                  }
+                }}
+              />
             </div>
           )}
 
@@ -4670,6 +4710,7 @@ export function AdminDashboard({
 
           {/* 11B. MANDATORY FIELD SETTINGS (ADMIN & SUPER ADMIN ACCESSIBLE) */}
           {activeTab === 'form-field-policies' && (
+            <>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -4855,6 +4896,25 @@ export function AdminDashboard({
                 Save Mandatory Field Settings
               </button>
             </form>
+            <div className="mt-6">
+              <CardEditPolicyPanel
+                policy={formPolicyDraft.cardEditPolicy || DEFAULT_CARD_EDIT_POLICY}
+                saving={savingCardEditPolicy}
+                onChange={(nextPolicy) =>
+                  setFormPolicyDraft((prev) => ({ ...prev, cardEditPolicy: nextPolicy }))
+                }
+                onSave={async () => {
+                  setSavingCardEditPolicy(true);
+                  try {
+                    await saveOperationalSetting('form_policies', formPolicyDraft, role);
+                    notify('User card editing permissions updated.');
+                  } finally {
+                    setSavingCardEditPolicy(false);
+                  }
+                }}
+              />
+            </div>
+            </>
           )}
 
           {/* 12. LANGUAGE MANAGEMENT */}

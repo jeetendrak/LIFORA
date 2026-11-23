@@ -175,6 +175,8 @@ service cloud.firestore {
         && (!('publicVaultFolderIds' in data) || (data.publicVaultFolderIds is list && data.publicVaultFolderIds.size() <= 40 && (data.publicVaultFolderIds.size() == 0 || data.publicVaultFolderIds[0] is string)))
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 64))
         && (!('visibilitySettings' in data) || data.visibilitySettings is map)
+        && (!('cardVisibilitySettings' in data) || (data.cardVisibilitySettings is map && data.cardVisibilitySettings.size() <= 30))
+        && (!('cardCustomData' in data) || (data.cardCustomData is map && data.cardCustomData.size() <= 40))
         && (!('adminForcedVisibility' in data) || data.adminForcedVisibility is map)
         && (!('planType' in data) || data.planType in ['paid', 'trial', 'complimentary'])
         && (!('planExpiresAt' in data) || (data.planExpiresAt is string && data.planExpiresAt.size() <= 40))
@@ -577,7 +579,7 @@ service cloud.firestore {
 
       allow create: if isCustomerAuth() && isValidId(patientId) && isValidPatient(incoming())
         && incoming().keys().hasAll(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'bloodGroup', 'publicVisible', 'cardStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerId', 'publicSlug', 'cardSerial', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor', 'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber', 'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances', 'publicVaultEnabled', 'publicVaultFolderIds', 'publicVisible', 'cardStatus', 'templateId', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'adminForcedVisibility', 'planType', 'planExpiresAt', 'approvalRequested', 'approvalRequestedAt', 'adminApprovedActive', 'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'createdAt', 'updatedAt'])
         && incoming().id == patientId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -600,7 +602,7 @@ service cloud.firestore {
               'hospitalPhone', 'ambulanceNumber', 'address', 'aadhaarNumber', 'panNumber',
               'aadhaarDoc', 'panDoc', 'hasHealthInsurance', 'healthInsurances',
               'publicVaultEnabled', 'publicVaultFolderIds',
-              'publicVisible', 'visibilitySettings', 'templateId',
+              'publicVisible', 'visibilitySettings', 'cardVisibilitySettings', 'cardCustomData', 'templateId',
               'approvalRequested', 'approvalRequestedAt',
               'userCardApproved', 'userCardApprovedAt', 'userCardApprovedTemplateId', 'updatedAt'
             ])

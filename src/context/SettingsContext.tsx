@@ -183,6 +183,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 ...DEFAULT_FORM_POLICIES.publicMandatoryFields,
                 ...(payload.publicMandatoryFields || {}),
               },
+              cardEditPolicy: {
+                allowUserCardEditing: payload.cardEditPolicy?.allowUserCardEditing !== false,
+                editableElements: {
+                  ...DEFAULT_FORM_POLICIES.cardEditPolicy!.editableElements,
+                  ...(payload.cardEditPolicy?.editableElements || {}),
+                },
+              },
             });
           }
           if (id === 'payment_config') setPaymentConfig({ ...DEFAULT_PAYMENT_CONFIG, ...payload });

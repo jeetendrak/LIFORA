@@ -5,8 +5,10 @@ import {
   Copy,
   Crop,
   Download,
+  Edit3,
   FileJson,
   FileText,
+  Lock,
   Printer,
   QrCode,
   Share2,
@@ -30,8 +32,13 @@ import {
   triggerFileDownload,
 } from '../lib/cardGenerator';
 import { updateCustomerPatientFields, upsertPatientProfile, writeAuditLog } from '../lib/firestoreApi';
-import type { CardTemplate, PatientProfile } from '../types/lifora';
+import {
+  DEFAULT_CARD_EDIT_POLICY,
+  type CardTemplate,
+  type PatientProfile,
+} from '../types/lifora';
 import { CardPhotoEditorModal } from './CardPhotoEditorModal';
+import { CustomerCardEditorModal } from './CustomerCardEditorModal';
 
 interface CardArtworkStudioProps {
   patient: PatientProfile;
@@ -64,6 +71,7 @@ export function CardArtworkStudio({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [showPhotoEditor, setShowPhotoEditor] = useState(false);
+  const [showCardEditor, setShowCardEditor] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -97,6 +105,24 @@ export function CardArtworkStudio({
   const nfcUrl = `${origin}/nfc/${patient.cardSerial}`;
   const whatsappShareText = `Emergency Medical Profile for ${patient.fullName} (LIFORA ID: ${patient.cardSerial}): ${publicUrl}`;
   const whatsappShareHref = `https://wa.me/?text=${encodeURIComponent(whatsappShareText)}`;
+
+  const cardEditPolicy = React.useMemo(
+    () => ({
+      allowUserCardEditing: formPolicies.cardEditPolicy?.allowUserCardEditing !== false,
+      editableElements: {
+        ...DEFAULT_CARD_EDIT_POLICY.editableElements,
+        ...(formPolicies.cardEditPolicy?.editableElements || {}),
+      },
+    }),
+    [formPolicies.cardEditPolicy]
+  );
+  const canEditCardDetails = !isCustomerMode || cardEditPolicy.allowUserCardEditing;
+  const canEditCardPhoto =
+    !isCustomerMode ||
+    (cardEditPolicy.allowUserCardEditing && cardEditPolicy.editableElements.photo);
+  const canSwitchCardTemplate =
+    !isCustomerMode ||
+    (cardEditPolicy.allowUserCardEditing && cardEditPolicy.editableElements.templateSelection);
 
   const disabledTemplateCount = React.useMemo(
     () => templates.filter((t) => t.enabled === false).length,
@@ -663,14 +689,32 @@ export function CardArtworkStudio({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowPhotoEditor(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#354BFF] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Crop className="w-3.5 h-3.5" />
-            Edit / Crop Card Photo
-          </button>
+          {canEditCardPhoto && (
+            <button
+              type="button"
+              onClick={() => setShowPhotoEditor(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#354BFF] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              Edit / Crop Card Photo
+            </button>
+          )}
+
+          {canEditCardDetails ? (
+            <button
+              type="button"
+              onClick={() => setShowCardEditor(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#354BFF] hover:bg-[#2826A2] rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit Card Details
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap shrink-0">
+              <Lock className="w-3 h-3" />
+              Card editing disabled by administrator policy.
+            </span>
+          )}
         </div>
 
         <div className="text-xs font-mono text-slate-500">
@@ -1217,20 +1261,28 @@ export function CardArtworkStudio({
                     </div>
                     <button
                       type="button"
-                      disabled={isSelected || isSaving}
+                      disabled={isSelected || isSaving || !canSwitchCardTemplate}
                       onClick={() => handleSelectTemplate(tpl)}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                         isSelected
                           ? 'bg-[#11126B] text-white cursor-default'
-                          : 'bg-[#354BFF] hover:bg-[#2826A2] text-white'
+                          : !canSwitchCardTemplate
+                            ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                            : 'bg-[#354BFF] hover:bg-[#2826A2] text-white'
                       }`}
                     >
-                      {isSelected && <Check className="w-3.5 h-3.5" />}
+                      {isSelected ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : !canSwitchCardTemplate ? (
+                        <Lock className="w-3.5 h-3.5" />
+                      ) : null}
                       {isSaving
                         ? 'Saving...'
                         : isSelected
                           ? 'Selected Template'
-                          : 'Select This Template'}
+                          : !canSwitchCardTemplate
+                            ? 'Template Locked by Admin'
+                            : 'Select This Template'}
                     </button>
                   </div>
 
@@ -1305,6 +1357,22 @@ export function CardArtworkStudio({
         onClose={() => setShowPhotoEditor(false)}
         onSave={handleSaveEditedPhoto}
       />
+      {activeTemplate && (
+        <CustomerCardEditorModal
+          isOpen={showCardEditor}
+          patient={patient}
+          template={activeTemplate}
+          templates={orderedTemplates}
+          cardFooter={cardFooter}
+          publicUrl={publicUrl}
+          actorRole={role}
+          editPolicy={cardEditPolicy}
+          isAdminMode={!isCustomerMode}
+          publicMandatoryFields={formPolicies.publicMandatoryFields}
+          onClose={() => setShowCardEditor(false)}
+          onSaved={(msg) => setFeedback(msg || 'Card details saved.')}
+        />
+      )}
     </div>
   );
 }

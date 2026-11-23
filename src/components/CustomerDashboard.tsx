@@ -57,6 +57,7 @@ import { formatProductTypeLabel } from '../lib/shopProductAssets';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
+  DEFAULT_CARD_VISIBILITY_SETTINGS,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_VISIBILITY_SETTINGS,
   MAX_MEDICAL_FILE_BYTES,
@@ -68,6 +69,7 @@ import {
   isPatientTrialExpired,
   isValidUpiId,
   type CardRecord,
+  type CardVisibilitySettings,
   type EmergencyContact,
   type HealthInsurancePolicy,
   type IdentityDocMeta,
@@ -275,6 +277,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     publicVisible: true,
     emergencyContacts: [{ name: '', relation: '', phone: '' }] as EmergencyContact[],
     visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
+    cardVisibilitySettings: { ...DEFAULT_CARD_VISIBILITY_SETTINGS },
   });
   const [allergyItems, setAllergyItems] = useState<string[]>(['']);
   const [conditionItems, setConditionItems] = useState<string[]>(['']);
@@ -558,12 +561,20 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
             }))
           : [{ name: '', relation: '', phone: '' }],
       visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS, ...(activePatient.visibilitySettings || {}) },
+      cardVisibilitySettings: {
+        ...DEFAULT_CARD_VISIBILITY_SETTINGS,
+        ...(activePatient.cardVisibilitySettings || {}),
+      },
     });
     setRawUploadedPhotoUrl('');
     setAllergyItems(splitCsvEntries(activePatient.allergies));
     setConditionItems(splitCsvEntries(activePatient.conditions));
     setMedicationItems(splitCsvEntries(activePatient.medications));
-  }, [activePatient?.id, activePatient?.publicVisible]);
+  }, [
+    activePatient?.id,
+    activePatient?.publicVisible,
+    JSON.stringify(activePatient?.cardVisibilitySettings || {}),
+  ]);
 
   const buildAutoFitSquareDataUrl = (img: HTMLImageElement): string => {
     const size = 380;
@@ -744,6 +755,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         templateId: 'tpl_lifora_signature',
         approvalRequested: false,
         visibilitySettings: formState.visibilitySettings,
+        cardVisibilitySettings: formState.cardVisibilitySettings,
         adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
       },
       true,
@@ -1017,6 +1029,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           templateId: 'tpl_lifora_signature',
           approvalRequested: false,
           visibilitySettings: { ...DEFAULT_VISIBILITY_SETTINGS },
+          cardVisibilitySettings: { ...DEFAULT_CARD_VISIBILITY_SETTINGS },
           adminForcedVisibility: { ...DEFAULT_FORCED_VISIBILITY },
         },
         true,
@@ -1179,7 +1192,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           formPolicies.publicMandatoryFields
         );
       }
-      setStatusMsg('Medical profile, insurance, vault sharing, and visibility settings saved.');
+      setStatusMsg('Medical profile, card visibility, insurance, vault sharing, and public visibility settings saved.');
     } finally {
       setBusy(false);
     }
@@ -1463,7 +1476,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       }).Cashfree;
       if (!loaded || !CashfreeFn) {
         throw new Error(
-          'Could not load Cashfree Checkout script. Please check your network or enter your Cashfree Reference manually.'
+          'Could not load Cashfree Checkout script. Please check your network connection and try again.'
         );
       }
 
@@ -3537,65 +3550,285 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
               )}
             </div>
 
-            {/* Public Field Visibility Controls (Mandatory Fields Locked, Government IDs Opt-In) */}
-            <div className="border-t border-slate-100 pt-4 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-blue-700" />
-                  Public Field Visibility Controls
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  Choose which optional fields appear on your public emergency page. Mandatory identifiers stay locked ON, while Government IDs stay hidden unless enabled above.
-                </p>
+            {/* Combined Public Profile Visibility Control & Details to Show on Card */}
+            <div className="border-t border-slate-100 pt-5 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="max-w-3xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Eye className="w-4 h-4 text-[#354BFF]" />
+                      Public Profile Visibility &amp; Details to show on card
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-[#11126B] border border-indigo-200">
+                      Public Profile Control
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Details to show on card
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                    Use the two checkboxes on each field to choose what appears on your online Public Emergency Profile (when someone scans your QR/NFC) and what prints directly on your physical LIFORA Card. Mandatory emergency fields remain locked ON on your public page for responder safety.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormState((s) => ({
+                        ...s,
+                        cardVisibilitySettings: { ...DEFAULT_CARD_VISIBILITY_SETTINGS },
+                      }))
+                    }
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-[#11126B] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg"
+                  >
+                    Show All on Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormState((s) => ({
+                        ...s,
+                        cardVisibilitySettings: {
+                          ...DEFAULT_CARD_VISIBILITY_SETTINGS,
+                          showDateOfBirth: false,
+                          showGender: false,
+                          showConditions: false,
+                          showMedications: false,
+                          showDoctor: false,
+                          showHospital: false,
+                          showAmbulance: false,
+                          showMedicalNotes: false,
+                          showAddress: false,
+                        },
+                      }))
+                    }
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg"
+                  >
+                    Essential Front Only
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                {(Object.keys(DEFAULT_VISIBILITY_SETTINGS) as (keyof PatientVisibilitySettings)[]).map((key) => {
-                  const forced = forcedPolicies[key] || 'auto';
+
+              {/* Dual Matrix: Fields shared between Public Profile & Card */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {(
+                  [
+                    { publicKey: 'showPhoto', cardKey: 'showPhoto', label: 'Photo', placement: 'Front' },
+                    { publicKey: 'showBloodGroup', cardKey: 'showBloodGroup', label: 'Blood Group', placement: 'Front & Back' },
+                    { publicKey: 'showAllergies', cardKey: 'showAllergies', label: 'Allergies', placement: 'Front & Back' },
+                    { publicKey: 'showOrganDonor', cardKey: 'showOrganDonor', label: 'Organ Donor Status', placement: 'Front & Back' },
+                    { publicKey: 'showEmergencyContacts', cardKey: 'showEmergencyContacts', label: 'Emergency Contacts', placement: 'Front & Back' },
+                    { publicKey: 'showDateOfBirth', cardKey: 'showDateOfBirth', label: 'Date Of Birth', placement: 'Back' },
+                    { publicKey: 'showGender', cardKey: 'showGender', label: 'Gender', placement: 'Back' },
+                    { publicKey: 'showConditions', cardKey: 'showConditions', label: 'Medical Conditions', placement: 'Back' },
+                    { publicKey: 'showMedications', cardKey: 'showMedications', label: 'Current Medications', placement: 'Back' },
+                    { publicKey: 'showDoctor', cardKey: 'showDoctor', label: 'Primary Doctor', placement: 'Back' },
+                    { publicKey: 'showHospital', cardKey: 'showHospital', label: 'Preferred Hospital', placement: 'Back' },
+                    { publicKey: 'showAmbulance', cardKey: 'showAmbulance', label: 'Ambulance Service', placement: 'Back' },
+                    { publicKey: 'showMedicalNotes', cardKey: 'showMedicalNotes', label: 'Medical Notes', placement: 'Back' },
+                    { publicKey: 'showAddress', cardKey: 'showAddress', label: 'Address / City', placement: 'Back' },
+                  ] as {
+                    publicKey: keyof PatientVisibilitySettings;
+                    cardKey: keyof CardVisibilitySettings;
+                    label: string;
+                    placement: string;
+                  }[]
+                ).map(({ publicKey, cardKey, label, placement }) => {
+                  const forced = forcedPolicies[publicKey] || 'auto';
                   const isPolicyMandatory =
-                    (key === 'showBloodGroup' && formPolicies.publicMandatoryFields.bloodGroup) ||
-                    (key === 'showAllergies' && formPolicies.publicMandatoryFields.allergies) ||
-                    (key === 'showEmergencyContacts' && formPolicies.publicMandatoryFields.emergencyContacts);
+                    (publicKey === 'showBloodGroup' && formPolicies.publicMandatoryFields.bloodGroup) ||
+                    (publicKey === 'showAllergies' && formPolicies.publicMandatoryFields.allergies) ||
+                    (publicKey === 'showEmergencyContacts' &&
+                      formPolicies.publicMandatoryFields.emergencyContacts);
                   const isLocked = forced !== 'auto' || isPolicyMandatory;
-                  const checked =
+                  const publicChecked =
                     forced === 'force_on'
                       ? true
                       : forced === 'force_off'
                         ? false
                         : isPolicyMandatory
                           ? true
-                          : formState.visibilitySettings[key] !== false;
-                  const labelText = VISIBILITY_FIELD_LABELS[key] || key.replace('show', '');
+                          : formState.visibilitySettings[publicKey] !== false;
+                  const cardChecked = formState.cardVisibilitySettings[cardKey] !== false;
                   const lockTag =
                     forced === 'force_off'
-                      ? 'Hidden by Policy'
+                      ? 'Hidden'
                       : isLocked
                         ? 'Mandatory'
                         : '';
+
                   return (
-                    <label
-                      key={key}
-                      className={`flex items-center gap-2 text-xs p-2.5 rounded-lg border ${
-                        isLocked ? 'bg-slate-100 border-slate-200 text-slate-500' : 'bg-white border-slate-200 text-slate-700 cursor-pointer'
-                      }`}
+                    <div
+                      key={publicKey}
+                      className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-2.5 hover:border-indigo-200 transition-colors"
                     >
-                      <input
-                        type="checkbox"
-                        disabled={isLocked}
-                        checked={checked}
-                        onChange={(e) =>
-                          setFormState((s) => ({
-                            ...s,
-                            visibilitySettings: { ...s.visibilitySettings, [key]: e.target.checked },
-                          }))
-                        }
-                      />
-                      <span>
-                        {labelText}
-                        {lockTag ? ` (${lockTag})` : ''}
-                      </span>
-                    </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{label}</span>
+                        <span className="text-[10px] font-mono text-slate-400">Card: {placement}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
+                        <label
+                          className={`inline-flex items-center gap-1.5 ${
+                            isLocked ? 'text-slate-400 cursor-not-allowed' : 'text-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={isLocked}
+                            checked={publicChecked}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                visibilitySettings: {
+                                  ...s.visibilitySettings,
+                                  [publicKey]: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-[#354BFF]"
+                          />
+                          <span>
+                            Public Profile
+                            {lockTag ? ` (${lockTag})` : ''}
+                          </span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-slate-800 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cardChecked}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                cardVisibilitySettings: {
+                                  ...s.cardVisibilitySettings,
+                                  [cardKey]: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>Card</span>
+                        </label>
+                      </div>
+                    </div>
                   );
                 })}
+              </div>
+
+              {/* Card-Only Layout Elements & Public-Only Identity/Insurance Controls */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-emerald-50/40 border border-emerald-200/80 rounded-xl p-4 space-y-2.5">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">
+                      Details to show on card — Card Layout Elements
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Toggle printed identity elements specific to your physical/digital CR80 card.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    {(
+                      [
+                        { key: 'showFullName', label: 'Cardholder Full Name' },
+                        { key: 'showSerial', label: 'Card Serial / ID' },
+                        { key: 'showQrCode', label: 'QR Code & Scan Badge' },
+                      ] as { key: keyof CardVisibilitySettings; label: string }[]
+                    ).map((item) => {
+                      const checked = formState.cardVisibilitySettings[item.key] !== false;
+                      return (
+                        <label
+                          key={item.key}
+                          className="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 bg-white text-slate-800 font-medium cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                cardVisibilitySettings: {
+                                  ...s.cardVisibilitySettings,
+                                  [item.key]: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">
+                      Public Profile Only — Government IDs &amp; Insurance
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Sensitive identity numbers &amp; documents never print on the physical card; control Public Profile access here.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {(
+                      [
+                        'showAadhaar',
+                        'showAadhaarDoc',
+                        'showPan',
+                        'showPanDoc',
+                        'showHealthInsurance',
+                      ] as (keyof PatientVisibilitySettings)[]
+                    ).map((key) => {
+                      const forced = forcedPolicies[key] || 'auto';
+                      const isLocked = forced !== 'auto';
+                      const checked =
+                        forced === 'force_on'
+                          ? true
+                          : forced === 'force_off'
+                            ? false
+                            : formState.visibilitySettings[key] !== false;
+                      const labelText = VISIBILITY_FIELD_LABELS[key] || key.replace('show', '');
+                      const lockTag =
+                        forced === 'force_off'
+                          ? 'Hidden by Policy'
+                          : isLocked
+                            ? 'Mandatory'
+                            : '';
+                      return (
+                        <label
+                          key={key}
+                          className={`flex items-center gap-2 p-2 rounded-lg border ${
+                            isLocked
+                              ? 'bg-slate-100 border-slate-200 text-slate-500'
+                              : 'bg-white border-slate-200 text-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={isLocked}
+                            checked={checked}
+                            onChange={(e) =>
+                              setFormState((s) => ({
+                                ...s,
+                                visibilitySettings: {
+                                  ...s.visibilitySettings,
+                                  [key]: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="accent-[#354BFF]"
+                          />
+                          <span>
+                            {labelText}
+                            {lockTag ? ` (${lockTag})` : ''}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Selective Medical Vault Folder Sharing on Public Profile */}
@@ -4117,7 +4350,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </span>{' '}
                               via Cashfree (UPI, Cards, NetBanking, Wallets).
                             </p>
-                            {paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0 && (
+                            {paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0 ? (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -4129,64 +4362,64 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                                   ? 'Opening Cashfree...'
                                   : `Pay ${selectedProduct?.currency || 'INR'} ${selectedProduct?.price ?? 0} with Cashfree`}
                               </button>
+                            ) : (
+                              <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                Cashfree checkout credentials are not configured yet by an administrator.
+                              </p>
                             )}
                           </div>
                         )}
 
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
-                            {paymentMethod === 'razorpay'
-                              ? 'Razorpay Payment ID / Reference (Optional)'
-                              : paymentMethod === 'cashfree'
-                                ? 'Cashfree Payment / Order ID Reference (Optional)'
-                                : paymentMethod === 'google_pay'
-                                  ? 'Google Pay UPI Transaction ID / UTR (Optional)'
-                                  : 'UPI Collect Reference / UTR (Optional)'}
-                          </label>
-                          <input
-                            type="text"
-                            value={transactionRef}
-                            onChange={(e) => setTransactionRef(e.target.value)}
-                            placeholder={
-                              paymentMethod === 'razorpay'
-                                ? 'pay_... or payment reference'
-                                : paymentMethod === 'cashfree'
-                                  ? 'cf_... or Cashfree order reference'
+                        {paymentMethod !== 'cashfree' && (
+                          <>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                {paymentMethod === 'razorpay'
+                                  ? 'Razorpay Payment ID / Reference (Optional)'
                                   : paymentMethod === 'google_pay'
-                                    ? 'GPay UPI Ref / 12-digit UTR'
-                                    : 'Auto-filled on Send Request or enter UTR'
-                            }
-                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                          />
-                        </div>
+                                    ? 'Google Pay UPI Transaction ID / UTR (Optional)'
+                                    : 'UPI Collect Reference / UTR (Optional)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={transactionRef}
+                                onChange={(e) => setTransactionRef(e.target.value)}
+                                placeholder={
+                                  paymentMethod === 'razorpay'
+                                    ? 'pay_... or payment reference'
+                                    : paymentMethod === 'google_pay'
+                                      ? 'GPay UPI Ref / 12-digit UTR'
+                                      : 'Auto-filled on Send Request or enter UTR'
+                                }
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                              />
+                            </div>
 
-                        <button
-                          type="submit"
-                          disabled={busy}
-                          className={`w-full py-2.5 text-xs font-semibold rounded-lg ${
-                            ((paymentMethod === 'razorpay' && paymentConfig.razorpayKeyId) ||
-                              (paymentMethod === 'cashfree' && paymentConfig.cashfreeAppId)) &&
-                            (selectedProduct?.price ?? 0) > 0
-                              ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300'
-                              : 'text-white bg-blue-700 hover:bg-blue-800'
-                          }`}
-                        >
-                          {busy
-                            ? 'Submitting Order...'
-                            : paymentMethod === 'razorpay'
-                              ? paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
-                                ? 'Or Submit Manual Razorpay Payment ID'
-                                : 'Submit Razorpay Order'
-                              : paymentMethod === 'cashfree'
-                                ? paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0
-                                  ? 'Or Submit Manual Cashfree Reference'
-                                  : 'Submit Cashfree Order'
-                                : paymentMethod === 'google_pay'
-                                  ? 'Submit Google Pay Order'
-                                  : upiRequestSent
-                                    ? 'Confirm & Submit UPI Order'
-                                    : 'Send UPI Request & Submit Order'}
-                        </button>
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className={`w-full py-2.5 text-xs font-semibold rounded-lg ${
+                                paymentMethod === 'razorpay' &&
+                                paymentConfig.razorpayKeyId &&
+                                (selectedProduct?.price ?? 0) > 0
+                                  ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300'
+                                  : 'text-white bg-blue-700 hover:bg-blue-800'
+                              }`}
+                            >
+                              {busy
+                                ? 'Submitting Order...'
+                                : paymentMethod === 'razorpay'
+                                  ? paymentConfig.razorpayKeyId && (selectedProduct?.price ?? 0) > 0
+                                    ? 'Or Submit Manual Razorpay Payment ID'
+                                    : 'Submit Razorpay Order'
+                                  : paymentMethod === 'google_pay'
+                                    ? 'Submit Google Pay Order'
+                                    : upiRequestSent
+                                      ? 'Confirm & Submit UPI Order'
+                                      : 'Send UPI Request & Submit Order'}
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </>

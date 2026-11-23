@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
+  DEFAULT_CARD_VISIBILITY_SETTINGS,
   DEFAULT_FORCED_VISIBILITY,
   DEFAULT_FORM_POLICIES,
   DEFAULT_VISIBILITY_SETTINGS,
@@ -511,6 +512,15 @@ export async function updateCustomerPatientFields(
     publicVaultFolderIds: (updates.publicVaultFolderIds ?? patient.publicVaultFolderIds ?? []).slice(0, 40),
     publicVisible: updates.publicVisible ?? patient.publicVisible,
     visibilitySettings: updates.visibilitySettings ?? patient.visibilitySettings ?? DEFAULT_VISIBILITY_SETTINGS,
+    ...(updates.cardVisibilitySettings !== undefined || patient.cardVisibilitySettings !== undefined
+      ? {
+          cardVisibilitySettings:
+            updates.cardVisibilitySettings ?? patient.cardVisibilitySettings ?? DEFAULT_CARD_VISIBILITY_SETTINGS,
+        }
+      : {}),
+    ...(updates.cardCustomData !== undefined || patient.cardCustomData !== undefined
+      ? { cardCustomData: updates.cardCustomData ?? patient.cardCustomData ?? {} }
+      : {}),
     templateId: updates.templateId ?? patient.templateId ?? 'tpl_lifora_signature',
     approvalRequested: updates.approvalRequested ?? Boolean(patient.approvalRequested),
     approvalRequestedAt: updates.approvalRequestedAt ?? patient.approvalRequestedAt ?? '',

@@ -95,6 +95,8 @@
         "cardStatus": { "type": "string", "enum": ["pending_payment", "pending_production", "printed", "dispatched", "delivered", "active", "blocked", "replaced", "deactivated"] },
         "templateId": { "type": "string", "maxLength": 64 },
         "visibilitySettings": { "type": "object" },
+        "cardVisibilitySettings": { "type": "object" },
+        "cardCustomData": { "type": "object" },
         "adminForcedVisibility": { "type": "object" },
         "planType": { "type": "string", "enum": ["paid", "trial", "complimentary"] },
         "planExpiresAt": { "type": "string", "maxLength": 40 },

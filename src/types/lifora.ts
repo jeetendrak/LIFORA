@@ -309,6 +309,101 @@ export const VISIBILITY_FIELD_LABELS: Record<keyof PatientVisibilitySettings, st
   showHealthInsurance: 'Health / Medical Insurance Policies',
 };
 
+export interface CardVisibilitySettings {
+  showPhoto: boolean;
+  showFullName: boolean;
+  showBloodGroup: boolean;
+  showAllergies: boolean;
+  showSerial: boolean;
+  showOrganDonor: boolean;
+  showEmergencyContacts: boolean;
+  showQrCode: boolean;
+  showDateOfBirth: boolean;
+  showGender: boolean;
+  showConditions: boolean;
+  showMedications: boolean;
+  showDoctor: boolean;
+  showHospital: boolean;
+  showAmbulance: boolean;
+  showMedicalNotes: boolean;
+  showAddress: boolean;
+}
+
+export const DEFAULT_CARD_VISIBILITY_SETTINGS: CardVisibilitySettings = {
+  showPhoto: true,
+  showFullName: true,
+  showBloodGroup: true,
+  showAllergies: true,
+  showSerial: true,
+  showOrganDonor: true,
+  showEmergencyContacts: true,
+  showQrCode: true,
+  showDateOfBirth: true,
+  showGender: true,
+  showConditions: true,
+  showMedications: true,
+  showDoctor: true,
+  showHospital: true,
+  showAmbulance: true,
+  showMedicalNotes: true,
+  showAddress: true,
+};
+
+export const CARD_VISIBILITY_FIELD_LABELS: {
+  key: keyof CardVisibilitySettings;
+  label: string;
+  side: 'Front & Back' | 'Front' | 'Back';
+}[] = [
+  { key: 'showPhoto', label: 'Photo', side: 'Front' },
+  { key: 'showFullName', label: 'Cardholder Full Name', side: 'Front & Back' },
+  { key: 'showBloodGroup', label: 'Blood Group', side: 'Front & Back' },
+  { key: 'showAllergies', label: 'Allergies', side: 'Front & Back' },
+  { key: 'showSerial', label: 'Card Serial / ID Number', side: 'Front & Back' },
+  { key: 'showOrganDonor', label: 'Organ Donor Status', side: 'Front & Back' },
+  { key: 'showEmergencyContacts', label: 'Emergency Contacts', side: 'Front & Back' },
+  { key: 'showQrCode', label: 'QR Code & Scan Badge', side: 'Front' },
+  { key: 'showDateOfBirth', label: 'Date Of Birth', side: 'Back' },
+  { key: 'showGender', label: 'Gender', side: 'Back' },
+  { key: 'showConditions', label: 'Medical Conditions', side: 'Back' },
+  { key: 'showMedications', label: 'Current Medications', side: 'Back' },
+  { key: 'showDoctor', label: 'Primary Doctor', side: 'Back' },
+  { key: 'showHospital', label: 'Preferred Hospital', side: 'Back' },
+  { key: 'showAmbulance', label: 'Ambulance Service', side: 'Back' },
+  { key: 'showMedicalNotes', label: 'Medical Notes', side: 'Back' },
+  { key: 'showAddress', label: 'Address / City', side: 'Back' },
+];
+
+export interface PatientCardCustomData {
+  fullName?: string;
+  bloodGroup?: string;
+  allergies?: string;
+  organDonor?: boolean;
+  dateOfBirth?: string;
+  gender?: string;
+  conditions?: string;
+  medications?: string;
+  emergencyName?: string;
+  emergencyRelation?: string;
+  emergencyPhone?: string;
+  secondaryEmergencyName?: string;
+  secondaryEmergencyPhone?: string;
+  doctorName?: string;
+  doctorPhone?: string;
+  hospitalName?: string;
+  ambulanceNumber?: string;
+  medicalNotes?: string;
+  address?: string;
+  sashLine1?: string;
+  sashLine2?: string;
+  scanLine1?: string;
+  scanLine2?: string;
+  tapOrScanText?: string;
+  backHeaderTitle?: string;
+  accentColor?: string;
+  secondaryColor?: string;
+  fieldOffsets?: TemplateFieldOffsets;
+}
+
 export interface PatientProfile {
   id: string;
   ownerId: string;
@@ -343,6 +438,8 @@ export interface PatientProfile {
   cardStatus: CardStatus;
   templateId?: string;
   visibilitySettings?: PatientVisibilitySettings;
+  cardVisibilitySettings?: CardVisibilitySettings;
+  cardCustomData?: PatientCardCustomData;
   adminForcedVisibility?: AdminForcedVisibility;
   planType?: 'paid' | 'trial' | 'complimentary';
   planExpiresAt?: string;
@@ -684,6 +781,76 @@ export const FORM_MANDATORY_FIELD_LABELS: {
   { key: 'healthInsurance', label: 'Health / Medical Insurance Details' },
 ];
 
+export type CardEditableElementKey =
+  | 'photo'
+  | 'fullName'
+  | 'bloodGroup'
+  | 'allergies'
+  | 'organDonor'
+  | 'emergencyContact'
+  | 'secondaryEmergencyContact'
+  | 'dateOfBirthAndGender'
+  | 'conditions'
+  | 'medications'
+  | 'clinicalDetails'
+  | 'medicalNotesOrAddress'
+  | 'cardHeaderAndBadges'
+  | 'cardColors'
+  | 'cardLayoutMove'
+  | 'templateSelection';
+
+export type CardEditableElementsPolicy = Record<CardEditableElementKey, boolean>;
+
+export interface CardEditPolicyConfig {
+  allowUserCardEditing: boolean;
+  editableElements: CardEditableElementsPolicy;
+}
+
+export const CARD_EDITABLE_ELEMENT_LABELS: {
+  key: CardEditableElementKey;
+  label: string;
+  group: 'Front Elements' | 'Back Elements' | 'Design & Layout';
+}[] = [
+  { key: 'photo', label: 'Card Photo (Upload / Crop)', group: 'Front Elements' },
+  { key: 'fullName', label: 'Cardholder Full Name', group: 'Front Elements' },
+  { key: 'bloodGroup', label: 'Blood Group', group: 'Front Elements' },
+  { key: 'allergies', label: 'Allergies Summary', group: 'Front Elements' },
+  { key: 'emergencyContact', label: 'Primary Emergency Contact', group: 'Front Elements' },
+  { key: 'organDonor', label: 'Organ Donor Status', group: 'Front Elements' },
+  { key: 'dateOfBirthAndGender', label: 'Date of Birth & Gender', group: 'Back Elements' },
+  { key: 'conditions', label: 'Medical Conditions', group: 'Back Elements' },
+  { key: 'medications', label: 'Current Medications', group: 'Back Elements' },
+  { key: 'secondaryEmergencyContact', label: 'Secondary Emergency Contact', group: 'Back Elements' },
+  { key: 'clinicalDetails', label: 'Doctor, Hospital & Ambulance', group: 'Back Elements' },
+  { key: 'medicalNotesOrAddress', label: 'Medical Notes & Address', group: 'Back Elements' },
+  { key: 'cardHeaderAndBadges', label: 'Card Header & Scan/Tap Labels', group: 'Design & Layout' },
+  { key: 'cardColors', label: 'Card Accent & Secondary Colors', group: 'Design & Layout' },
+  { key: 'cardLayoutMove', label: 'Reposition / Move Card Elements', group: 'Design & Layout' },
+  { key: 'templateSelection', label: 'Switch Card Design Template', group: 'Design & Layout' },
+];
+
+export const DEFAULT_CARD_EDIT_POLICY: CardEditPolicyConfig = {
+  allowUserCardEditing: true,
+  editableElements: {
+    photo: true,
+    fullName: true,
+    bloodGroup: true,
+    allergies: true,
+    organDonor: true,
+    emergencyContact: true,
+    secondaryEmergencyContact: true,
+    dateOfBirthAndGender: true,
+    conditions: true,
+    medications: true,
+    clinicalDetails: true,
+    medicalNotesOrAddress: true,
+    cardHeaderAndBadges: true,
+    cardColors: true,
+    cardLayoutMove: true,
+    templateSelection: true,
+  },
+};
+
 export interface FormPoliciesConfig {
   mandatoryFields: MandatoryFieldFlags;
   publicMandatoryFields: {
@@ -691,6 +858,7 @@ export interface FormPoliciesConfig {
     allergies: boolean;
     emergencyContacts: boolean;
   };
+  cardEditPolicy?: CardEditPolicyConfig;
 }
 
 export interface GlobalSystemConfig {
@@ -906,6 +1074,7 @@ export const DEFAULT_FORM_POLICIES: FormPoliciesConfig = {
     allergies: true,
     emergencyContacts: true,
   },
+  cardEditPolicy: DEFAULT_CARD_EDIT_POLICY,
 };
 
 export const DEFAULT_GLOBAL_CONFIG: GlobalSystemConfig = {
