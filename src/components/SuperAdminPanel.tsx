@@ -1,20 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Database,
   HardDriveDownload,
   HeartPulse,
   KeyRound,
+  RotateCcw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Trash2,
   UserCog,
+  UserX,
   Wrench,
 } from 'lucide-react';
 import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { multiFactor } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType, testConnection } from '../lib/firebase';
-import { makeId, saveOperationalSetting, saveSystemSetting, writeAuditLog } from '../lib/firestoreApi';
+import {
+  makeId,
+  resetEntirePortalBySuperAdmin,
+  resetUserDataBySuperAdmin,
+  saveOperationalSetting,
+  saveSystemSetting,
+  writeAuditLog,
+  type PortalResetSummary,
+} from '../lib/firestoreApi';
 import { triggerFileDownload } from '../lib/cardGenerator';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
@@ -54,6 +67,7 @@ const SUPER_ADMIN_TABS: ExtraTabItem[] = [
   { id: 'backup-recovery', label: 'Backup & Recovery', group: 'Platform Infrastructure', icon: <HardDriveDownload className="w-4 h-4" /> },
   { id: 'system-health', label: 'System Health', group: 'Platform Infrastructure', icon: <HeartPulse className="w-4 h-4" /> },
   { id: 'maintenance-mode', label: 'Maintenance Mode', group: 'Platform Infrastructure', icon: <Wrench className="w-4 h-4" /> },
+  { id: 'portal-reset', label: 'Portal Reset', group: 'Platform Infrastructure', icon: <RotateCcw className="w-4 h-4" /> },
 ];
 
 export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAdminPanelProps) {
@@ -97,6 +111,21 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
   const [superAuditSearch, setSuperAuditSearch] = useState('');
   const [superAuditRoleFilter, setSuperAuditRoleFilter] = useState('all');
   const [superAuditCategoryFilter, setSuperAuditCategoryFilter] = useState('all');
+
+  // Portal Reset controls
+  const [resetUserSearch, setResetUserSearch] = useState('');
+  const [resetTargetUid, setResetTargetUid] = useState('');
+  const [deleteSelectedUserAccount, setDeleteSelectedUserAccount] = useState(false);
+  const [resetUserConfirmText, setResetUserConfirmText] = useState('');
+  const [resetUserBusy, setResetUserBusy] = useState(false);
+  const [preserveAllAdminsOnPortalReset, setPreserveAllAdminsOnPortalReset] = useState(true);
+  const [resetPortalConfirmText, setResetPortalConfirmText] = useState('');
+  const [resetPortalBusy, setResetPortalBusy] = useState(false);
+  const [resetOutcome, setResetOutcome] = useState<{
+    mode: 'user' | 'portal';
+    summary: PortalResetSummary;
+    targetLabel: string;
+  } | null>(null);
 
   useEffect(() => {
     setGlobalDraft(globalConfig);
@@ -1324,6 +1353,359 @@ export function SuperAdminPanel({ onNavigate, initialTab = 'overview' }: SuperAd
             </div>
           </div>
         )}
+
+        {tabId === 'portal-reset' && (() => {
+          const ruq = resetUserSearch.trim().toLowerCase();
+          const searchableUsers = shared.users.filter((u) => {
+            if (!ruq) return true;
+            return (
+              u.displayName?.toLowerCase().includes(ruq) ||
+              u.email?.toLowerCase().includes(ruq) ||
+              u.uid?.toLowerCase().includes(ruq)
+            );
+          });
+          const effectiveResetUser =
+            searchableUsers.find((u) => u.uid === resetTargetUid) ||
+            shared.users.find((u) => u.uid === resetTargetUid) ||
+            searchableUsers[0] ||
+            null;
+          const isEffectiveProtectedAdmin = Boolean(
+            effectiveResetUser &&
+              (isBootstrapSuperAdminEmail(effectiveResetUser.email) ||
+                effectiveResetUser.uid === firebaseUser?.uid)
+          );
+          const userPatientsCount = effectiveResetUser
+            ? shared.patients.filter((p) => p.ownerId === effectiveResetUser.uid).length
+            : 0;
+          const userOrdersCount = effectiveResetUser
+            ? shared.orders.filter((o) => o.userId === effectiveResetUser.uid).length
+            : 0;
+          const userCardsCount = effectiveResetUser
+            ? shared.cards.filter((c) => c.ownerId === effectiveResetUser.uid).length
+            : 0;
+          const userTicketsCount = effectiveResetUser
+            ? shared.tickets.filter((t) => t.userId === effectiveResetUser.uid).length
+            : 0;
+
+          const preservedAccountsList = shared.users.filter((u) => {
+            const isBoot = isBootstrapSuperAdminEmail(u.email);
+            const isSelf = u.uid === firebaseUser?.uid;
+            const roleRec = roleAssignments.find((r) => r.uid === u.uid);
+            const effRole = roleRec?.role || u.role;
+            const effStatus = roleRec?.status || u.status;
+            const isAdminOrSuper =
+              (effRole === 'admin' || effRole === 'super_admin') && effStatus === 'active';
+            return isBoot || isSelf || (preserveAllAdminsOnPortalReset && isAdminOrSuper);
+          });
+          const preservedUidSet = new Set(preservedAccountsList.map((u) => u.uid));
+          const usersToBeDeletedCount = shared.users.filter(
+            (u) => !preservedUidSet.has(u.uid) && !isBootstrapSuperAdminEmail(u.email)
+          ).length;
+
+          return (
+            <div className="space-y-6">
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-950 space-y-1">
+                  <h2 className="text-sm font-bold text-slate-950">Portal Data Reset &amp; Factory Cleanup</h2>
+                  <p className="leading-relaxed">
+                    Choose between resetting portal data for a <strong>specific user</strong> or performing a{' '}
+                    <strong>Full Portal Reset</strong> (which removes all non-admin users, patients, public links, cards,
+                    orders, medical vault files, and support tickets while preserving your default Admin / Super Admin accounts,
+                    branding, card templates, products, and gateway settings).
+                  </p>
+                </div>
+              </div>
+
+              {resetOutcome && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 space-y-2 text-xs text-emerald-950">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-sm">
+                      {resetOutcome.mode === 'portal'
+                        ? 'Full Portal Reset Completed'
+                        : `User Data Reset Completed: ${resetOutcome.targetLabel}`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setResetOutcome(null)}
+                      className="text-emerald-800 hover:underline font-semibold"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <p>
+                    Deleted: <strong>{resetOutcome.summary.usersDeleted}</strong> users,{' '}
+                    <strong>{resetOutcome.summary.patientsDeleted}</strong> patient profiles,{' '}
+                    <strong>{resetOutcome.summary.publicProfilesDeleted}</strong> public links,{' '}
+                    <strong>{resetOutcome.summary.cardsDeleted}</strong> cards,{' '}
+                    <strong>{resetOutcome.summary.ordersDeleted}</strong> orders,{' '}
+                    <strong>{resetOutcome.summary.filesDeleted}</strong> vault files,{' '}
+                    <strong>{resetOutcome.summary.ticketsDeleted}</strong> support tickets.
+                  </p>
+                  {resetOutcome.summary.preservedAdmins.length > 0 && (
+                    <p className="text-emerald-800">
+                      Preserved Admin / Super Admin accounts:{' '}
+                      <span className="font-mono">{resetOutcome.summary.preservedAdmins.join(', ')}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                {/* 1. Reset Particular User */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                      <UserX className="w-4 h-4 text-amber-700" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Reset Data for Particular User</h3>
+                      <p className="text-xs text-slate-500">
+                        Clears all patient profiles, public links, cards, orders, tickets, and medical vault records for one user.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    <label className="block font-semibold text-slate-700">Find &amp; Select User</label>
+                    <input
+                      type="text"
+                      value={resetUserSearch}
+                      onChange={(e) => setResetUserSearch(e.target.value)}
+                      placeholder="Filter by name, email, or UID..."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                    />
+                    <select
+                      aria-label="Select user to reset"
+                      value={effectiveResetUser?.uid || ''}
+                      onChange={(e) => {
+                        setResetTargetUid(e.target.value);
+                        setDeleteSelectedUserAccount(false);
+                      }}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white"
+                    >
+                      {searchableUsers.length === 0 ? (
+                        <option value="">No matching users found</option>
+                      ) : (
+                        searchableUsers.map((u) => (
+                          <option key={u.uid} value={u.uid}>
+                            {u.displayName || u.email} ({u.email}) — {u.role}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  {effectiveResetUser && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">{effectiveResetUser.displayName || effectiveResetUser.email}</p>
+                          <p className="font-mono text-slate-500">{effectiveResetUser.email}</p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono font-semibold text-slate-700">
+                          {effectiveResetUser.role}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-2 text-center pt-2 border-t border-slate-200">
+                        <div className="bg-white rounded-lg p-2 border border-slate-200">
+                          <p className="text-[11px] text-slate-500">Patients</p>
+                          <p className="font-bold font-mono text-slate-900">{userPatientsCount}</p>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-slate-200">
+                          <p className="text-[11px] text-slate-500">Cards</p>
+                          <p className="font-bold font-mono text-slate-900">{userCardsCount}</p>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-slate-200">
+                          <p className="text-[11px] text-slate-500">Orders</p>
+                          <p className="font-bold font-mono text-slate-900">{userOrdersCount}</p>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-slate-200">
+                          <p className="text-[11px] text-slate-500">Tickets</p>
+                          <p className="font-bold font-mono text-slate-900">{userTicketsCount}</p>
+                        </div>
+                      </div>
+
+                      <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={isEffectiveProtectedAdmin}
+                          checked={!isEffectiveProtectedAdmin && deleteSelectedUserAccount}
+                          onChange={(e) => setDeleteSelectedUserAccount(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span className={isEffectiveProtectedAdmin ? 'text-slate-400' : 'text-slate-800 font-medium'}>
+                          Also permanently delete this user&apos;s account record from portal
+                          {isEffectiveProtectedAdmin && ' (Disabled for default Super Admin / current account)'}
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
+                    <label className="block font-semibold text-slate-700">
+                      Type <span className="font-mono text-amber-700">RESET USER</span> to confirm
+                    </label>
+                    <input
+                      type="text"
+                      value={resetUserConfirmText}
+                      onChange={(e) => setResetUserConfirmText(e.target.value)}
+                      placeholder="RESET USER"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        resetUserBusy ||
+                        !effectiveResetUser ||
+                        resetUserConfirmText.trim().toUpperCase() !== 'RESET USER'
+                      }
+                      onClick={async () => {
+                        if (!effectiveResetUser) return;
+                        setResetUserBusy(true);
+                        try {
+                          const summary = await resetUserDataBySuperAdmin({
+                            targetUser: effectiveResetUser,
+                            deleteUserAccount: !isEffectiveProtectedAdmin && deleteSelectedUserAccount,
+                            actorRole: 'super_admin',
+                            getIdToken,
+                          });
+                          setResetOutcome({
+                            mode: 'user',
+                            summary,
+                            targetLabel: effectiveResetUser.email,
+                          });
+                          setResetUserConfirmText('');
+                          setDeleteSelectedUserAccount(false);
+                          flash(`Reset data for ${effectiveResetUser.email}.`);
+                        } catch (err) {
+                          flash(err instanceof Error ? err.message : 'Unable to reset user data.');
+                        } finally {
+                          setResetUserBusy(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {resetUserBusy ? 'Resetting User Data...' : 'Reset Selected User Data'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. Reset Entire Portal */}
+                <div className="bg-white border border-red-200 rounded-xl p-6 space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+                      <Trash2 className="w-4 h-4 text-red-700" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-red-900">Reset Entire Portal</h3>
+                      <p className="text-xs text-slate-600">
+                        Deletes all non-admin users and wipes all patients, public links, cards, orders, tickets, and uploaded vault files.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-red-100 bg-red-50/50 p-4 space-y-3 text-xs">
+                    <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-[#11126B]" />
+                      Account Retention Policy
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="portal-reset-admin-policy"
+                        checked={preserveAllAdminsOnPortalReset}
+                        onChange={() => setPreserveAllAdminsOnPortalReset(true)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong>Keep Default Super Admin &amp; Active Admins / Super Admins</strong> (Deletes all customer &amp; test accounts)
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="portal-reset-admin-policy"
+                        checked={!preserveAllAdminsOnPortalReset}
+                        onChange={() => setPreserveAllAdminsOnPortalReset(false)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong>Keep Default Bootstrap Super Admin Only</strong> (Also deletes non-default Admin accounts)
+                      </span>
+                    </label>
+
+                    <div className="pt-2 border-t border-red-200/70 space-y-1.5">
+                      <p className="font-semibold text-emerald-800">
+                        Preserved Accounts ({preservedAccountsList.length}):{' '}
+                        <span className="font-mono font-normal">
+                          {preservedAccountsList.map((u) => u.email).join(', ') || firebaseUser?.email}
+                        </span>
+                      </p>
+                      <p className="text-red-800 font-medium">
+                        Will Permanently Delete: <strong>{usersToBeDeletedCount}</strong> users,{' '}
+                        <strong>{shared.patients.length}</strong> patient profiles,{' '}
+                        <strong>{shared.cards.length}</strong> cards,{' '}
+                        <strong>{shared.orders.length}</strong> orders, and{' '}
+                        <strong>{shared.tickets.length}</strong> support tickets.
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Note: Portal branding, card templates, products, payment gateway config, and immutable compliance audit logs are preserved.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
+                    <label className="block font-semibold text-slate-700">
+                      Type <span className="font-mono text-red-700">RESET PORTAL</span> to confirm full wipe
+                    </label>
+                    <input
+                      type="text"
+                      value={resetPortalConfirmText}
+                      onChange={(e) => setResetPortalConfirmText(e.target.value)}
+                      placeholder="RESET PORTAL"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        resetPortalBusy ||
+                        resetPortalConfirmText.trim().toUpperCase() !== 'RESET PORTAL'
+                      }
+                      onClick={async () => {
+                        setResetPortalBusy(true);
+                        try {
+                          const summary = await resetEntirePortalBySuperAdmin({
+                            preserveNonBootstrapAdmins: preserveAllAdminsOnPortalReset,
+                            actorRole: 'super_admin',
+                            getIdToken,
+                          });
+                          setResetOutcome({
+                            mode: 'portal',
+                            summary,
+                            targetLabel: 'Entire Portal',
+                          });
+                          setResetPortalConfirmText('');
+                          flash('Entire portal data reset completed cleanly.');
+                        } catch (err) {
+                          flash(err instanceof Error ? err.message : 'Unable to reset entire portal.');
+                        } finally {
+                          setResetPortalBusy(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {resetPortalBusy ? 'Resetting Entire Portal...' : 'Reset Entire Portal & Delete Users'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     );
   };

@@ -1470,6 +1470,67 @@ async function startServer() {
     }
   );
 
+  // Super Admin Portal Reset: purge local server_vault files while keeping gateway config dotfiles
+  app.post(
+    '/api/super-admin/vault/purge',
+    requireAuth,
+    requireRole(['super_admin']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const { mode, ownerId, preserveOwnerIds } = req.body as {
+          mode?: 'user' | 'portal';
+          ownerId?: string;
+          preserveOwnerIds?: string[];
+        };
+
+        if (mode === 'user') {
+          const cleanOwnerId = String(ownerId || '').trim();
+          if (!cleanOwnerId || !/^[a-zA-Z0-9_\-]+$/.test(cleanOwnerId)) {
+            res.status(400).json({ error: 'Invalid ownerId for vault purge' });
+            return;
+          }
+          const ownerDir = path.resolve(VAULT_ROOT, cleanOwnerId);
+          if (!ownerDir.startsWith(VAULT_ROOT + path.sep)) {
+            res.status(400).json({ error: 'Invalid vault path' });
+            return;
+          }
+          if (fs.existsSync(ownerDir)) {
+            fs.rmSync(ownerDir, { recursive: true, force: true });
+          }
+          res.json({ ok: true, purged: 1 });
+          return;
+        }
+
+        if (mode === 'portal') {
+          const preserveSet = new Set(
+            Array.isArray(preserveOwnerIds)
+              ? preserveOwnerIds.map((id) => String(id || '').trim()).filter(Boolean)
+              : []
+          );
+          let purged = 0;
+          if (fs.existsSync(VAULT_ROOT)) {
+            const entries = fs.readdirSync(VAULT_ROOT, { withFileTypes: true });
+            for (const entry of entries) {
+              if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+              if (preserveSet.has(entry.name)) continue;
+              const targetDir = path.resolve(VAULT_ROOT, entry.name);
+              if (targetDir.startsWith(VAULT_ROOT + path.sep)) {
+                fs.rmSync(targetDir, { recursive: true, force: true });
+                purged += 1;
+              }
+            }
+          }
+          res.json({ ok: true, purged });
+          return;
+        }
+
+        res.status(400).json({ error: 'Unsupported purge mode' });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Vault purge failed' });
+      }
+    }
+  );
+
   // Authorized CSV Report Generation
   app.post(
     '/api/reports/export',

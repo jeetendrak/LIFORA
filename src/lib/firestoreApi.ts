@@ -24,6 +24,7 @@ import {
   DEFAULT_FORM_POLICIES,
   DEFAULT_VISIBILITY_SETTINGS,
   TRIAL_DURATION_DAYS,
+  isBootstrapSuperAdminEmail,
   isPaidOrderStatus,
   isPatientTrialExpired,
   isTrialProductOrOrder,
@@ -47,6 +48,7 @@ import {
   type PublicProfileDoc,
   type PublicVaultFileSummary,
   type PublicVaultFolderSummary,
+  type RoleAssignment,
   type SecurityEventEntry,
   type SupportTicket,
   type SupportTicketMessage,
@@ -2362,5 +2364,333 @@ export async function deleteCustomerAccountPermanently(params: {
     }
   }
 }
+
+async function deleteDocRefsInChunks(
+  refs: Array<ReturnType<typeof doc>>
+): Promise<number> {
+  let deleted = 0;
+  const chunkSize = 20;
+  for (let i = 0; i < refs.length; i += chunkSize) {
+    const slice = refs.slice(i, i + chunkSize);
+    const results = await Promise.all(
+      slice.map((r) =>
+        deleteDoc(r)
+          .then(() => true)
+          .catch(() => false)
+      )
+    );
+    deleted += results.filter(Boolean).length;
+  }
+  return deleted;
+}
+
+export interface PortalResetSummary {
+  patientsDeleted: number;
+  publicProfilesDeleted: number;
+  ordersDeleted: number;
+  cardsDeleted: number;
+  ticketsDeleted: number;
+  foldersDeleted: number;
+  filesDeleted: number;
+  vaultChunksDeleted: number;
+  usersDeleted: number;
+  roleAssignmentsDeleted: number;
+  invitesDeleted: number;
+  preservedAdmins: string[];
+}
+
+export async function resetUserDataBySuperAdmin(params: {
+  targetUser: UserProfile;
+  deleteUserAccount: boolean;
+  actorRole: UserRole;
+  getIdToken: () => Promise<string | null>;
+}): Promise<PortalResetSummary> {
+  const { targetUser, deleteUserAccount, actorRole, getIdToken } = params;
+  const uid = targetUser.uid;
+  const currentUid = auth.currentUser?.uid || '';
+  const isProtectedAdmin =
+    isBootstrapSuperAdminEmail(targetUser.email) || uid === currentUid;
+
+  if (deleteUserAccount && isProtectedAdmin) {
+    throw new Error(
+      'Cannot delete the default bootstrap Super Admin or your currently signed-in account.'
+    );
+  }
+
+  const token = await getIdToken().catch(() => null);
+
+  const [
+    patientSnap,
+    pubSnap,
+    orderSnap,
+    cardSnap,
+    ticketSnap,
+    folderSnap,
+    fileSnap,
+    blobSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'patients'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'public_profiles'), where('ownerId', '==', uid))).catch(() => null),
+    getDocs(query(collection(db, 'orders'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'cards'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'support_tickets'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'medical_folders'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'medical_files'), where('ownerId', '==', uid))),
+    getDocs(query(collection(db, 'vault_blobs'), where('ownerId', '==', uid))).catch(() => null),
+  ]);
+
+  if (token) {
+    await fetch('/api/super-admin/vault/purge', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'user', ownerId: uid }),
+    }).catch(() => null);
+  }
+
+  const publicProfileRefs = new Map<string, ReturnType<typeof doc>>();
+  for (const d of patientSnap.docs) {
+    const p = d.data() as PatientProfile;
+    if (p.publicSlug) {
+      publicProfileRefs.set(p.publicSlug, doc(db, 'public_profiles', p.publicSlug));
+    }
+  }
+  if (pubSnap) {
+    for (const d of pubSnap.docs) {
+      publicProfileRefs.set(d.id, d.ref);
+    }
+  }
+
+  const [
+    filesDeleted,
+    foldersDeleted,
+    vaultChunksDeleted,
+    publicProfilesDeleted,
+    cardsDeleted,
+    ordersDeleted,
+    ticketsDeleted,
+    patientsDeleted,
+  ] = await Promise.all([
+    deleteDocRefsInChunks(fileSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(folderSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(blobSnap ? blobSnap.docs.map((d) => d.ref) : []),
+    deleteDocRefsInChunks(Array.from(publicProfileRefs.values())),
+    deleteDocRefsInChunks(cardSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(orderSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(ticketSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(patientSnap.docs.map((d) => d.ref)),
+  ]);
+
+  let usersDeleted = 0;
+  let roleAssignmentsDeleted = 0;
+
+  if (deleteUserAccount && !isProtectedAdmin) {
+    const delUserOk = await deleteDoc(doc(db, 'users', uid))
+      .then(() => true)
+      .catch(() => false);
+    const delRoleOk = await deleteDoc(doc(db, 'role_assignments', uid))
+      .then(() => true)
+      .catch(() => false);
+    if (delUserOk) usersDeleted = 1;
+    if (delRoleOk) roleAssignmentsDeleted = 1;
+  } else {
+    await updateDoc(doc(db, 'users', uid), {
+      status: 'active',
+      accessType: 'standard',
+      trialEndsAt: '',
+      activePlanId: '',
+      activePlanName: '',
+      planNotification: null,
+      updatedAt: serverTimestamp(),
+    }).catch(() => null);
+  }
+
+  await writeAuditLog({
+    actorRole,
+    action: deleteUserAccount ? 'PORTAL_USER_PURGED_BY_SUPER_ADMIN' : 'PORTAL_USER_DATA_RESET',
+    category: 'systemSettings',
+    resourceId: uid,
+    previousValue: targetUser.email,
+    updatedValue: `${patientsDeleted} patients, ${ordersDeleted} orders, ${cardsDeleted} cards, ${filesDeleted} files`,
+    reason: deleteUserAccount
+      ? `Super Admin reset and deleted user ${targetUser.email}`
+      : `Super Admin reset all portal data for ${targetUser.email}`,
+  });
+
+  return {
+    patientsDeleted,
+    publicProfilesDeleted,
+    ordersDeleted,
+    cardsDeleted,
+    ticketsDeleted,
+    foldersDeleted,
+    filesDeleted,
+    vaultChunksDeleted,
+    usersDeleted,
+    roleAssignmentsDeleted,
+    invitesDeleted: 0,
+    preservedAdmins: [],
+  };
+}
+
+export async function resetEntirePortalBySuperAdmin(params: {
+  preserveNonBootstrapAdmins: boolean;
+  actorRole: UserRole;
+  getIdToken: () => Promise<string | null>;
+}): Promise<PortalResetSummary> {
+  const { preserveNonBootstrapAdmins, actorRole, getIdToken } = params;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Authentication required to reset the portal.');
+  }
+
+  const [
+    usersSnap,
+    rolesSnap,
+    invitesSnap,
+    patientsSnap,
+    pubSnap,
+    ordersSnap,
+    cardsSnap,
+    ticketsSnap,
+    foldersSnap,
+    filesSnap,
+    blobsSnap,
+  ] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(collection(db, 'role_assignments')),
+    getDocs(collection(db, 'admin_invites')),
+    getDocs(collection(db, 'patients')),
+    getDocs(collection(db, 'public_profiles')),
+    getDocs(collection(db, 'orders')),
+    getDocs(collection(db, 'cards')),
+    getDocs(collection(db, 'support_tickets')),
+    getDocs(collection(db, 'medical_folders')),
+    getDocs(collection(db, 'medical_files')),
+    getDocs(collection(db, 'vault_blobs')).catch(() => null),
+  ]);
+
+  const preservedUids = new Set<string>([currentUser.uid]);
+  const preservedEmails = new Set<string>();
+  if (currentUser.email) {
+    preservedEmails.add(currentUser.email.toLowerCase());
+  }
+
+  for (const d of rolesSnap.docs) {
+    const r = d.data() as RoleAssignment;
+    const emailLower = (r.email || '').toLowerCase();
+    const isBoot = isBootstrapSuperAdminEmail(emailLower);
+    const isAdminOrSuper = r.role === 'admin' || r.role === 'super_admin';
+    if (isBoot || (preserveNonBootstrapAdmins && isAdminOrSuper && r.status === 'active')) {
+      preservedUids.add(r.uid || d.id);
+      if (emailLower) preservedEmails.add(emailLower);
+    }
+  }
+
+  for (const d of usersSnap.docs) {
+    const u = d.data() as UserProfile;
+    const emailLower = (u.email || '').toLowerCase();
+    const isBoot = isBootstrapSuperAdminEmail(emailLower);
+    const isAdminOrSuper = u.role === 'admin' || u.role === 'super_admin';
+    if (isBoot || (preserveNonBootstrapAdmins && isAdminOrSuper && u.status === 'active')) {
+      preservedUids.add(u.uid || d.id);
+      if (emailLower) preservedEmails.add(emailLower);
+    }
+  }
+
+  const token = await getIdToken().catch(() => null);
+  if (token) {
+    await fetch('/api/super-admin/vault/purge', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        mode: 'portal',
+        preserveOwnerIds: Array.from(preservedUids),
+      }),
+    }).catch(() => null);
+  }
+
+  const [
+    filesDeleted,
+    foldersDeleted,
+    vaultChunksDeleted,
+    publicProfilesDeleted,
+    cardsDeleted,
+    ordersDeleted,
+    ticketsDeleted,
+    patientsDeleted,
+  ] = await Promise.all([
+    deleteDocRefsInChunks(filesSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(foldersSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(blobsSnap ? blobsSnap.docs.map((d) => d.ref) : []),
+    deleteDocRefsInChunks(pubSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(cardsSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(ordersSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(ticketsSnap.docs.map((d) => d.ref)),
+    deleteDocRefsInChunks(patientsSnap.docs.map((d) => d.ref)),
+  ]);
+
+  const invitesToDelete = invitesSnap.docs
+    .filter((d) => {
+      const inv = d.data() as { role?: string };
+      if (!preserveNonBootstrapAdmins) return true;
+      return inv.role === 'customer' || inv.role !== 'super_admin';
+    })
+    .map((d) => d.ref);
+
+  const usersToDelete = usersSnap.docs
+    .filter((d) => {
+      const u = d.data() as UserProfile;
+      const emailLower = (u.email || '').toLowerCase();
+      return !preservedUids.has(u.uid || d.id) && !isBootstrapSuperAdminEmail(emailLower);
+    })
+    .map((d) => d.ref);
+
+  const rolesToDelete = rolesSnap.docs
+    .filter((d) => {
+      const r = d.data() as RoleAssignment;
+      const emailLower = (r.email || '').toLowerCase();
+      return !preservedUids.has(r.uid || d.id) && !isBootstrapSuperAdminEmail(emailLower);
+    })
+    .map((d) => d.ref);
+
+  const [invitesDeleted, usersDeleted, roleAssignmentsDeleted] = await Promise.all([
+    deleteDocRefsInChunks(invitesToDelete),
+    deleteDocRefsInChunks(usersToDelete),
+    deleteDocRefsInChunks(rolesToDelete),
+  ]);
+
+  const preservedAdmins = Array.from(preservedEmails);
+
+  await writeAuditLog({
+    actorRole,
+    action: 'PORTAL_FULL_RESET_BY_SUPER_ADMIN',
+    category: 'systemSettings',
+    resourceId: 'entire-portal',
+    updatedValue: `${usersDeleted} users, ${patientsDeleted} patients, ${ordersDeleted} orders, ${cardsDeleted} cards deleted`,
+    reason: `Preserved admins/super admins: ${preservedAdmins.join(', ') || 'bootstrap super admin'}`,
+  });
+
+  return {
+    patientsDeleted,
+    publicProfilesDeleted,
+    ordersDeleted,
+    cardsDeleted,
+    ticketsDeleted,
+    foldersDeleted,
+    filesDeleted,
+    vaultChunksDeleted,
+    usersDeleted,
+    roleAssignmentsDeleted,
+    invitesDeleted,
+    preservedAdmins,
+  };
+}
+
 
 
