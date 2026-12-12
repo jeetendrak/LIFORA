@@ -33,10 +33,7 @@ service cloud.firestore {
     }
 
     function isCustomerAuth() {
-      return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'password'
-      );
+      return isVerified();
     }
 
     function isOwner(uid) {
@@ -747,7 +744,10 @@ service cloud.firestore {
         && (
           (incoming().userId == request.auth.uid
             && incoming().status in ['pending', 'payment_failed']
-            && incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id']
+            && (
+              incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id'] ||
+              (incoming().paymentMethod in ['complimentary', 'trial'] && incoming().amount == 0)
+            )
             && (
               incoming().paymentMethod != 'cashfree' ||
               (
@@ -755,6 +755,15 @@ service cloud.firestore {
                 && incoming().gatewayOrderId == ''
                 && incoming().gatewayPaymentId == ''
                 && incoming().transactionRef == ''
+              )
+            )
+            && (
+              !(['complimentary', 'trial'].hasAny([incoming().paymentMethod])) ||
+              (
+                incoming().amount == 0
+                && incoming().gatewayVerified == false
+                && incoming().gatewayOrderId == ''
+                && incoming().gatewayPaymentId == ''
               )
             )
           ) ||
