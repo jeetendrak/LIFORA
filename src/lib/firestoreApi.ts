@@ -517,8 +517,57 @@ export async function syncPublicProfileProjection(
         updatedAt: serverTimestamp(),
       };
 
+  // Store only the deliberately public emergency-profile projection. Firestore does not
+  // support field-level read rules, so every field in this document is publicly readable.
+  const safeProjection: PublicProfileDoc = projection.isActive
+    ? {
+        slug: projection.slug,
+        patientId: projection.patientId,
+        ownerId: projection.ownerId,
+        isActive: true,
+        revokedReason: '',
+        profileCategory: projection.profileCategory,
+        fullName: projection.fullName || '',
+        cardSerial: projection.cardSerial || '',
+        photoUrl: resolveFieldVisible('showPhoto', vis, forced, publicMandatoryFields)
+          ? (projection.photoUrl || '')
+          : '',
+        bloodGroup: projection.bloodGroup || '',
+        allergies: projection.allergies || '',
+        conditions: projection.conditions || '',
+        medications: projection.medications || '',
+        emergencyInstructions: category === 'helmet' ? (projection.emergencyInstructions || '') : '',
+        emergencyContacts: vis.showEmergencyContacts === true && forced.showEmergencyContacts !== 'force_off'
+          ? (patient.emergencyContacts || []).slice(0, 5).map((contact) => ({
+              name: String(contact.name || '').slice(0, 120),
+              relation: String(contact.relation || '').slice(0, 60),
+              phone: String(contact.phone || '').slice(0, 30),
+            }))
+          : [],
+        petType: category === 'pet' ? (projection.petType || '') : '',
+        petBreed: category === 'pet' ? (projection.petBreed || '') : '',
+        petColor: category === 'pet' ? (projection.petColor || '') : '',
+        vaccinationDetails: category === 'pet' ? (projection.vaccinationDetails || '') : '',
+        helmetType: category === 'helmet' ? (projection.helmetType || '') : '',
+        helmetBrand: category === 'helmet' ? (projection.helmetBrand || '') : '',
+        helmetColor: category === 'helmet' ? (projection.helmetColor || '') : '',
+        expiresAt: projection.expiresAt || '',
+        updatedAt: serverTimestamp(),
+      }
+    : {
+        slug: projection.slug,
+        patientId: projection.patientId,
+        ownerId: projection.ownerId,
+        isActive: false,
+        revokedReason: projection.revokedReason || '',
+        profileCategory: projection.profileCategory,
+        cardSerial: projection.cardSerial || '',
+        expiresAt: projection.expiresAt || '',
+        updatedAt: serverTimestamp(),
+      };
+
   try {
-    await setDoc(doc(db, 'public_profiles', patient.publicSlug), projection);
+    await setDoc(doc(db, 'public_profiles', patient.publicSlug), safeProjection);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `public_profiles/${patient.publicSlug}`);
   }
