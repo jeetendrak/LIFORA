@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   multiFactor,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -87,6 +88,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const promise = (async (): Promise<UserRole> => {
       const email = (user.email || '').toLowerCase();
       const isBootstrap = user.emailVerified && isBootstrapSuperAdminEmail(email);
+
+      // Do not create customer/admin records until a password account verifies its email.
+      if (user.providerData.some((provider) => provider.providerId === 'password') && !user.emailVerified) {
+        return 'customer';
+      }
 
     const roleRef = doc(db, 'role_assignments', user.uid);
     const userRef = doc(db, 'users', user.uid);
@@ -469,6 +475,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
+      if (!cred.user.emailVerified) {
+        await sendEmailVerification(cred.user);
+        await firebaseSignOut(auth);
+        setAuthError('Your email is not verified yet. We have sent a fresh verification link. Please verify your email, then sign in again.');
+        return null;
+      }
       return await resolveAndBootstrapUser(cred.user);
     } catch (err: any) {
       setAuthError(formatPasswordAuthError(err));
@@ -496,15 +508,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
       await updateProfile(cred.user, { displayName: cleanName }).catch(() => null);
-      const r = await resolveAndBootstrapUser(cred.user);
-      if (params.username?.trim()) {
-        await updateDoc(doc(db, 'users', cred.user.uid), {
-          username: params.username.trim().toLowerCase().slice(0, 64),
-          displayName: cleanName.slice(0, 120),
-          updatedAt: serverTimestamp(),
-        }).catch(() => null);
-      }
-      return r;
+      await sendEmailVerification(cred.user);
+      await firebaseSignOut(auth);
+      setAuthError('Your account has been created. Please verify your email using the link we sent, then sign in to continue.');
+      return null;
     } catch (err: any) {
       setAuthError(formatPasswordAuthError(err));
       return null;
