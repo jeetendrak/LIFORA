@@ -23,7 +23,13 @@ const BOOTSTRAP_SUPER_ADMIN_EMAILS = new Set([
 ]);
 const SIGNING_SECRET =
   process.env.LIFORA_SIGNING_SECRET ||
-  crypto.createHash('sha256').update(`${PROJECT_ID}:${DATABASE_ID}:lifora-rbac`).digest('hex');
+  (process.env.NODE_ENV === 'production'
+    ? ''
+    : crypto.createHash('sha256').update(`${PROJECT_ID}:${DATABASE_ID}:lifora-rbac`).digest('hex'));
+
+if (!SIGNING_SECRET) {
+  throw new Error('LIFORA_SIGNING_SECRET must be configured in production.');
+}
 
 type UserRole = 'customer' | 'admin' | 'super_admin';
 
@@ -2780,18 +2786,43 @@ async function startServer() {
   };
 
   function sanitizePublicProfileForVisitor(profile: Record<string, any>): Record<string, any> {
-    const stripDocUrl = (docObj: any) => {
-      if (!docObj || typeof docObj !== 'object') return docObj;
-      const { downloadUrl: _d, storagePath: _s, ...rest } = docObj;
-      return rest;
-    };
+    const contacts = Array.isArray(profile.emergencyContacts)
+      ? profile.emergencyContacts.slice(0, 5).map((contact: Record<string, any>) => ({
+          name: String(contact?.name || '').slice(0, 120),
+          relation: String(contact?.relation || '').slice(0, 60),
+          phone: String(contact?.phone || '').slice(0, 30),
+        }))
+      : [];
+
+    // Never spread the Firestore document into an unauthenticated response.
+    // Keep this allowlist aligned with syncPublicProfileProjection in firestoreApi.ts.
     return {
-      ...profile,
-      publicAadhaarDoc: stripDocUrl(profile.publicAadhaarDoc),
-      publicPanDoc: stripDocUrl(profile.publicPanDoc),
-      publicVaultFiles: Array.isArray(profile.publicVaultFiles)
-        ? profile.publicVaultFiles.map(stripDocUrl)
-        : [],
+      slug: String(profile.slug || ''),
+      patientId: String(profile.patientId || ''),
+      ownerId: String(profile.ownerId || ''),
+      isActive: profile.isActive === true,
+      revokedReason: String(profile.revokedReason || '').slice(0, 300),
+      profileCategory: ['adult', 'kid', 'pet', 'helmet'].includes(profile.profileCategory)
+        ? profile.profileCategory
+        : 'adult',
+      fullName: String(profile.fullName || '').slice(0, 120),
+      cardSerial: String(profile.cardSerial || '').slice(0, 64),
+      photoUrl: String(profile.photoUrl || ''),
+      bloodGroup: String(profile.bloodGroup || '').slice(0, 16),
+      allergies: String(profile.allergies || '').slice(0, 1000),
+      conditions: String(profile.conditions || '').slice(0, 1000),
+      medications: String(profile.medications || '').slice(0, 1000),
+      emergencyInstructions: String(profile.emergencyInstructions || '').slice(0, 1000),
+      emergencyContacts: contacts,
+      petType: String(profile.petType || '').slice(0, 40),
+      petBreed: String(profile.petBreed || '').slice(0, 80),
+      petColor: String(profile.petColor || '').slice(0, 60),
+      vaccinationDetails: String(profile.vaccinationDetails || '').slice(0, 500),
+      helmetType: String(profile.helmetType || '').slice(0, 80),
+      helmetBrand: String(profile.helmetBrand || '').slice(0, 80),
+      helmetColor: String(profile.helmetColor || '').slice(0, 60),
+      expiresAt: String(profile.expiresAt || '').slice(0, 40),
+      updatedAt: profile.updatedAt,
     };
   }
 
