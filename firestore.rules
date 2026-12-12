@@ -678,7 +678,7 @@ service cloud.firestore {
           'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
           'fullName', 'cardSerial', 'photoUrl', 'bloodGroup', 'allergies', 'conditions',
           'medications', 'emergencyInstructions', 'emergencyContacts',
-          'petType', 'petBreed', 'petColor', 'vaccinationDetails',
+          'petType', 'petBreed', 'petColor',
           'helmetType', 'helmetBrand', 'helmetColor', 'expiresAt', 'updatedAt'
         ])
         && incoming().slug == slug
