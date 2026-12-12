@@ -2083,8 +2083,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           status: 'payment_failed',
           fulfillmentStage: 'payment_failed',
           paymentMethod: 'cashfree',
-          gatewayOrderId: createData.orderId,
-          gatewayVerified: false,
         }).catch(() => null);
         throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed. Click Pay Now to retry.');
       }
@@ -2126,7 +2124,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           status: 'payment_failed',
           fulfillmentStage: 'payment_failed',
           paymentMethod: 'cashfree',
-          gatewayVerified: false,
         }).catch(() => null);
       }
       setStatusMsg(err instanceof Error ? err.message : 'Cashfree initialization failed.');
