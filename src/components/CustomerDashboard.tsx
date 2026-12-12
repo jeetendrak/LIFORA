@@ -62,6 +62,8 @@ import {
   upsertPatientProfile,
 } from '../lib/firestoreApi';
 import { formatProductTypeLabel } from '../lib/shopProductAssets';
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
@@ -2087,48 +2089,35 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
         throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed. Click Pay Now to retry.');
       }
 
-      const verifyResp = await fetch('/api/payments/cashfree/verify', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          orderId: createData.orderId,
-          firestoreOrderId,
-        }),
+      const verifyCashfreePayment = httpsCallable<
+        { orderId: string; firestoreOrderId: string },
+        { verified: boolean; orderStatus: string; orderId: string; paymentId: string }
+      >(functions, 'verifyCashfreePayment');
+      const verification = await verifyCashfreePayment({
+        orderId: createData.orderId,
+        firestoreOrderId,
       });
-      const verifyData = (await verifyResp.json().catch(() => ({}))) as {
-        verified?: boolean;
-        orderStatus?: string;
-        paymentId?: string;
-        error?: string;
-      };
-      if (!verifyResp.ok) {
-        throw new Error(verifyData.error || 'Cashfree verification lookup failed.');
-      }
-
+      const verifyData = verification.data;
       const txRef = verifyData.paymentId || createData.orderId;
       const isFailedOrder =
         verifyData.orderStatus &&
         ['EXPIRED', 'TERMINATED', 'FAILED', 'CANCELLED'].includes(verifyData.orderStatus.toUpperCase());
-      await updateCustomerOrderPaymentResult({
-        orderId: firestoreOrderId,
-        status: isFailedOrder ? 'payment_failed' : 'pending',
-        fulfillmentStage: isFailedOrder ? 'payment_failed' : 'pending_approval',
-        paymentMethod: 'cashfree',
-        transactionRef: txRef,
-        gatewayOrderId: createData.orderId,
-        gatewayPaymentId: verifyData.paymentId || txRef,
-        gatewayVerified: Boolean(verifyData.verified),
-      });
+
+      if (!verifyData.verified && isFailedOrder) {
+        await updateCustomerOrderPaymentResult({
+          orderId: firestoreOrderId,
+          status: 'payment_failed',
+          fulfillmentStage: 'payment_failed',
+          paymentMethod: 'cashfree',
+        });
+      }
       setTransactionRef('');
       setStatusMsg(
         verifyData.verified
-          ? `Cashfree payment ${txRef} verified! Your order for ${product.name} is queued for administrator approval.`
+          ? `Cashfree payment ${txRef} verified by LIFORA's trusted payment service! Your order for ${product.name} is queued for administrator approval.`
           : isFailedOrder
             ? `Cashfree reported status ${verifyData.orderStatus}. Click "Pay Now" to retry payment.`
-            : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. An administrator will verify and activate your card.`
+            : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. Payment confirmation is still pending.`
       );
     } catch (err) {
       if (activeFirestoreOrderId) {
