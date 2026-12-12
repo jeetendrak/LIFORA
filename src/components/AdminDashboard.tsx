@@ -312,8 +312,6 @@ export function AdminDashboard({
   const [paymentDraft, setPaymentDraft] = useState<PaymentMethodsConfig>(paymentConfig);
   const [razorpaySecretInput, setRazorpaySecretInput] = useState('');
   const [razorpaySecretMasked, setRazorpaySecretMasked] = useState('');
-  const [cashfreeSecretInput, setCashfreeSecretInput] = useState('');
-  const [cashfreeSecretMasked, setCashfreeSecretMasked] = useState('');
   const [savingPaymentConfig, setSavingPaymentConfig] = useState(false);
   const [translationLang, setTranslationLang] = useState<SupportedLanguage>('en');
   const [translationDraft, setTranslationDraft] = useState(translations);
@@ -411,7 +409,6 @@ export function AdminDashboard({
             secretKeyMasked?: string;
           };
           if (active) {
-            setCashfreeSecretMasked(cfData.secretKeyMasked || '');
             if (typeof cfData.secretKeySet === 'boolean') nextCfSet = Boolean(cfData.secretKeySet);
           }
         }
@@ -2800,7 +2797,6 @@ export function AdminDashboard({
                     setSavingPaymentConfig(true);
                     try {
                       let nextSecretSet = paymentDraft.razorpayKeySecretSet;
-                      let nextCashfreeSecretSet = paymentDraft.cashfreeSecretSet;
                       const token = await getIdToken();
                       if (token && (paymentDraft.razorpayEnabled || razorpaySecretInput.trim())) {
                         const resp = await fetch('/api/admin/payments/razorpay-secret', {
@@ -2823,47 +2819,19 @@ export function AdminDashboard({
                           if (data.keySecretMasked) setRazorpaySecretMasked(data.keySecretMasked);
                         }
                       }
-                      if (
-                        token &&
-                        (paymentDraft.cashfreeEnabled ||
-                          paymentDraft.cashfreeAppId.trim() ||
-                          cashfreeSecretInput.trim())
-                      ) {
-                        const cfResp = await fetch('/api/admin/payments/cashfree-secret', {
-                          method: 'POST',
-                          headers: {
-                            Authorization: `Bearer ${token}`,
-                            'Content-Type': 'application/json',
-                          },
-                          body: JSON.stringify({
-                            appId: paymentDraft.cashfreeAppId.trim(),
-                            secretKey: cashfreeSecretInput.trim() || undefined,
-                            environment: paymentDraft.cashfreeEnvironment || 'sandbox',
-                          }),
-                        });
-                        if (cfResp.ok) {
-                          const cfData = (await cfResp.json()) as {
-                            secretKeySet?: boolean;
-                            secretKeyMasked?: string;
-                          };
-                          nextCashfreeSecretSet = Boolean(cfData.secretKeySet);
-                          if (cfData.secretKeyMasked) setCashfreeSecretMasked(cfData.secretKeyMasked);
-                        }
-                      }
                       const cleanPayload: PaymentMethodsConfig = {
                         ...paymentDraft,
                         razorpayKeyId: paymentDraft.razorpayKeyId.trim(),
                         razorpayKeySecretSet: nextSecretSet,
-                        cashfreeAppId: paymentDraft.cashfreeAppId.trim(),
-                        cashfreeSecretSet: nextCashfreeSecretSet,
-                        cashfreeEnvironment: paymentDraft.cashfreeEnvironment || 'sandbox',
+                        cashfreeAppId: '',
+                        cashfreeSecretSet: false,
+                        cashfreeEnvironment: 'sandbox',
                         googlePayUpiId: paymentDraft.googlePayUpiId.trim(),
                         merchantUpiName: paymentDraft.merchantUpiName.trim() || 'LIFORA Health',
                       };
                       await saveOperationalSetting('payment_config', cleanPayload, role);
                       setPaymentDraft(cleanPayload);
                       setRazorpaySecretInput('');
-                      setCashfreeSecretInput('');
                       notify('Payment methods & gateway configuration saved.');
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Failed to save payment configuration.');
@@ -2978,61 +2946,13 @@ export function AdminDashboard({
                       </p>
                       {paymentDraft.cashfreeEnabled && (
                         <div className="space-y-2.5 pt-2 border-t border-teal-100">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                              Environment
-                            </label>
-                            <select
-                              value={paymentDraft.cashfreeEnvironment || 'sandbox'}
-                              onChange={(e) =>
-                                setPaymentDraft((prev) => ({
-                                  ...prev,
-                                  cashfreeEnvironment:
-                                    e.target.value === 'production' ? 'production' : 'sandbox',
-                                }))
-                              }
-                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                            >
-                              <option value="sandbox">Sandbox (Test)</option>
-                              <option value="production">Production (Live)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                              Cashfree App ID *
-                            </label>
-                            <input
-                              type="text"
-                              value={paymentDraft.cashfreeAppId}
-                              onChange={(e) =>
-                                setPaymentDraft((prev) => ({ ...prev, cashfreeAppId: e.target.value }))
-                              }
-                              placeholder="TEST... or CF..."
-                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex items-center justify-between gap-2 mb-1">
-                              <label className="text-[11px] font-semibold text-slate-700">
-                                Cashfree Secret Key
-                              </label>
-                              {paymentDraft.cashfreeSecretSet && (
-                                <span className="text-[10px] font-semibold text-emerald-700">
-                                  Active ({cashfreeSecretMasked || 'Saved'})
-                                </span>
-                              )}
-                            </div>
-                            <input
-                              type="password"
-                              value={cashfreeSecretInput}
-                              onChange={(e) => setCashfreeSecretInput(e.target.value)}
-                              placeholder={
-                                paymentDraft.cashfreeSecretSet
-                                  ? 'Leave blank to keep existing secret'
-                                  : 'Enter Cashfree Secret Key'
-                              }
-                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono"
-                            />
+                          <div className="rounded-lg border border-teal-200 bg-white p-3 space-y-1">
+                            <p className="text-xs font-semibold text-teal-800">Sandbox credentials managed securely</p>
+                            <p className="text-[11px] text-slate-600">
+                              Cashfree App ID, Secret Key, and environment are managed through Firebase Functions Secrets.
+                              This screen only controls whether Cashfree is offered at customer checkout.
+                            </p>
+                            <p className="text-[11px] font-medium text-slate-700">Current configured environment: Sandbox (Test)</p>
                           </div>
                         </div>
                       )}
