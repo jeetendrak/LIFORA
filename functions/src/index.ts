@@ -225,6 +225,19 @@ export const verifyCashfreePayment = onCall(
     if (order.userId !== uid || order.paymentMethod !== "cashfree") {
       throw new HttpsError("permission-denied", "You are not allowed to verify this order.");
     }
+    const [patientSnap, productSnap] = await Promise.all([
+      db.collection("patients").doc(String(order.patientId || "")).get(),
+      db.collection("products").doc(String(order.productId || "")).get()
+    ]);
+    if (!patientSnap.exists || !productSnap.exists ||
+        patientSnap.data()?.ownerId !== uid) {
+      throw new HttpsError("permission-denied", "The patient or product association for this order is invalid.");
+    }
+    const currentProduct = productSnap.data() || {};
+    if (normalizeAmount(currentProduct.price) !== normalizeAmount(order.amount) ||
+        normalizedCurrency(currentProduct.currency || "INR") !== normalizedCurrency(order.currency)) {
+      throw new HttpsError("failed-precondition", "The product price or currency no longer matches this order.");
+    }
     if (!["pending", "payment_failed"].includes(String(order.status || ""))) {
       if (order.gatewayVerified === true && order.gatewayOrderId === orderId) {
         return {
