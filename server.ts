@@ -2488,76 +2488,21 @@ async function startServer() {
     };
   }
 
-  app.get('/api/admin/payments/cashfree-status', requireAuth, async (req: AuthedRequest, res) => {
-    const caller = req.caller!;
-    if (caller.role !== 'super_admin' && !caller.permissions.paymentManagement) {
-      res.status(403).json({ error: 'Forbidden: paymentManagement permission required' });
-      return;
-    }
-    const creds = readServerCashfreeCreds();
+  app.get('/api/admin/payments/cashfree-status', requireAuth, async (_req: AuthedRequest, res) => {
     res.json({
-      appId: creds.appId,
-      environment: creds.environment,
-      secretSet: Boolean(creds.secretKey),
-      secretMasked: creds.secretKey
-        ? `${'•'.repeat(Math.max(4, creds.secretKey.length - 4))}${creds.secretKey.slice(-4)}`
-        : '',
+      appId: '',
+      environment: 'sandbox',
+      secretSet: false,
+      secretMasked: '',
+      managedBy: 'firebase_functions_secrets',
+      message: 'Cashfree credentials are managed as Firebase Functions secrets for the new trusted checkout service.',
     });
   });
 
-  app.post('/api/admin/payments/cashfree-secret', requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const caller = req.caller!;
-      if (caller.role !== 'super_admin' && !caller.permissions.paymentManagement) {
-        res.status(403).json({ error: 'Forbidden: paymentManagement permission required' });
-        return;
-      }
-      const { appId, secretKey, environment, clearSecret } = req.body as {
-        appId?: string;
-        secretKey?: string;
-        environment?: string;
-        clearSecret?: boolean;
-      };
-      const existing = readServerCashfreeCreds();
-      const nextAppId = typeof appId === 'string' ? appId.trim().slice(0, 120) : existing.appId;
-      const nextEnv =
-        typeof environment === 'string' ? normalizeCashfreeEnv(environment) : existing.environment;
-      let nextSecretKey = existing.secretKey;
-      if (clearSecret) {
-        nextSecretKey = '';
-      } else if (typeof secretKey === 'string' && secretKey.trim()) {
-        nextSecretKey = secretKey.trim().slice(0, 200);
-      }
-
-      fs.mkdirSync(VAULT_ROOT, { recursive: true });
-      fs.writeFileSync(
-        CASHFREE_SECRET_FILE,
-        JSON.stringify(
-          {
-            appId: nextAppId,
-            environment: nextEnv,
-            encSecret: nextSecretKey ? encryptSecretText(nextSecretKey) : '',
-            updatedBy: caller.uid,
-            updatedAt: new Date().toISOString(),
-          },
-          null,
-          2
-        ),
-        'utf8'
-      );
-
-      res.json({
-        ok: true,
-        appId: nextAppId,
-        environment: nextEnv,
-        secretSet: Boolean(nextSecretKey),
-        secretMasked: nextSecretKey
-          ? `${'•'.repeat(Math.max(4, nextSecretKey.length - 4))}${nextSecretKey.slice(-4)}`
-          : '',
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to store Cashfree settings' });
-    }
+  app.post('/api/admin/payments/cashfree-secret', requireAuth, async (_req: AuthedRequest, res) => {
+    res.status(410).json({
+      error: 'In-app Cashfree credential storage is retired. Configure CASHFREE_APP_ID, CASHFREE_SECRET_KEY and CASHFREE_ENV as Firebase Functions secrets.',
+    });
   });
 
   app.post('/api/payments/cashfree/create-order', requireAuth, async (_req: AuthedRequest, res) => {
