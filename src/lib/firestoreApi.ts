@@ -404,7 +404,6 @@ export async function syncPublicProfileProjection(
         petBreed: category === 'pet' ? (patient.petBreed || '').slice(0, 80) : '',
         petColor: category === 'pet' ? (patient.petColor || '').slice(0, 60) : '',
         petMicrochipOrId: category === 'pet' ? (patient.petMicrochipOrId || '').slice(0, 120) : '',
-        vaccinationDetails: category === 'pet' ? (patient.vaccinationDetails || '').slice(0, 500) : '',
         vetName: category === 'pet' ? (patient.vetName || '').slice(0, 120) : '',
         vetPhone: category === 'pet' ? (patient.vetPhone || '').slice(0, 30) : '',
         ownerName: category === 'pet' ? (patient.ownerName || '').slice(0, 120) : '',
