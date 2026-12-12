@@ -460,6 +460,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<UserRole | null> => {
     setAuthError(null);
     const loginEmail = resolveLoginEmail(identifier);
+    if (loginEmail === 'testuser@lifora-care.in') {
+      setAuthError('This legacy demo account is disabled. Please use your own registered account.');
+      return null;
+    }
     if (!loginEmail || !password) {
       setAuthError('Please enter both username/email and password.');
       return null;
@@ -489,6 +493,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     const cleanEmail = params.email.trim().toLowerCase();
     const cleanName = params.displayName.trim();
+    if (cleanEmail === 'testuser@lifora-care.in') {
+      setAuthError('This legacy demo account cannot be registered.');
+      return null;
+    }
     if (!cleanEmail || !params.password || !cleanName) {
       setAuthError('Please provide your full name, email address, and password.');
       return null;
