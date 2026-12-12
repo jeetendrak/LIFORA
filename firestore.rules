@@ -659,7 +659,8 @@ service cloud.firestore {
       );
     }
 
-    // PII-Isolated Public Emergency Profiles (QR / NFC landing view)
+    // Public QR/NFC documents are directly readable, so only approved emergency fields
+    // may be stored here. Private patient data remains in /patients.
     match /public_profiles/{slug} {
       allow get: if isValidId(slug) && (
         existing().isActive == true ||
@@ -675,16 +676,10 @@ service cloud.firestore {
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
         && incoming().keys().hasOnly([
           'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
-          'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'mobileNumber', 'emailAddress',
-          'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
-          'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone',
-          'ambulanceNumber', 'address', 'city', 'state', 'pinCode',
-          'guardianName', 'guardianRelation', 'guardianPhone', 'guardianAltPhone', 'schoolName',
-          'petType', 'petBreed', 'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone', 'ownerName',
-          'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber', 'emergencyInstructions', 'customCategoryFields',
-          'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances',
-          'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'publicVaultFileIds',
-          'expiresAt', 'updatedAt'
+          'fullName', 'cardSerial', 'photoUrl', 'bloodGroup', 'allergies', 'conditions',
+          'medications', 'emergencyInstructions', 'emergencyContacts',
+          'petType', 'petBreed', 'petColor', 'vaccinationDetails',
+          'helmetType', 'helmetBrand', 'helmetColor', 'expiresAt', 'updatedAt'
         ])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
@@ -697,6 +692,13 @@ service cloud.firestore {
         );
 
       allow update: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
+        && incoming().keys().hasOnly([
+          'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
+          'fullName', 'cardSerial', 'photoUrl', 'bloodGroup', 'allergies', 'conditions',
+          'medications', 'emergencyInstructions', 'emergencyContacts',
+          'petType', 'petBreed', 'petColor', 'vaccinationDetails',
+          'helmetType', 'helmetBrand', 'helmetColor', 'expiresAt', 'updatedAt'
+        ])
         && incoming().slug == existing().slug
         && incoming().patientId == existing().patientId
         && incoming().ownerId == existing().ownerId
