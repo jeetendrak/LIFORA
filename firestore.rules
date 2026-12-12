@@ -758,8 +758,10 @@ service cloud.firestore {
               )
             )
             && (
-              !(['complimentary', 'trial'].hasAny([incoming().paymentMethod])) ||
               (
+                incoming().paymentMethod != 'complimentary'
+                && incoming().paymentMethod != 'trial'
+              ) || (
                 incoming().amount == 0
                 && incoming().gatewayVerified == false
                 && incoming().gatewayOrderId == ''
