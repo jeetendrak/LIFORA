@@ -748,6 +748,15 @@ service cloud.firestore {
           (incoming().userId == request.auth.uid
             && incoming().status in ['pending', 'payment_failed']
             && incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id']
+            && (
+              incoming().paymentMethod != 'cashfree' ||
+              (
+                incoming().gatewayVerified == false
+                && incoming().gatewayOrderId == ''
+                && incoming().gatewayPaymentId == ''
+                && incoming().transactionRef == ''
+              )
+            )
           ) ||
           hasPermission('paymentManagement')
         );
@@ -770,6 +779,18 @@ service cloud.firestore {
               'transactionRef', 'status', 'fulfillmentStage', 'gatewayOrderId', 'gatewayPaymentId',
               'gatewayVerified', 'updatedAt'
             ])
+            && (
+              (existing().paymentMethod != 'cashfree' && incoming().paymentMethod != 'cashfree') ||
+              (
+                existing().paymentMethod == 'cashfree'
+                && incoming().paymentMethod == 'cashfree'
+                && incoming().diff(existing()).affectedKeys().hasNone([
+                  'transactionRef', 'gatewayOrderId', 'gatewayPaymentId', 'gatewayVerified'
+                ])
+                && incoming().status in ['pending', 'payment_failed', 'cancelled']
+                && incoming().fulfillmentStage in ['pending_payment', 'payment_failed', 'cancelled']
+              )
+            )
           )
         );
 
