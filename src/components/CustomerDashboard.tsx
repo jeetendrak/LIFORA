@@ -1988,7 +1988,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           order: buildOrderSnapshotPayload({
             orderId: makeId('ord'),
             product,
-            paymentMethod: 'cashfree',
+            paymentMethod: 'complimentary',
             transactionRef: `FREE-${Date.now()}`,
             fulfillmentStage: 'pending_approval',
           }),
