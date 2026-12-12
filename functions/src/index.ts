@@ -49,6 +49,146 @@ function normalizedCurrency(value: unknown): string {
   return String(value || "").trim().toUpperCase();
 }
 
+
+type CreateCashfreeOrderInput = {
+  orderId?: string;
+  firestoreOrderId?: string;
+  productId?: string;
+  patientId?: string;
+};
+
+export const createCashfreeOrder = onCall(
+  {
+    region: "asia-south1",
+    secrets: [cashfreeAppId, cashfreeSecretKey, cashfreeEnvironment],
+    timeoutSeconds: 30,
+    memory: "256MiB"
+  },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in before starting checkout.");
+    }
+
+    const uid = request.auth.uid;
+    const input = request.data as CreateCashfreeOrderInput;
+    const firestoreOrderId = String(input?.firestoreOrderId || "").trim();
+    const orderId = String(input?.orderId || "").trim();
+    const productId = String(input?.productId || "").trim();
+    const patientId = String(input?.patientId || "").trim();
+
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(firestoreOrderId) ||
+        !/^[a-zA-Z0-9_-]{3,50}$/.test(orderId) ||
+        !orderId.startsWith(`cf_${firestoreOrderId}_`) ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(productId) ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(patientId)) {
+      throw new HttpsError("invalid-argument", "The checkout request contains invalid identifiers.");
+    }
+
+    const [orderSnap, productSnap, patientSnap] = await Promise.all([
+      db.collection("orders").doc(firestoreOrderId).get(),
+      db.collection("products").doc(productId).get(),
+      db.collection("patients").doc(patientId).get()
+    ]);
+    if (!orderSnap.exists || !productSnap.exists || !patientSnap.exists) {
+      throw new HttpsError("not-found", "The order, product, or patient profile could not be found.");
+    }
+
+    const order = orderSnap.data() || {};
+    const product = productSnap.data() || {};
+    const patient = patientSnap.data() || {};
+    if (order.userId !== uid || order.paymentMethod !== "cashfree" ||
+        order.patientId !== patientId || order.productId !== productId ||
+        !["pending", "payment_failed"].includes(String(order.status || ""))) {
+      throw new HttpsError("permission-denied", "The LIFORA order does not belong to this checkout request.");
+    }
+    if (patient.ownerId !== uid) {
+      throw new HttpsError("permission-denied", "You are not authorized to pay for this patient profile.");
+    }
+    if (product.active === false || product.legacyOnly === true || product.cardType === "find_owner_tag") {
+      throw new HttpsError("failed-precondition", "This product is not available for online checkout.");
+    }
+
+    const patientCategory = String(patient.profileCategory || "adult");
+    const compatible = product.compatibleProfileCategories;
+    if (Array.isArray(compatible) && compatible.length > 0 &&
+        !compatible.includes("all") && !compatible.includes(patientCategory)) {
+      throw new HttpsError("failed-precondition", "This product is not compatible with the selected profile.");
+    }
+
+    const amount = normalizeAmount(product.price);
+    const currency = normalizedCurrency(product.currency || "INR");
+    if (normalizeAmount(order.amount) !== amount ||
+        normalizedCurrency(order.currency) !== currency) {
+      throw new HttpsError("failed-precondition", "The LIFORA order amount does not match the current product price.");
+    }
+
+    const appId = cashfreeAppId.value().trim();
+    const secretKey = cashfreeSecretKey.value().trim();
+    const environment = cashfreeEnvironment.value().trim().toLowerCase() === "production"
+      ? "production"
+      : "sandbox";
+    if (!appId || !secretKey) {
+      throw new HttpsError("failed-precondition", "Cashfree server credentials are not configured.");
+    }
+
+    const customerId = uid.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 50) || "lifora_user";
+    const phoneDigits = String(patient.mobileNumber || patient.guardianPhone ||
+      (Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts[0]?.phone : "") || "")
+      .replace(/\\D/g, "").slice(-10);
+    const customerPhone = phoneDigits.length === 10 ? phoneDigits : "9999999999";
+    const baseUrl = getCashfreeBaseUrl(environment);
+
+    const cashfreeResponse = await fetch(`${baseUrl}/orders`, {
+      method: "POST",
+      headers: {
+        "x-client-id": appId,
+        "x-client-secret": secretKey,
+        "x-api-version": CASHFREE_API_VERSION,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        order_id: orderId,
+        order_amount: amount,
+        order_currency: currency,
+        customer_details: {
+          customer_id: customerId,
+          customer_email: String(order.customerEmail || request.auth.token.email || "patient@lifora-care.in").slice(0, 120),
+          customer_phone: customerPhone,
+          customer_name: String(patient.fullName || order.customerName || "LIFORA Customer").slice(0, 80)
+        },
+        order_meta: {
+          return_url: `https://lifora-mu.vercel.app/dashboard?cashfree_order_id={order_id}`
+        },
+        order_note: `${String(product.name || "LIFORA Health ID").slice(0, 120)} (${patientId.slice(0, 50)})`
+      })
+    });
+
+    const body = await cashfreeResponse.json().catch(() => ({})) as {
+      order_id?: string;
+      cf_order_id?: string | number;
+      payment_session_id?: string;
+      message?: string;
+    };
+    if (!cashfreeResponse.ok || !body.payment_session_id || body.order_id !== orderId) {
+      throw new HttpsError("unavailable", body.message || "Cashfree could not create the checkout session.");
+    }
+
+    return {
+      orderId: body.order_id,
+      cfOrderId: body.cf_order_id ? String(body.cf_order_id) : "",
+      paymentSessionId: body.payment_session_id,
+      environment,
+      amount,
+      currency,
+      productId,
+      productName: String(product.name || ""),
+      productType: String(product.cardType || ""),
+      profileCategory: patientCategory,
+      productPrice: amount
+    };
+  }
+);
+
 export const verifyCashfreePayment = onCall(
   {
     region: "asia-south1",
