@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ShieldAlert } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { writeSecurityEvent } from './lib/firestoreApi';
@@ -223,29 +223,62 @@ function RouterOutlet() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600">Verifying LIFORA session &amp; role...</div>
+      <div className="min-h-screen relative overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_#0f2d5e_0%,_#091732_45%,_#040a18_100%)] flex items-center justify-center p-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-32 -left-24 w-96 h-96 rounded-full bg-cyan-400/20 blur-[120px]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-32 -right-24 w-[28rem] h-[28rem] rounded-full bg-blue-600/25 blur-[130px]"
+        />
+        <div className="relative z-10 px-5 py-3 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/20 text-sm font-medium text-white/90 shadow-2xl">
+          Verifying LIFORA session &amp; role...
+        </div>
       </div>
     );
   }
 
   if (!firebaseUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-4">
-        <AuthPanel
-          onSuccess={(resolved) => {
-            if (resolved === 'super_admin') navigate('/super-admin');
-            else if (resolved === 'admin') navigate('/admin');
-            else navigate('/dashboard');
-          }}
+      <div className="min-h-screen relative overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_#0f2d5e_0%,_#091732_45%,_#040a18_100%)] flex flex-col items-center justify-center px-4 py-10 sm:p-6 gap-5">
+        {/* Subtle radial grid mesh layer */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-20 [background-image:radial-gradient(rgba(255,255,255,0.35)_1px,transparent_1px)] [background-size:28px_28px] [mask-image:radial-gradient(ellipse_at_center,black_30%,transparent_75%)]"
         />
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
-        >
-          Back to Home
-        </button>
+
+        {/* Ambient blurred gradient orbs for Glassmorphism depth */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-28 -left-24 w-80 h-80 sm:w-[30rem] sm:h-[30rem] rounded-full bg-cyan-400/25 blur-[110px] lifora-orb-float"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-32 -right-24 w-80 h-80 sm:w-[34rem] sm:h-[34rem] rounded-full bg-blue-600/30 blur-[125px] lifora-orb-float-reverse"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-72 h-72 sm:w-[28rem] sm:h-[28rem] rounded-full bg-sky-400/15 blur-[100px]"
+        />
+
+        <div className="relative z-10 w-full flex flex-col items-center gap-5">
+          <AuthPanel
+            onSuccess={(resolved) => {
+              if (resolved === 'super_admin') navigate('/super-admin');
+              else if (resolved === 'admin') navigate('/admin');
+              else navigate('/dashboard');
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl text-xs font-medium text-white/90 hover:text-white bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Home</span>
+          </button>
+        </div>
       </div>
     );
   }
