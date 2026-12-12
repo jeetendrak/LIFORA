@@ -339,7 +339,7 @@ export const DEFAULT_VISIBILITY_SETTINGS: PatientVisibilitySettings = {
   showMedications: true,
   showMedicalNotes: true,
   showOrganDonor: true,
-  showEmergencyContacts: true,
+  showEmergencyContacts: false,
   showDoctor: true,
   showHospital: true,
   showAmbulance: true,
