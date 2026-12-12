@@ -2008,8 +2008,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setStatusMsg(null);
     let activeFirestoreOrderId = '';
     try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
       const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
         order: buildOrderSnapshotPayload({
           orderId: makeId('ord'),
