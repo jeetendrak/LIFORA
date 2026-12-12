@@ -202,16 +202,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
     // Ensure users/{uid} document exists
-    const isBuiltInTestAccount = email === 'testuser@lifora-care.in';
     const userSnap = await getDoc(userRef);
     if (!userSnap.exists()) {
       try {
         await setDoc(userRef, {
           uid: user.uid,
           email,
-          username: isBuiltInTestAccount ? 'testuser' : email.split('@')[0],
-          displayName:
-            user.displayName || (isBuiltInTestAccount ? 'Test User' : email.split('@')[0] || 'LIFORA User'),
+          username: email.split('@')[0],
+          displayName: user.displayName || email.split('@')[0] || 'LIFORA User',
           phone: user.phoneNumber || '',
           role: resolvedRole,
           status: 'active',
@@ -420,7 +418,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const clean = rawIdentifier.trim().toLowerCase();
     if (!clean) return '';
     if (clean.includes('@')) return clean;
-    if (clean === 'testuser') return 'testuser@lifora-care.in';
     return `${clean}@lifora-care.in`;
   };
 
@@ -467,36 +464,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError('Please enter both username/email and password.');
       return null;
     }
-    const isBuiltInTestCreds =
-      (identifier.trim().toLowerCase() === 'testuser' || loginEmail === 'testuser@lifora-care.in') &&
-      password === 'liforatest@123';
-
     try {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
       const r = await resolveAndBootstrapUser(cred.user);
       return r;
     } catch (err: any) {
       const code = err?.code || '';
-      // Auto-provision the default testuser / liforatest@123 account on first login if not yet in Firebase Auth
-      if (
-        isBuiltInTestCreds &&
-        (code === 'auth/user-not-found' || code === 'auth/invalid-credential')
-      ) {
-        try {
-          const created = await createUserWithEmailAndPassword(
-            auth,
-            'testuser@lifora-care.in',
-            'liforatest@123'
-          );
-          await updateProfile(created.user, { displayName: 'Test User' }).catch(() => null);
-          const r = await resolveAndBootstrapUser(created.user);
-          return r;
-        } catch (createErr: any) {
-          // auth/email-already-in-use means account exists (so earlier failure was real) or disabled
-          if (createErr?.code === 'auth/operation-not-allowed') {
-            setAuthError(formatPasswordAuthError(createErr));
-          } else {
-            setAuthError(formatPasswordAuthError(err));
+      setAuthError(formatPasswordAuthError(err));
           }
           return null;
         }
