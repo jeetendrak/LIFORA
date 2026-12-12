@@ -1,12 +1,12 @@
 {
-  "projectId": "lifora-515012",
-  "appId": "1:725459510919:web:dab4fab1dc51c1f2b5fa22",
-  "apiKey": "AIzaSyDE3inkoIYYcjYNRUh6b6KId6wMVGwB6YY",
-  "authDomain": "lifora-515012.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-06bc4779-19cf-4844-8d7d-b4b2ff43dbe7",
-  "storageBucket": "lifora-515012.firebasestorage.app",
-  "messagingSenderId": "725459510919",
-  "measurementId": "",
-  "oAuthClientId": "725459510919-vfl8rp6f0fl90hgtqaua4e34a4vha2ct.apps.googleusercontent.com",
+  "projectId": "lifora-53cc3",
+  "appId": "1:466888889287:web:88a72a8022419174b53fe2",
+  "apiKey": "AIzaSyBFIM7CzdXBX10s420z5WclXRm3gjkBnXg",
+  "authDomain": "lifora-53cc3.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "lifora-53cc3.firebasestorage.app",
+  "messagingSenderId": "466888889287",
+  "measurementId": "G-1HMK7TD15N",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

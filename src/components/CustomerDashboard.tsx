@@ -62,6 +62,8 @@ import {
   upsertPatientProfile,
 } from '../lib/firestoreApi';
 import { formatProductTypeLabel } from '../lib/shopProductAssets';
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import {
@@ -1793,8 +1795,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setStatusMsg(null);
     let activeFirestoreOrderId = '';
     try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
 
       const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
         order: buildOrderSnapshotPayload({
@@ -1988,7 +1988,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           order: buildOrderSnapshotPayload({
             orderId: makeId('ord'),
             product,
-            paymentMethod: 'cashfree',
+            paymentMethod: 'complimentary',
             transactionRef: `FREE-${Date.now()}`,
             fulfillmentStage: 'pending_approval',
           }),
@@ -2008,8 +2008,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setStatusMsg(null);
     let activeFirestoreOrderId = '';
     try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
       const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
         order: buildOrderSnapshotPayload({
           orderId: makeId('ord'),
@@ -2024,33 +2022,34 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       activeFirestoreOrderId = firestoreOrderId;
 
       const cfMerchantOrderId = `cf_${firestoreOrderId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32)}_${Date.now().toString().slice(-6)}`;
-      const createResp = await fetch('/api/payments/cashfree/create-order', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
+      const createCashfreeOrder = httpsCallable<
+        {
+          orderId: string;
+          firestoreOrderId: string;
+          productId: string;
+          patientId: string;
         },
-        body: JSON.stringify({
-          orderId: cfMerchantOrderId,
-          productId: product.id,
-          patientId: activePatient.id,
-          customerName: activePatient.fullName || userProfile?.displayName || firebaseUser.displayName || '',
-          customerEmail: firebaseUser.email || '',
-          customerPhone: activePatient.mobileNumber || activePatient.guardianPhone || activePatient.emergencyContacts?.[0]?.phone || '',
-          fallbackAppId: paymentConfig.cashfreeAppId,
-          fallbackEnvironment: paymentConfig.cashfreeEnvironment,
-        }),
+        {
+          orderId: string;
+          cfOrderId: string;
+          paymentSessionId: string;
+          environment: 'sandbox' | 'production';
+          amount: number;
+          currency: string;
+          productId: string;
+          productName: string;
+          productType: string;
+          profileCategory: string;
+          productPrice: number;
+        }
+      >(functions, 'createCashfreeOrder');
+      const createResult = await createCashfreeOrder({
+        orderId: cfMerchantOrderId,
+        firestoreOrderId,
+        productId: product.id,
+        patientId: activePatient.id,
       });
-      const createData = (await createResp.json().catch(() => ({}))) as {
-        orderId?: string;
-        cfOrderId?: string;
-        paymentSessionId?: string;
-        environment?: 'sandbox' | 'production';
-        error?: string;
-      };
-      if (!createResp.ok || !createData.paymentSessionId || !createData.orderId) {
-        throw new Error(createData.error || 'Unable to initialize Cashfree checkout.');
-      }
+      const createData = createResult.data;
 
       const loaded = await loadCashfreeCheckoutScript();
       const CashfreeFn = (window as unknown as {
@@ -2081,54 +2080,39 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           status: 'payment_failed',
           fulfillmentStage: 'payment_failed',
           paymentMethod: 'cashfree',
-          gatewayOrderId: createData.orderId,
-          gatewayVerified: false,
         }).catch(() => null);
         throw new Error(checkoutResult.error.message || 'Cashfree payment was cancelled or failed. Click Pay Now to retry.');
       }
 
-      const verifyResp = await fetch('/api/payments/cashfree/verify', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          orderId: createData.orderId,
-          firestoreOrderId,
-        }),
+      const verifyCashfreePayment = httpsCallable<
+        { orderId: string; firestoreOrderId: string },
+        { verified: boolean; orderStatus: string; orderId: string; paymentId: string }
+      >(functions, 'verifyCashfreePayment');
+      const verification = await verifyCashfreePayment({
+        orderId: createData.orderId,
+        firestoreOrderId,
       });
-      const verifyData = (await verifyResp.json().catch(() => ({}))) as {
-        verified?: boolean;
-        orderStatus?: string;
-        paymentId?: string;
-        error?: string;
-      };
-      if (!verifyResp.ok) {
-        throw new Error(verifyData.error || 'Cashfree verification lookup failed.');
-      }
-
+      const verifyData = verification.data;
       const txRef = verifyData.paymentId || createData.orderId;
       const isFailedOrder =
         verifyData.orderStatus &&
         ['EXPIRED', 'TERMINATED', 'FAILED', 'CANCELLED'].includes(verifyData.orderStatus.toUpperCase());
-      await updateCustomerOrderPaymentResult({
-        orderId: firestoreOrderId,
-        status: isFailedOrder ? 'payment_failed' : 'pending',
-        fulfillmentStage: isFailedOrder ? 'payment_failed' : 'pending_approval',
-        paymentMethod: 'cashfree',
-        transactionRef: txRef,
-        gatewayOrderId: createData.orderId,
-        gatewayPaymentId: verifyData.paymentId || txRef,
-        gatewayVerified: Boolean(verifyData.verified),
-      });
+
+      if (!verifyData.verified && isFailedOrder) {
+        await updateCustomerOrderPaymentResult({
+          orderId: firestoreOrderId,
+          status: 'payment_failed',
+          fulfillmentStage: 'payment_failed',
+          paymentMethod: 'cashfree',
+        });
+      }
       setTransactionRef('');
       setStatusMsg(
         verifyData.verified
-          ? `Cashfree payment ${txRef} verified! Your order for ${product.name} is queued for administrator approval.`
+          ? `Cashfree payment ${txRef} verified by LIFORA's trusted payment service! Your order for ${product.name} is queued for administrator approval.`
           : isFailedOrder
             ? `Cashfree reported status ${verifyData.orderStatus}. Click "Pay Now" to retry payment.`
-            : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. An administrator will verify and activate your card.`
+            : `Cashfree order ${txRef} (${verifyData.orderStatus || 'PENDING'}) recorded. Payment confirmation is still pending.`
       );
     } catch (err) {
       if (activeFirestoreOrderId) {
@@ -2137,7 +2121,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
           status: 'payment_failed',
           fulfillmentStage: 'payment_failed',
           paymentMethod: 'cashfree',
-          gatewayVerified: false,
         }).catch(() => null);
       }
       setStatusMsg(err instanceof Error ? err.message : 'Cashfree initialization failed.');
@@ -5753,13 +5736,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="font-semibold text-slate-900">Cashfree Secure Checkout</p>
-                              {paymentConfig.cashfreeAppId && (
-                                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
-                                  {paymentConfig.cashfreeEnvironment === 'production'
-                                    ? 'Live Gateway'
-                                    : 'Sandbox Gateway'}
-                                </span>
-                              )}
+                              <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                                Sandbox Gateway
+                              </span>
                             </div>
                             <p className="text-[11px] text-slate-600">
                               Pay{' '}
@@ -5768,7 +5747,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </span>{' '}
                               via Cashfree (UPI, Cards, NetBanking, Wallets).
                             </p>
-                            {paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0 ? (
+                            {(selectedProduct?.price ?? 0) > 0 ? (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -5782,7 +5761,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </button>
                             ) : (
                               <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                                Cashfree checkout credentials are not configured yet by an administrator.
+                                Cashfree checkout is unavailable for this product. Please select another payment method or contact support.
                               </p>
                             )}
                           </div>

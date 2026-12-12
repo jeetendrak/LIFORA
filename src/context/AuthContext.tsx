@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   multiFactor,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -87,6 +88,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const promise = (async (): Promise<UserRole> => {
       const email = (user.email || '').toLowerCase();
       const isBootstrap = user.emailVerified && isBootstrapSuperAdminEmail(email);
+
+      // Do not create customer/admin records until a password account verifies its email.
+      if (user.providerData.some((provider) => provider.providerId === 'password') && !user.emailVerified) {
+        return 'customer';
+      }
 
     const roleRef = doc(db, 'role_assignments', user.uid);
     const userRef = doc(db, 'users', user.uid);
@@ -202,23 +208,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
     // Ensure users/{uid} document exists
-    const isBuiltInTestAccount = email === 'testuser@lifora-care.in';
     const userSnap = await getDoc(userRef);
     if (!userSnap.exists()) {
       try {
         await setDoc(userRef, {
           uid: user.uid,
           email,
-          username: isBuiltInTestAccount ? 'testuser' : email.split('@')[0],
-          displayName:
-            user.displayName || (isBuiltInTestAccount ? 'Test User' : email.split('@')[0] || 'LIFORA User'),
+          username: email.split('@')[0],
+          displayName: user.displayName || email.split('@')[0] || 'LIFORA User',
           phone: user.phoneNumber || '',
           role: resolvedRole,
           status: 'active',
           accessType: 'standard',
           mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
           preferredLanguage: 'en',
-          isTestUser: isBuiltInTestAccount,
           lastLoginAt: new Date().toISOString(),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -243,7 +246,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         !isBootstrap && resolvedRole === 'customer' && existingUser.role !== 'customer';
       await updateDoc(userRef, {
         ...(shouldDowngradeUserDoc ? { role: 'customer' } : {}),
-        ...(isBuiltInTestAccount && !existingUser.username ? { username: 'testuser', isTestUser: true } : {}),
         lastLoginAt: new Date().toISOString(),
         mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
         updatedAt: serverTimestamp(),
@@ -420,7 +422,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const clean = rawIdentifier.trim().toLowerCase();
     if (!clean) return '';
     if (clean.includes('@')) return clean;
-    if (clean === 'testuser') return 'testuser@lifora-care.in';
     return `${clean}@lifora-care.in`;
   };
 
@@ -463,44 +464,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<UserRole | null> => {
     setAuthError(null);
     const loginEmail = resolveLoginEmail(identifier);
+    if (loginEmail === 'testuser@lifora-care.in') {
+      setAuthError('This legacy demo account is disabled. Please use your own registered account.');
+      return null;
+    }
     if (!loginEmail || !password) {
       setAuthError('Please enter both username/email and password.');
       return null;
     }
-    const isBuiltInTestCreds =
-      (identifier.trim().toLowerCase() === 'testuser' || loginEmail === 'testuser@lifora-care.in') &&
-      password === 'liforatest@123';
 
     try {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
-      const r = await resolveAndBootstrapUser(cred.user);
-      return r;
-    } catch (err: any) {
-      const code = err?.code || '';
-      // Auto-provision the default testuser / liforatest@123 account on first login if not yet in Firebase Auth
-      if (
-        isBuiltInTestCreds &&
-        (code === 'auth/user-not-found' || code === 'auth/invalid-credential')
-      ) {
-        try {
-          const created = await createUserWithEmailAndPassword(
-            auth,
-            'testuser@lifora-care.in',
-            'liforatest@123'
-          );
-          await updateProfile(created.user, { displayName: 'Test User' }).catch(() => null);
-          const r = await resolveAndBootstrapUser(created.user);
-          return r;
-        } catch (createErr: any) {
-          // auth/email-already-in-use means account exists (so earlier failure was real) or disabled
-          if (createErr?.code === 'auth/operation-not-allowed') {
-            setAuthError(formatPasswordAuthError(createErr));
-          } else {
-            setAuthError(formatPasswordAuthError(err));
-          }
-          return null;
-        }
+      if (!cred.user.emailVerified) {
+        await sendEmailVerification(cred.user);
+        await firebaseSignOut(auth);
+        setAuthError('Your email is not verified yet. We have sent a fresh verification link. Please verify your email, then sign in again.');
+        return null;
       }
+      return await resolveAndBootstrapUser(cred.user);
+    } catch (err: any) {
       setAuthError(formatPasswordAuthError(err));
       return null;
     }
@@ -515,6 +497,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     const cleanEmail = params.email.trim().toLowerCase();
     const cleanName = params.displayName.trim();
+    if (cleanEmail === 'testuser@lifora-care.in') {
+      setAuthError('This legacy demo account cannot be registered.');
+      return null;
+    }
     if (!cleanEmail || !params.password || !cleanName) {
       setAuthError('Please provide your full name, email address, and password.');
       return null;
@@ -522,15 +508,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
       await updateProfile(cred.user, { displayName: cleanName }).catch(() => null);
-      const r = await resolveAndBootstrapUser(cred.user);
-      if (params.username?.trim()) {
-        await updateDoc(doc(db, 'users', cred.user.uid), {
-          username: params.username.trim().toLowerCase().slice(0, 64),
-          displayName: cleanName.slice(0, 120),
-          updatedAt: serverTimestamp(),
-        }).catch(() => null);
-      }
-      return r;
+      await sendEmailVerification(cred.user);
+      await firebaseSignOut(auth);
+      setAuthError('Your account has been created. Please verify your email using the link we sent, then sign in to continue.');
+      return null;
     } catch (err: any) {
       setAuthError(formatPasswordAuthError(err));
       return null;

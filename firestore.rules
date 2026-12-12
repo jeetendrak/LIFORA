@@ -33,10 +33,7 @@ service cloud.firestore {
     }
 
     function isCustomerAuth() {
-      return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'password'
-      );
+      return isVerified();
     }
 
     function isOwner(uid) {
@@ -46,7 +43,7 @@ service cloud.firestore {
     function isBootstrapOwner() {
       return isVerified() && (
         request.auth.token.email is string &&
-        request.auth.token.email.lower() == 'jeetendrakulkarni05@gmail.com'
+        request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com'
       );
     }
 
@@ -524,7 +521,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isSuperAdmin() && (
-            existing().email.lower() != 'jeetendrakulkarni05@gmail.com' ||
+            existing().email.lower() != 'jeetendrakulkarni1@gmail.com' ||
             incoming().role == 'super_admin'
           )) ||
           (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin') ||
@@ -542,7 +539,7 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && (
-        (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni05@gmail.com') ||
+        (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni1@gmail.com') ||
         (isCustomerAuth() && isOwner(userId))
       );
     }
@@ -659,7 +656,8 @@ service cloud.firestore {
       );
     }
 
-    // PII-Isolated Public Emergency Profiles (QR / NFC landing view)
+    // Public QR/NFC documents are directly readable, so only approved emergency fields
+    // may be stored here. Private patient data remains in /patients.
     match /public_profiles/{slug} {
       allow get: if isValidId(slug) && (
         existing().isActive == true ||
@@ -675,16 +673,10 @@ service cloud.firestore {
         && incoming().keys().hasAll(['slug', 'patientId', 'ownerId', 'isActive', 'updatedAt'])
         && incoming().keys().hasOnly([
           'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
-          'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'cardSerial', 'mobileNumber', 'emailAddress',
-          'photoUrl', 'allergies', 'conditions', 'medications', 'medicalNotes', 'organDonor',
-          'emergencyContacts', 'doctorName', 'doctorPhone', 'hospitalName', 'hospitalPhone',
-          'ambulanceNumber', 'address', 'city', 'state', 'pinCode',
-          'guardianName', 'guardianRelation', 'guardianPhone', 'guardianAltPhone', 'schoolName',
-          'petType', 'petBreed', 'petColor', 'petMicrochipOrId', 'vaccinationDetails', 'vetName', 'vetPhone', 'ownerName',
-          'helmetType', 'helmetBrand', 'helmetColor', 'helmetSerialNumber', 'emergencyInstructions', 'customCategoryFields',
-          'maskedAadhaar', 'maskedPan', 'publicAadhaarDoc', 'publicPanDoc', 'healthInsurances',
-          'publicVaultEnabled', 'publicVaultFolders', 'publicVaultFiles', 'publicVaultFileIds',
-          'expiresAt', 'updatedAt'
+          'fullName', 'cardSerial', 'photoUrl', 'bloodGroup', 'allergies', 'conditions',
+          'medications', 'emergencyInstructions', 'emergencyContacts',
+          'petType', 'petBreed', 'petColor',
+          'helmetType', 'helmetBrand', 'helmetColor', 'expiresAt', 'updatedAt'
         ])
         && incoming().slug == slug
         && incoming().updatedAt == request.time
@@ -697,6 +689,13 @@ service cloud.firestore {
         );
 
       allow update: if isCustomerAuth() && isValidId(slug) && isValidPublicProfile(incoming())
+        && incoming().keys().hasOnly([
+          'slug', 'patientId', 'ownerId', 'isActive', 'revokedReason', 'profileCategory',
+          'fullName', 'cardSerial', 'photoUrl', 'bloodGroup', 'allergies', 'conditions',
+          'medications', 'emergencyInstructions', 'emergencyContacts',
+          'petType', 'petBreed', 'petColor',
+          'helmetType', 'helmetBrand', 'helmetColor', 'expiresAt', 'updatedAt'
+        ])
         && incoming().slug == existing().slug
         && incoming().patientId == existing().patientId
         && incoming().ownerId == existing().ownerId
@@ -745,7 +744,30 @@ service cloud.firestore {
         && (
           (incoming().userId == request.auth.uid
             && incoming().status in ['pending', 'payment_failed']
-            && incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id']
+            && (
+              incoming().paymentMethod in ['razorpay', 'cashfree', 'google_pay', 'upi_id'] ||
+              (incoming().paymentMethod in ['complimentary', 'trial'] && incoming().amount == 0)
+            )
+            && (
+              incoming().paymentMethod != 'cashfree' ||
+              (
+                incoming().gatewayVerified == false
+                && incoming().gatewayOrderId == ''
+                && incoming().gatewayPaymentId == ''
+                && incoming().transactionRef == ''
+              )
+            )
+            && (
+              (
+                incoming().paymentMethod != 'complimentary'
+                && incoming().paymentMethod != 'trial'
+              ) || (
+                incoming().amount == 0
+                && incoming().gatewayVerified == false
+                && incoming().gatewayOrderId == ''
+                && incoming().gatewayPaymentId == ''
+              )
+            )
           ) ||
           hasPermission('paymentManagement')
         );
@@ -768,6 +790,18 @@ service cloud.firestore {
               'transactionRef', 'status', 'fulfillmentStage', 'gatewayOrderId', 'gatewayPaymentId',
               'gatewayVerified', 'updatedAt'
             ])
+            && (
+              (existing().paymentMethod != 'cashfree' && incoming().paymentMethod != 'cashfree') ||
+              (
+                existing().paymentMethod == 'cashfree'
+                && incoming().paymentMethod == 'cashfree'
+                && incoming().diff(existing()).affectedKeys().hasNone([
+                  'transactionRef', 'gatewayOrderId', 'gatewayPaymentId', 'gatewayVerified'
+                ])
+                && incoming().status in ['pending', 'payment_failed', 'cancelled']
+                && incoming().fulfillmentStage in ['pending_payment', 'payment_failed', 'cancelled']
+              )
+            )
           )
         );
 
