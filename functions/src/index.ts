@@ -347,7 +347,7 @@ export const verifyCashfreePayment = onCall(
       payment.order_id === orderId &&
       Math.round(Number(payment.payment_amount) * 100) / 100 === expectedAmount &&
       normalizedCurrency(payment.payment_currency) === expectedCurrency &&
-      payment.is_captured !== false
+      payment.is_captured === true
     );
     if (!successfulPayment?.cf_payment_id) {
       throw new HttpsError("failed-precondition", "Cashfree has not confirmed a captured successful payment.");
