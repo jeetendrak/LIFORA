@@ -14,9 +14,12 @@ var firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, "utf-8"));
 var PROJECT_ID = firebaseConfig.projectId;
 var DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 var BOOTSTRAP_SUPER_ADMIN_EMAILS = /* @__PURE__ */ new Set([
-  "jeetendrakulkarni05@gmail.com"
+  "jeetendrakulkarni1@gmail.com"
 ]);
-var SIGNING_SECRET = process.env.LIFORA_SIGNING_SECRET || crypto.createHash("sha256").update(`${PROJECT_ID}:${DATABASE_ID}:lifora-rbac`).digest("hex");
+var SIGNING_SECRET = process.env.LIFORA_SIGNING_SECRET || (process.env.NODE_ENV === "production" ? "" : crypto.createHash("sha256").update(`${PROJECT_ID}:${DATABASE_ID}:lifora-rbac`).digest("hex"));
+if (!SIGNING_SECRET) {
+  throw new Error("LIFORA_SIGNING_SECRET must be configured in production.");
+}
 var DEFAULT_ADMIN_PERMS = {
   userManagement: true,
   patientManagement: true,
@@ -1861,228 +1864,30 @@ async function startServer() {
       environment: fileCreds.appId ? fileCreds.environment : envMode || "sandbox"
     };
   }
-  app.get("/api/admin/payments/cashfree-status", requireAuth, async (req, res) => {
-    const caller = req.caller;
-    if (caller.role !== "super_admin" && !caller.permissions.paymentManagement) {
-      res.status(403).json({ error: "Forbidden: paymentManagement permission required" });
-      return;
-    }
-    const creds = readServerCashfreeCreds();
+  app.get("/api/admin/payments/cashfree-status", requireAuth, async (_req, res) => {
     res.json({
-      appId: creds.appId,
-      environment: creds.environment,
-      secretSet: Boolean(creds.secretKey),
-      secretMasked: creds.secretKey ? `${"\u2022".repeat(Math.max(4, creds.secretKey.length - 4))}${creds.secretKey.slice(-4)}` : ""
+      appId: "",
+      environment: "sandbox",
+      secretSet: false,
+      secretMasked: "",
+      managedBy: "firebase_functions_secrets",
+      message: "Cashfree credentials are managed as Firebase Functions secrets for the new trusted checkout service."
     });
   });
-  app.post("/api/admin/payments/cashfree-secret", requireAuth, async (req, res) => {
-    try {
-      const caller = req.caller;
-      if (caller.role !== "super_admin" && !caller.permissions.paymentManagement) {
-        res.status(403).json({ error: "Forbidden: paymentManagement permission required" });
-        return;
-      }
-      const { appId, secretKey, environment, clearSecret } = req.body;
-      const existing = readServerCashfreeCreds();
-      const nextAppId = typeof appId === "string" ? appId.trim().slice(0, 120) : existing.appId;
-      const nextEnv = typeof environment === "string" ? normalizeCashfreeEnv(environment) : existing.environment;
-      let nextSecretKey = existing.secretKey;
-      if (clearSecret) {
-        nextSecretKey = "";
-      } else if (typeof secretKey === "string" && secretKey.trim()) {
-        nextSecretKey = secretKey.trim().slice(0, 200);
-      }
-      fs.mkdirSync(VAULT_ROOT, { recursive: true });
-      fs.writeFileSync(
-        CASHFREE_SECRET_FILE,
-        JSON.stringify(
-          {
-            appId: nextAppId,
-            environment: nextEnv,
-            encSecret: nextSecretKey ? encryptSecretText(nextSecretKey) : "",
-            updatedBy: caller.uid,
-            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-          },
-          null,
-          2
-        ),
-        "utf8"
-      );
-      res.json({
-        ok: true,
-        appId: nextAppId,
-        environment: nextEnv,
-        secretSet: Boolean(nextSecretKey),
-        secretMasked: nextSecretKey ? `${"\u2022".repeat(Math.max(4, nextSecretKey.length - 4))}${nextSecretKey.slice(-4)}` : ""
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : "Failed to store Cashfree settings" });
-    }
+  app.post("/api/admin/payments/cashfree-secret", requireAuth, async (_req, res) => {
+    res.status(410).json({
+      error: "In-app Cashfree credential storage is retired. Configure CASHFREE_APP_ID, CASHFREE_SECRET_KEY and CASHFREE_ENV as Firebase Functions secrets."
+    });
   });
-  app.post("/api/payments/cashfree/create-order", requireAuth, async (req, res) => {
-    try {
-      const caller = req.caller;
-      const {
-        orderId,
-        productId,
-        patientId,
-        customerName,
-        customerEmail,
-        customerPhone,
-        fallbackAppId,
-        fallbackEnvironment
-      } = req.body;
-      const resolved = await resolveAuthoritativeProductForOrder({
-        caller,
-        productId: String(productId || ""),
-        patientId: String(patientId || "")
-      });
-      const rawOrderId = String(orderId || `cf_${Date.now()}`).trim();
-      if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
-        res.status(400).json({ error: "Invalid Cashfree order ID format" });
-        return;
-      }
-      const creds = readServerCashfreeCreds();
-      const activeAppId = creds.appId || String(fallbackAppId || "").trim();
-      const activeEnv = creds.appId ? creds.environment : normalizeCashfreeEnv(fallbackEnvironment || creds.environment);
-      if (!activeAppId || !creds.secretKey) {
-        res.status(400).json({
-          error: "Cashfree App ID and Secret Key must be saved by an Administrator in Payment Settings before processing online Cashfree checkout."
-        });
-        return;
-      }
-      const digitsOnlyPhone = String(customerPhone || "").replace(/\D/g, "").slice(-10);
-      const cleanPhone = digitsOnlyPhone.length === 10 ? digitsOnlyPhone : "9999999999";
-      const reqOrigin = String(req.headers.origin || process.env.APP_URL || "").trim();
-      const safeReturnOrigin = /^https:\/\/[a-zA-Z0-9.\-:]+$/.test(reqOrigin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin) ? reqOrigin : "https://lifora-care.in";
-      const cfBase = getCashfreeBaseUrl(activeEnv);
-      const cfResp = await fetch(`${cfBase}/orders`, {
-        method: "POST",
-        headers: {
-          "x-client-id": activeAppId,
-          "x-client-secret": creds.secretKey,
-          "x-api-version": CASHFREE_API_VERSION,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          order_id: rawOrderId,
-          order_amount: resolved.amount,
-          order_currency: resolved.currency,
-          customer_details: {
-            customer_id: caller.uid.replace(/[^a-zA-Z0-9_\-]/g, "").slice(0, 50) || "lifora_user",
-            customer_email: String(customerEmail || caller.email || "patient@lifora-care.in").slice(0, 120),
-            customer_phone: cleanPhone,
-            customer_name: String(customerName || "LIFORA Customer").slice(0, 80)
-          },
-          order_meta: {
-            return_url: `${safeReturnOrigin}/dashboard?cashfree_order_id={order_id}`
-          },
-          order_note: `${String(resolved.product.name || "LIFORA Health ID").slice(0, 120)} (${String(resolved.patient.id).slice(0, 50)})`
-        })
-      });
-      const cfBody = await cfResp.json().catch(() => ({}));
-      if (!cfResp.ok || !cfBody.payment_session_id) {
-        res.status(502).json({
-          error: cfBody.message || `Cashfree order creation failed (${cfResp.status})`
-        });
-        return;
-      }
-      res.json({
-        orderId: cfBody.order_id || rawOrderId,
-        cfOrderId: cfBody.cf_order_id ? String(cfBody.cf_order_id) : "",
-        paymentSessionId: cfBody.payment_session_id,
-        environment: activeEnv,
-        amount: resolved.amount,
-        currency: resolved.currency,
-        productId: resolved.product.id,
-        productName: resolved.product.name,
-        productType: resolved.product.cardType,
-        profileCategory: resolved.patientCategory,
-        productPrice: resolved.amount
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Cashfree order creation error";
-      const match = msg.match(/^(\d{3}):(.*)$/);
-      if (match) {
-        res.status(Number(match[1])).json({ error: match[2] });
-        return;
-      }
-      res.status(500).json({ error: msg });
-    }
+  app.post("/api/payments/cashfree/create-order", requireAuth, async (_req, res) => {
+    res.status(410).json({
+      error: "Cashfree checkout has moved to the trusted Firebase Cloud Functions. Please refresh the application and retry."
+    });
   });
-  app.post("/api/payments/cashfree/verify", requireAuth, async (req, res) => {
-    try {
-      const caller = req.caller;
-      const { orderId, firestoreOrderId } = req.body;
-      const rawOrderId = String(orderId || "").trim();
-      if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
-        res.status(400).json({ error: "Valid Cashfree orderId is required" });
-        return;
-      }
-      const creds = readServerCashfreeCreds();
-      if (!creds.appId || !creds.secretKey) {
-        res.status(400).json({ error: "Cashfree gateway credentials are not configured on server." });
-        return;
-      }
-      const cfBase = getCashfreeBaseUrl(creds.environment);
-      const cfHeaders = {
-        "x-client-id": creds.appId,
-        "x-client-secret": creds.secretKey,
-        "x-api-version": CASHFREE_API_VERSION
-      };
-      const orderResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}`, {
-        method: "GET",
-        headers: cfHeaders
-      });
-      const orderData = await orderResp.json().catch(() => ({}));
-      if (!orderResp.ok) {
-        res.status(502).json({
-          verified: false,
-          error: orderData.message || `Cashfree status lookup failed (${orderResp.status})`
-        });
-        return;
-      }
-      const orderStatus = String(orderData.order_status || "").toUpperCase();
-      let paymentId = "";
-      if (orderStatus === "PAID") {
-        const payResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}/payments`, {
-          method: "GET",
-          headers: cfHeaders
-        }).catch(() => null);
-        if (payResp && payResp.ok) {
-          const paymentsList = await payResp.json().catch(() => []);
-          if (Array.isArray(paymentsList)) {
-            const successPay = paymentsList.find((p) => String(p.payment_status || "").toUpperCase() === "SUCCESS") || paymentsList[0];
-            if (successPay?.cf_payment_id) {
-              paymentId = String(successPay.cf_payment_id);
-            } else if (successPay?.bank_reference) {
-              paymentId = String(successPay.bank_reference);
-            }
-          }
-        }
-        await recordServerVerifiedOrderGatewayProof({
-          caller,
-          firestoreOrderId,
-          gatewayOrderId: orderData.order_id || rawOrderId,
-          gatewayPaymentId: paymentId || rawOrderId
-        });
-        await firestoreCreateAuditLog(caller, {
-          action: "CASHFREE_PAYMENT_VERIFIED",
-          category: "paymentManagement",
-          resourceId: firestoreOrderId || rawOrderId,
-          updatedValue: `paymentId:${paymentId || rawOrderId}`
-        });
-      }
-      res.json({
-        verified: orderStatus === "PAID",
-        orderStatus,
-        orderId: orderData.order_id || rawOrderId,
-        cfOrderId: orderData.cf_order_id ? String(orderData.cf_order_id) : "",
-        paymentId: paymentId || rawOrderId
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : "Cashfree verification failed" });
-    }
+  app.post("/api/payments/cashfree/verify", requireAuth, async (_req, res) => {
+    res.status(410).json({
+      error: "Cashfree verification has moved to the trusted Firebase Cloud Function. Please refresh the application and retry."
+    });
   });
   const isExpiredTimestamp = (expiresAt) => {
     if (typeof expiresAt !== "string" || !expiresAt.trim()) return false;
@@ -2091,16 +1896,35 @@ async function startServer() {
     return !Number.isNaN(ms) && Date.now() >= ms;
   };
   function sanitizePublicProfileForVisitor(profile) {
-    const stripDocUrl = (docObj) => {
-      if (!docObj || typeof docObj !== "object") return docObj;
-      const { downloadUrl: _d, storagePath: _s, ...rest } = docObj;
-      return rest;
-    };
+    const contacts = Array.isArray(profile.emergencyContacts) ? profile.emergencyContacts.slice(0, 5).map((contact) => ({
+      name: String(contact?.name || "").slice(0, 120),
+      relation: String(contact?.relation || "").slice(0, 60),
+      phone: String(contact?.phone || "").slice(0, 30)
+    })) : [];
     return {
-      ...profile,
-      publicAadhaarDoc: stripDocUrl(profile.publicAadhaarDoc),
-      publicPanDoc: stripDocUrl(profile.publicPanDoc),
-      publicVaultFiles: Array.isArray(profile.publicVaultFiles) ? profile.publicVaultFiles.map(stripDocUrl) : []
+      slug: String(profile.slug || ""),
+      patientId: String(profile.patientId || ""),
+      ownerId: String(profile.ownerId || ""),
+      isActive: profile.isActive === true,
+      revokedReason: String(profile.revokedReason || "").slice(0, 300),
+      profileCategory: ["adult", "kid", "pet", "helmet"].includes(profile.profileCategory) ? profile.profileCategory : "adult",
+      fullName: String(profile.fullName || "").slice(0, 120),
+      cardSerial: String(profile.cardSerial || "").slice(0, 64),
+      photoUrl: String(profile.photoUrl || ""),
+      bloodGroup: String(profile.bloodGroup || "").slice(0, 16),
+      allergies: String(profile.allergies || "").slice(0, 1e3),
+      conditions: String(profile.conditions || "").slice(0, 1e3),
+      medications: String(profile.medications || "").slice(0, 1e3),
+      emergencyInstructions: String(profile.emergencyInstructions || "").slice(0, 1e3),
+      emergencyContacts: contacts,
+      petType: String(profile.petType || "").slice(0, 40),
+      petBreed: String(profile.petBreed || "").slice(0, 80),
+      petColor: String(profile.petColor || "").slice(0, 60),
+      helmetType: String(profile.helmetType || "").slice(0, 80),
+      helmetBrand: String(profile.helmetBrand || "").slice(0, 80),
+      helmetColor: String(profile.helmetColor || "").slice(0, 60),
+      expiresAt: String(profile.expiresAt || "").slice(0, 40),
+      updatedAt: profile.updatedAt
     };
   }
   app.get("/api/public/patient/:slug", async (req, res) => {
