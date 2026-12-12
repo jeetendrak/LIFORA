@@ -2817,7 +2817,6 @@ async function startServer() {
       petType: String(profile.petType || '').slice(0, 40),
       petBreed: String(profile.petBreed || '').slice(0, 80),
       petColor: String(profile.petColor || '').slice(0, 60),
-      vaccinationDetails: String(profile.vaccinationDetails || '').slice(0, 500),
       helmetType: String(profile.helmetType || '').slice(0, 80),
       helmetBrand: String(profile.helmetBrand || '').slice(0, 80),
       helmetColor: String(profile.helmetColor || '').slice(0, 60),
