@@ -468,17 +468,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError('Please enter both username/email and password.');
       return null;
     }
+
     try {
       const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
-      const r = await resolveAndBootstrapUser(cred.user);
-      return r;
+      return await resolveAndBootstrapUser(cred.user);
     } catch (err: any) {
-      const code = err?.code || '';
-      setAuthError(formatPasswordAuthError(err));
-          }
-          return null;
-        }
-      }
       setAuthError(formatPasswordAuthError(err));
       return null;
     }
