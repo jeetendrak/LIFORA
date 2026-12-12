@@ -97,7 +97,7 @@ export type PermissionKey =
 export type PermissionMap = Record<PermissionKey, boolean>;
 
 export const BOOTSTRAP_SUPER_ADMIN_EMAILS = [
-  'jeetendrakulkarni05@gmail.com',
+  'jeetendrakulkarni1@gmail.com',
 ] as const;
 
 export function isBootstrapSuperAdminEmail(email?: string | null): boolean {
