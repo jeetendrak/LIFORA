@@ -5736,13 +5736,9 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <p className="font-semibold text-slate-900">Cashfree Secure Checkout</p>
-                              {paymentConfig.cashfreeAppId && (
-                                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
-                                  {paymentConfig.cashfreeEnvironment === 'production'
-                                    ? 'Live Gateway'
-                                    : 'Sandbox Gateway'}
-                                </span>
-                              )}
+                              <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                                Sandbox Gateway
+                              </span>
                             </div>
                             <p className="text-[11px] text-slate-600">
                               Pay{' '}
@@ -5751,7 +5747,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </span>{' '}
                               via Cashfree (UPI, Cards, NetBanking, Wallets).
                             </p>
-                            {paymentConfig.cashfreeAppId && (selectedProduct?.price ?? 0) > 0 ? (
+                            {(selectedProduct?.price ?? 0) > 0 ? (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -5765,7 +5761,7 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
                               </button>
                             ) : (
                               <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                                Cashfree checkout credentials are not configured yet by an administrator.
+                                Cashfree checkout is unavailable for this product. Please select another payment method or contact support.
                               </p>
                             )}
                           </div>
