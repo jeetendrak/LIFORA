@@ -46,7 +46,7 @@ service cloud.firestore {
     function isBootstrapOwner() {
       return isVerified() && (
         request.auth.token.email is string &&
-        request.auth.token.email.lower() == 'jeetendrakulkarni05@gmail.com'
+        request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com'
       );
     }
 
@@ -524,7 +524,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isSuperAdmin() && (
-            existing().email.lower() != 'jeetendrakulkarni05@gmail.com' ||
+            existing().email.lower() != 'jeetendrakulkarni1@gmail.com' ||
             incoming().role == 'super_admin'
           )) ||
           (isOwner(userId) && isBootstrapOwner() && incoming().role == 'super_admin') ||
@@ -542,7 +542,7 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && (
-        (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni05@gmail.com') ||
+        (isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni1@gmail.com') ||
         (isCustomerAuth() && isOwner(userId))
       );
     }
