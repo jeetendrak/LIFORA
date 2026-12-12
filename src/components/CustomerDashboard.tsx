@@ -1795,8 +1795,6 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
     setStatusMsg(null);
     let activeFirestoreOrderId = '';
     try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Authentication token unavailable. Please sign in again.');
 
       const { orderId: firestoreOrderId } = await upsertOrderForPatientCheckout({
         order: buildOrderSnapshotPayload({
@@ -2026,33 +2024,34 @@ export function CustomerDashboard({ onNavigate }: CustomerDashboardProps) {
       activeFirestoreOrderId = firestoreOrderId;
 
       const cfMerchantOrderId = `cf_${firestoreOrderId.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32)}_${Date.now().toString().slice(-6)}`;
-      const createResp = await fetch('/api/payments/cashfree/create-order', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
+      const createCashfreeOrder = httpsCallable<
+        {
+          orderId: string;
+          firestoreOrderId: string;
+          productId: string;
+          patientId: string;
         },
-        body: JSON.stringify({
-          orderId: cfMerchantOrderId,
-          productId: product.id,
-          patientId: activePatient.id,
-          customerName: activePatient.fullName || userProfile?.displayName || firebaseUser.displayName || '',
-          customerEmail: firebaseUser.email || '',
-          customerPhone: activePatient.mobileNumber || activePatient.guardianPhone || activePatient.emergencyContacts?.[0]?.phone || '',
-          fallbackAppId: paymentConfig.cashfreeAppId,
-          fallbackEnvironment: paymentConfig.cashfreeEnvironment,
-        }),
+        {
+          orderId: string;
+          cfOrderId: string;
+          paymentSessionId: string;
+          environment: 'sandbox' | 'production';
+          amount: number;
+          currency: string;
+          productId: string;
+          productName: string;
+          productType: string;
+          profileCategory: string;
+          productPrice: number;
+        }
+      >(functions, 'createCashfreeOrder');
+      const createResult = await createCashfreeOrder({
+        orderId: cfMerchantOrderId,
+        firestoreOrderId,
+        productId: product.id,
+        patientId: activePatient.id,
       });
-      const createData = (await createResp.json().catch(() => ({}))) as {
-        orderId?: string;
-        cfOrderId?: string;
-        paymentSessionId?: string;
-        environment?: 'sandbox' | 'production';
-        error?: string;
-      };
-      if (!createResp.ok || !createData.paymentSessionId || !createData.orderId) {
-        throw new Error(createData.error || 'Unable to initialize Cashfree checkout.');
-      }
+      const createData = createResult.data;
 
       const loaded = await loadCashfreeCheckoutScript();
       const CashfreeFn = (window as unknown as {
