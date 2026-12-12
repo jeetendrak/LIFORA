@@ -19,7 +19,7 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) 
 const PROJECT_ID = firebaseConfig.projectId;
 const DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 const BOOTSTRAP_SUPER_ADMIN_EMAILS = new Set([
-  'jeetendrakulkarni05@gmail.com',
+  'jeetendrakulkarni1@gmail.com',
 ]);
 const SIGNING_SECRET =
   process.env.LIFORA_SIGNING_SECRET ||
