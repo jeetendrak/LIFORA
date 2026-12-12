@@ -547,7 +547,6 @@ export async function syncPublicProfileProjection(
         petType: category === 'pet' ? (projection.petType || '') : '',
         petBreed: category === 'pet' ? (projection.petBreed || '') : '',
         petColor: category === 'pet' ? (projection.petColor || '') : '',
-        vaccinationDetails: category === 'pet' ? (projection.vaccinationDetails || '') : '',
         helmetType: category === 'helmet' ? (projection.helmetType || '') : '',
         helmetBrand: category === 'helmet' ? (projection.helmetBrand || '') : '',
         helmetColor: category === 'helmet' ? (projection.helmetColor || '') : '',
