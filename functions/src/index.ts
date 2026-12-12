@@ -68,6 +68,9 @@ export const createCashfreeOrder = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Please sign in before starting checkout.");
     }
+    if (request.auth.token.email_verified !== true) {
+      throw new HttpsError("permission-denied", "Please verify your email before starting checkout.");
+    }
 
     const uid = request.auth.uid;
     const input = request.data as CreateCashfreeOrderInput;
@@ -231,6 +234,9 @@ export const verifyCashfreePayment = onCall(
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Please sign in before verifying payment.");
+    }
+    if (request.auth.token.email_verified !== true) {
+      throw new HttpsError("permission-denied", "Please verify your email before verifying payment.");
     }
 
     const uid = request.auth.uid;
