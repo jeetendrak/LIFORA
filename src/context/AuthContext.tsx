@@ -216,7 +216,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           accessType: 'standard',
           mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
           preferredLanguage: 'en',
-          isTestUser: isBuiltInTestAccount,
           lastLoginAt: new Date().toISOString(),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -241,7 +240,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         !isBootstrap && resolvedRole === 'customer' && existingUser.role !== 'customer';
       await updateDoc(userRef, {
         ...(shouldDowngradeUserDoc ? { role: 'customer' } : {}),
-        ...(isBuiltInTestAccount && !existingUser.username ? { username: 'testuser', isTestUser: true } : {}),
         lastLoginAt: new Date().toISOString(),
         mfaEnabled: multiFactor(user).enrolledFactors.length > 0,
         updatedAt: serverTimestamp(),
