@@ -383,18 +383,12 @@ export function AdminDashboard({
       try {
         const token = await getIdToken();
         if (!token) return;
-        const [rzpResp, cfResp] = await Promise.all([
-          fetch('/api/admin/payments/razorpay-status', {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch('/api/admin/payments/cashfree-status', {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
+        const rzpResp = await fetch('/api/admin/payments/razorpay-status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         if (!active) return;
 
         let nextRzpSet: boolean | undefined;
-        let nextCfSet: boolean | undefined;
 
         if (rzpResp.ok) {
           const data = (await rzpResp.json()) as { keySecretSet?: boolean; keySecretMasked?: string };
@@ -403,21 +397,8 @@ export function AdminDashboard({
             if (typeof data.keySecretSet === 'boolean') nextRzpSet = Boolean(data.keySecretSet);
           }
         }
-        if (cfResp.ok) {
-          const cfData = (await cfResp.json()) as {
-            secretKeySet?: boolean;
-            secretKeyMasked?: string;
-          };
-          if (active) {
-            if (typeof cfData.secretKeySet === 'boolean') nextCfSet = Boolean(cfData.secretKeySet);
-          }
-        }
-        if (active && (typeof nextRzpSet === 'boolean' || typeof nextCfSet === 'boolean')) {
-          setPaymentDraft((prev) => ({
-            ...prev,
-            ...(typeof nextRzpSet === 'boolean' ? { razorpayKeySecretSet: nextRzpSet } : {}),
-            ...(typeof nextCfSet === 'boolean' ? { cashfreeSecretSet: nextCfSet } : {}),
-          }));
+        if (active && typeof nextRzpSet === 'boolean') {
+          setPaymentDraft((prev) => ({ ...prev, razorpayKeySecretSet: nextRzpSet! }));
         }
       } catch {
         // Ignore if server offline
