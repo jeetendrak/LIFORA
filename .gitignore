@@ -6,3 +6,4 @@ coverage/
 .env*
 !.env.example
 .lifora_vault/
+dist/
