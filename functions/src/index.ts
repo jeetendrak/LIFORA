@@ -72,13 +72,13 @@ export const createCashfreeOrder = onCall(
     const uid = request.auth.uid;
     const input = request.data as CreateCashfreeOrderInput;
     const firestoreOrderId = String(input?.firestoreOrderId || "").trim();
-    const orderId = String(input?.orderId || "").trim();
+    const requestedOrderId = String(input?.orderId || "").trim();
     const productId = String(input?.productId || "").trim();
     const patientId = String(input?.patientId || "").trim();
 
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(firestoreOrderId) ||
-        !/^[a-zA-Z0-9_-]{3,50}$/.test(orderId) ||
-        !orderId.startsWith(`cf_${firestoreOrderId}_`) ||
+        !/^[a-zA-Z0-9_-]{3,50}$/.test(requestedOrderId) ||
+        !requestedOrderId.startsWith(`cf_${firestoreOrderId}_`) ||
         !/^[a-zA-Z0-9_-]{1,64}$/.test(productId) ||
         !/^[a-zA-Z0-9_-]{1,128}$/.test(patientId)) {
       throw new HttpsError("invalid-argument", "The checkout request contains invalid identifiers.");
@@ -122,6 +122,38 @@ export const createCashfreeOrder = onCall(
       throw new HttpsError("failed-precondition", "The LIFORA order amount does not match the current product price.");
     }
 
+    const orderRef = db.collection("orders").doc(firestoreOrderId);
+    const reservedOrderId = await db.runTransaction(async (transaction) => {
+      const latestSnap = await transaction.get(orderRef);
+      if (!latestSnap.exists) {
+        throw new HttpsError("not-found", "The LIFORA order no longer exists.");
+      }
+      const latest = latestSnap.data() || {};
+      if (latest.userId !== uid || latest.paymentMethod !== "cashfree" ||
+          latest.patientId !== patientId || latest.productId !== productId ||
+          !["pending", "payment_failed"].includes(String(latest.status || "")) ||
+          normalizeAmount(latest.amount) !== amount ||
+          normalizedCurrency(latest.currency) !== currency) {
+        throw new HttpsError("aborted", "The LIFORA order changed before checkout could be reserved.");
+      }
+      if (latest.gatewayVerified === true) {
+        throw new HttpsError("already-exists", "This LIFORA order already has a verified payment.");
+      }
+      const existingGatewayOrderId = String(latest.gatewayOrderId || "").trim();
+      if (existingGatewayOrderId) {
+        if (!CASHFREE_ORDER_ID_PATTERN.test(existingGatewayOrderId) ||
+            !existingGatewayOrderId.startsWith(`cf_${firestoreOrderId}_`)) {
+          throw new HttpsError("failed-precondition", "The stored Cashfree order reference is invalid.");
+        }
+        return existingGatewayOrderId;
+      }
+      transaction.update(orderRef, {
+        gatewayOrderId: requestedOrderId,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      return requestedOrderId;
+    });
+
     const appId = cashfreeAppId.value().trim();
     const secretKey = cashfreeSecretKey.value().trim();
     const environment = cashfreeEnvironment.value().trim().toLowerCase() === "production"
@@ -134,7 +166,7 @@ export const createCashfreeOrder = onCall(
     const customerId = uid.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 50) || "lifora_user";
     const phoneDigits = String(patient.mobileNumber || patient.guardianPhone ||
       (Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts[0]?.phone : "") || "")
-      .replace(/\\D/g, "").slice(-10);
+      .replace(/\D/g, "").slice(-10);
     const customerPhone = phoneDigits.length === 10 ? phoneDigits : "9999999999";
     const baseUrl = getCashfreeBaseUrl(environment);
 
@@ -147,7 +179,7 @@ export const createCashfreeOrder = onCall(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        order_id: orderId,
+        order_id: reservedOrderId,
         order_amount: amount,
         order_currency: currency,
         customer_details: {
@@ -169,7 +201,7 @@ export const createCashfreeOrder = onCall(
       payment_session_id?: string;
       message?: string;
     };
-    if (!cashfreeResponse.ok || !body.payment_session_id || body.order_id !== orderId) {
+    if (!cashfreeResponse.ok || !body.payment_session_id || body.order_id !== reservedOrderId) {
       throw new HttpsError("unavailable", body.message || "Cashfree could not create the checkout session.");
     }
 
@@ -222,7 +254,8 @@ export const verifyCashfreePayment = onCall(
     }
 
     const order = orderSnap.data() || {};
-    if (order.userId !== uid || order.paymentMethod !== "cashfree") {
+    if (order.userId !== uid || order.paymentMethod !== "cashfree" ||
+        order.gatewayOrderId !== orderId) {
       throw new HttpsError("permission-denied", "You are not allowed to verify this order.");
     }
     const [patientSnap, productSnap] = await Promise.all([
@@ -329,6 +362,9 @@ export const verifyCashfreePayment = onCall(
       const latest = latestSnap.data() || {};
       if (latest.userId !== uid || latest.paymentMethod !== "cashfree") {
         throw new HttpsError("permission-denied", "The order owner or payment method changed.");
+      }
+      if (latest.gatewayOrderId !== orderId) {
+        throw new HttpsError("aborted", "The stored Cashfree order reference changed during verification.");
       }
       if (latest.gatewayVerified === true) {
         if (latest.gatewayOrderId === orderId && String(latest.gatewayPaymentId || "") === paymentId) {
