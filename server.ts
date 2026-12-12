@@ -2682,98 +2682,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/payments/cashfree/verify', requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const caller = req.caller!;
-      const { orderId, firestoreOrderId } = req.body as {
-        orderId?: string;
-        firestoreOrderId?: string;
-      };
-      const rawOrderId = String(orderId || '').trim();
-      if (!/^[a-zA-Z0-9_\-]{3,50}$/.test(rawOrderId)) {
-        res.status(400).json({ error: 'Valid Cashfree orderId is required' });
-        return;
-      }
-
-      const creds = readServerCashfreeCreds();
-      if (!creds.appId || !creds.secretKey) {
-        res.status(400).json({ error: 'Cashfree gateway credentials are not configured on server.' });
-        return;
-      }
-
-      const cfBase = getCashfreeBaseUrl(creds.environment);
-      const cfHeaders = {
-        'x-client-id': creds.appId,
-        'x-client-secret': creds.secretKey,
-        'x-api-version': CASHFREE_API_VERSION,
-      };
-
-      const orderResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}`, {
-        method: 'GET',
-        headers: cfHeaders,
-      });
-      const orderData = (await orderResp.json().catch(() => ({}))) as {
-        order_id?: string;
-        cf_order_id?: string | number;
-        order_status?: string;
-        message?: string;
-      };
-      if (!orderResp.ok) {
-        res.status(502).json({
-          verified: false,
-          error: orderData.message || `Cashfree status lookup failed (${orderResp.status})`,
-        });
-        return;
-      }
-
-      const orderStatus = String(orderData.order_status || '').toUpperCase();
-      let paymentId = '';
-      if (orderStatus === 'PAID') {
-        const payResp = await fetch(`${cfBase}/orders/${encodeURIComponent(rawOrderId)}/payments`, {
-          method: 'GET',
-          headers: cfHeaders,
-        }).catch(() => null);
-        if (payResp && payResp.ok) {
-          const paymentsList = (await payResp.json().catch(() => [])) as Array<{
-            cf_payment_id?: string | number;
-            payment_status?: string;
-            bank_reference?: string;
-          }>;
-          if (Array.isArray(paymentsList)) {
-            const successPay =
-              paymentsList.find((p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS') ||
-              paymentsList[0];
-            if (successPay?.cf_payment_id) {
-              paymentId = String(successPay.cf_payment_id);
-            } else if (successPay?.bank_reference) {
-              paymentId = String(successPay.bank_reference);
-            }
-          }
-        }
-        await recordServerVerifiedOrderGatewayProof({
-          caller,
-          firestoreOrderId,
-          gatewayOrderId: orderData.order_id || rawOrderId,
-          gatewayPaymentId: paymentId || rawOrderId,
-        });
-        await firestoreCreateAuditLog(caller, {
-          action: 'CASHFREE_PAYMENT_VERIFIED',
-          category: 'paymentManagement',
-          resourceId: firestoreOrderId || rawOrderId,
-          updatedValue: `paymentId:${paymentId || rawOrderId}`,
-        });
-      }
-
-      res.json({
-        verified: orderStatus === 'PAID',
-        orderStatus,
-        orderId: orderData.order_id || rawOrderId,
-        cfOrderId: orderData.cf_order_id ? String(orderData.cf_order_id) : '',
-        paymentId: paymentId || rawOrderId,
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Cashfree verification failed' });
-    }
+  app.post('/api/payments/cashfree/verify', requireAuth, async (_req: AuthedRequest, res) => {
+    res.status(410).json({
+      error: 'Cashfree verification has moved to the trusted Firebase Cloud Function. Please refresh the application and retry.',
+    });
   });
 
   const isExpiredTimestamp = (expiresAt?: unknown): boolean => {
